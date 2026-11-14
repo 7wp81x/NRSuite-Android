@@ -580,7 +580,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             "ble_pin_bruteforce" -> "ble_pin_bruteforce"
             "ld2450" -> "ld2450"
             "rfid" -> "rfid"
-            "nrf24" -> "nrf24"
+            "nrf24", "nrf24_config" -> "nrf24"
             "ir_receiver" -> "ir_rx"
             else -> null
         }
@@ -661,7 +661,8 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
         // External modules are hidden when a connected firmware build does not
         // advertise them. With no device attached, keep the card visible so the
         // user can see the device requirement.
-        module.id == "nrf24" && !shouldShowNrf24Card(isDeviceConnected, deviceFeatures)
+        module.id in setOf("nrf24", "nrf24_config") &&
+            !shouldShowNrf24Card(isDeviceConnected, deviceFeatures)
     }
 
     var selectedTab by rememberSaveable { mutableStateOf(AppTab.HOME) }
@@ -2206,6 +2207,13 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 )
             }
 
+            activeModuleId == "nrf24_config" -> Nrf24ConfigRoute(
+                viewModel = viewModel,
+                connected = isDeviceConnected,
+                featureSupported = "nrf24" in deviceFeatures,
+                modifier = Modifier,
+            )
+
             activeModuleId == "nrf24" -> Nrf24ModuleRoute(
                 viewModel = viewModel,
                 connected = isDeviceConnected,
@@ -2557,7 +2565,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                         "IR" -> categoryColor("IR")
                         "RFID" -> categoryColor("RFID")
                         "Sensors" -> categoryColor("Sensors")
-                        "Spectrum Analyzer" -> categoryColor("Spectrum Analyzer")
+                        "NRF24" -> categoryColor("NRF24")
                         else -> null
                     },
                     irTxLabel = irTxChipLabel,

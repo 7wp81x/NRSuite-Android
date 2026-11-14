@@ -238,9 +238,11 @@ Provision, monitor, and control the ESP-NOW mesh from its own module. The underl
 </details>
 
 <details>
-<summary><strong>Spectrum Analyzer (nRF24)</strong></summary>
+<summary><strong>NRF24</strong></summary>
 
-- [x] **Spectrum Analyzer** - feature-gated NRF24L01+ 2.4 GHz spectrum screen with C3 pin profile, detection/status, diagnostics, channel/data-rate/address/payload configuration, listener, channel scan, single-channel monitor, heap telemetry, and a bounded recent-packet feed
+- [x] **Spectrum Analyzer** - feature-gated NRF24L01+ 2.4 GHz spectrum screen inside the NRF24 category
+- [x] **NRF24 Config** - C3 pin/header profile, radio status, and diagnostics entry point
+- [ ] **Jammer Detection** - upcoming continuous 2.4 GHz interference detector with C3 pin profile, detection/status, diagnostics, channel/data-rate/address/payload configuration, listener, channel scan, single-channel monitor, heap telemetry, and a bounded recent-packet feed
 - [x] **Exclusive module slot** - app surfaces firmware `module_slot_busy` errors and does not expose a generic GPIO/SPI bridge
 - [ ] **CC1101** - planned shared-header module
 - [ ] **PN532** - planned RFID module

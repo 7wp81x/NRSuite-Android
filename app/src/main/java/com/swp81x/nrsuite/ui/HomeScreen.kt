@@ -573,10 +573,10 @@ internal fun HomeScreen(
                     available = true,
                 ),
                 CategorySpec(
-                    name = "Spectrum Analyzer",
+                    name = "NRF24",
                     icon = Icons.Default.BarChart,
-                    iconTint = categoryColor("Spectrum Analyzer"),
-                    moduleIds = listOf("nrf24"),
+                    iconTint = categoryColor("NRF24"),
+                    moduleIds = listOf("nrf24_config", "nrf24", "nrf24_jammer_detection"),
                     available = true,
                 ),
                 CategorySpec(

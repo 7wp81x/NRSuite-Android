@@ -75,6 +75,7 @@ import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Router
@@ -570,13 +571,34 @@ internal val modules = listOf(
     ),
 
     ModuleCardSpec(
+        id = "nrf24_config",
+        title = "NRF24 Config",
+        description = "Review the ESP32-C3 NRF24/CC1101 header profile, SPI pins, radio status, and diagnostics.",
+        icon = Icons.Default.Settings,
+        category = "NRF24",
+        radio = "2.4GHz",
+        available = true,
+    ),
+
+    ModuleCardSpec(
         id = "nrf24",
         title = "Spectrum Analyzer",
         description = "Live nRF24 2.4 GHz channel spectrum, RPD/carrier activity, diagnostics, monitoring, and packet observation.",
         icon = Icons.Default.BarChart,
-        category = "Spectrum Analyzer",
+        category = "NRF24",
         radio = "2.4GHz",
         available = true,
+    ),
+
+    ModuleCardSpec(
+        id = "nrf24_jammer_detection",
+        title = "Jammer Detection",
+        description = "Upcoming 2.4 GHz interference and jamming detector using continuous NRF24 spectrum baselines.",
+        icon = Icons.Default.WarningAmber,
+        category = "NRF24",
+        radio = "2.4GHz",
+        available = false,
+        statusLabel = "Upcoming",
     ),
 
     ModuleCardSpec(
