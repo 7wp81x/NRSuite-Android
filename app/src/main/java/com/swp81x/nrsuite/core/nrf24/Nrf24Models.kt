@@ -2,6 +2,9 @@ package com.swp81x.nrsuite.core.nrf24
 
 const val NRF24_PACKET_BUFFER_LIMIT = 100
 const val NRF24_MONITOR_BUCKET_LIMIT = 240
+const val NRF24_EVENT_BUFFER_LIMIT = 80
+const val NRF24_LIVE_CHANNEL_LIMIT = 126
+const val NRF24_SPECTRUM_FRAME_LIMIT = 96
 const val NRF24_PIN_COUNT = 6
 const val NRF24_DEFAULT_CHANNEL = 76
 const val NRF24_DEFAULT_RATE = "1m"
@@ -88,6 +91,15 @@ data class Nrf24LiveChannel(
     val pass: Int = 0,
 )
 
+data class Nrf24SpectrumFrame(
+    val sequence: Long,
+    val uptimeMs: Long,
+    val activeChannels: Int,
+    val peakChannel: Int,
+    val levels: List<Int>,
+    val receivedAtMs: Long,
+)
+
 data class Nrf24UiState(
     val supported: Boolean = false,
     val connected: Boolean = false,
@@ -95,6 +107,7 @@ data class Nrf24UiState(
     val beginOk: Boolean = false,
     val listening: Boolean = false,
     val scanning: Boolean = false,
+    val continuousScanning: Boolean = false,
     val monitoring: Boolean = false,
     val starting: Boolean = false,
     val stopping: Boolean = false,
@@ -107,9 +120,16 @@ data class Nrf24UiState(
     val packets: List<Nrf24Packet> = emptyList(),
     val scanResult: Nrf24ScanResult? = null,
     val liveScanChannels: List<Nrf24LiveChannel> = emptyList(),
+    val lastScanChannel: Int? = null,
+    val spectrumFrames: List<Nrf24SpectrumFrame> = emptyList(),
+    val latestSpectrumFrame: Nrf24SpectrumFrame? = null,
     val monitorBuckets: List<Nrf24MonitorBucket> = emptyList(),
     val lastMonitor: Nrf24MonitorComplete? = null,
     val pins: Nrf24Pins = Nrf24Pins(),
+    val defaultPins: Nrf24Pins = Nrf24Pins(),
+    val availableGpios: List<Int> = emptyList(),
+    val pinsCustom: Boolean = false,
+    val configSaving: Boolean = false,
     val spiHz: Long? = null,
     val freeHeap: Long? = null,
     val largestBlock: Long? = null,
@@ -122,7 +142,8 @@ data class Nrf24UiState(
     val errorMessage: String? = null,
     val lastUpdatedAtMs: Long = 0L,
 ) {
-    val running: Boolean get() = listening || scanning || monitoring || starting
+    val running: Boolean get() =
+        listening || scanning || continuousScanning || monitoring || starting
     val lastPacket: Nrf24Packet? get() = packets.firstOrNull()
 }
 
@@ -248,6 +269,57 @@ fun parseNrf24ScanResult(
         receivedAtMs = receivedAtMs,
         firmwareUptimeMs = event.optLong("uptime_ms", 0L).takeIf { it > 0L },
     )
+}
+
+fun parseNrf24Pins(json: org.json.JSONObject?): Nrf24Pins? {
+    if (json == null) return null
+    val pins = Nrf24Pins(
+        csn = json.optInt("csn", -1).takeIf { it >= 0 },
+        ce = json.optInt("ce", -1).takeIf { it >= 0 },
+        sck = json.optInt("sck", -1).takeIf { it >= 0 },
+        miso = json.optInt("miso", -1).takeIf { it >= 0 },
+        mosi = json.optInt("mosi", -1).takeIf { it >= 0 },
+    )
+    return pins.takeIf { it.configured }
+}
+
+fun parseNrf24SpectrumFrame(
+    event: org.json.JSONObject,
+    receivedAtMs: Long = System.currentTimeMillis(),
+): Nrf24SpectrumFrame {
+    val source = event.optJSONArray("levels")
+    val levels = buildList {
+        for (channel in 0 until NRF24_LIVE_CHANNEL_LIMIT) {
+            val level = source?.optInt(channel, 0) ?: 0
+            add(level.coerceIn(0, 100))
+        }
+    }
+    return Nrf24SpectrumFrame(
+        sequence = event.optLong("seq", 0L),
+        uptimeMs = event.optLong("uptime_ms", 0L),
+        activeChannels = event.optInt("active_channels", levels.count { it > 0 }),
+        peakChannel = event.optInt("peak_channel", -1),
+        levels = levels,
+        receivedAtMs = receivedAtMs,
+    )
+}
+
+fun appendBoundedNrf24SpectrumFrame(
+    existing: List<Nrf24SpectrumFrame>,
+    frame: Nrf24SpectrumFrame,
+    limit: Int = NRF24_SPECTRUM_FRAME_LIMIT,
+): List<Nrf24SpectrumFrame> = (existing + frame).takeLast(limit)
+
+fun parseNrf24GpioOptions(event: org.json.JSONObject): List<Int> {
+    val array = event.optJSONArray("nrf24_gpios")
+        ?: event.optJSONArray("gpio_options")
+        ?: return emptyList()
+    return buildList {
+        for (index in 0 until array.length().coerceAtMost(64)) {
+            val gpio = array.optInt(index, -1)
+            if (gpio >= 0 && gpio !in this) add(gpio)
+        }
+    }.sorted()
 }
 
 fun prependBoundedNrf24Packet(

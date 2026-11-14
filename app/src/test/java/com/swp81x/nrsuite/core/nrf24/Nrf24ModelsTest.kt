@@ -31,6 +31,35 @@ class Nrf24ModelsTest {
     }
 
     @Test
+    fun firmwareReportedPinsAndGpioOptionsAreParsed() {
+        val response = JSONObject()
+            .put(
+                "pins",
+                JSONObject()
+                    .put("sck", 1)
+                    .put("miso", 5)
+                    .put("mosi", 0)
+                    .put("csn", 4)
+                    .put("ce", 3),
+            )
+            .put(
+                "default_pins",
+                JSONObject()
+                    .put("sck", 1)
+                    .put("miso", 5)
+                    .put("mosi", 0)
+                    .put("csn", 4)
+                    .put("ce", 3),
+            )
+            .put("nrf24_gpios", org.json.JSONArray(listOf(0, 1, 4, 5, 3, 1)))
+        val pins = parseNrf24Pins(response.optJSONObject("pins"))
+        val defaults = parseNrf24Pins(response.optJSONObject("default_pins"))
+        assertEquals(Nrf24Pins(csn = 4, ce = 3, sck = 1, miso = 5, mosi = 0), pins)
+        assertEquals(pins, defaults)
+        assertEquals(listOf(0, 1, 3, 4, 5), parseNrf24GpioOptions(response))
+    }
+
+    @Test
     fun payloadAndChannelAreClampedToFirmwareLimits() {
         assertEquals(1, sanitizeNrf24PayloadSize(0))
         assertEquals(32, sanitizeNrf24PayloadSize(99))
@@ -88,6 +117,43 @@ class Nrf24ModelsTest {
         assertEquals(1, result.topChannels.size)
         assertEquals(10, result.topChannels.first().score)
         assertEquals(55L, result.receivedAtMs)
+    }
+
+    @Test
+    fun spectrumFrameParsesLevelsAndStaysBounded() {
+        val event = JSONObject()
+            .put("seq", 42L)
+            .put("uptime_ms", 1234L)
+            .put("active_channels", 2)
+            .put("peak_channel", 3)
+            .put("levels", org.json.JSONArray(listOf(0, 50, 130, 100)))
+        val frame = parseNrf24SpectrumFrame(event, receivedAtMs = 99L)
+        assertEquals(42L, frame.sequence)
+        assertEquals(2, frame.activeChannels)
+        assertEquals(3, frame.peakChannel)
+        assertEquals(NRF24_LIVE_CHANNEL_LIMIT, frame.levels.size)
+        assertEquals(50, frame.levels[1])
+        assertEquals(100, frame.levels[2])
+        assertEquals(100, frame.levels[3])
+        assertEquals(99L, frame.receivedAtMs)
+
+        var frames = emptyList<Nrf24SpectrumFrame>()
+        repeat(NRF24_SPECTRUM_FRAME_LIMIT + 20) { index ->
+            frames = appendBoundedNrf24SpectrumFrame(
+                frames,
+                frame.copy(sequence = index.toLong()),
+            )
+        }
+        assertEquals(NRF24_SPECTRUM_FRAME_LIMIT, frames.size)
+        assertEquals(
+            (NRF24_SPECTRUM_FRAME_LIMIT + 19).toLong(),
+            frames.last().sequence,
+        )
+    }
+
+    @Test
+    fun continuousScanModeCountsAsRunning() {
+        assertTrue(Nrf24UiState(continuousScanning = true).running)
     }
 
     @Test

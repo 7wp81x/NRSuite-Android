@@ -793,7 +793,10 @@ class NrSession(
             return
         }
         val eventType = json.optString("type")
-        if (eventType.startsWith("nrf24_")) {
+        if (eventType.startsWith("nrf24_") &&
+            eventType != "nrf24_spectrum_frame") {
+            // Spectrum frames are high-rate visualization data. Avoid
+            // flooding logcat with the full 126-level payload for every frame.
             android.util.Log.d(
                 "NRSuiteWire",
                 "RX NRF24 event id=${frame.id} len=${frame.payload.size} " +

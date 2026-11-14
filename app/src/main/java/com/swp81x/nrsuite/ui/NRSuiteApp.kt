@@ -573,7 +573,7 @@ internal val modules = listOf(
     ModuleCardSpec(
         id = "nrf24_config",
         title = "NRF24 Config",
-        description = "Review the ESP32-C3 NRF24/CC1101 header profile, SPI pins, radio status, and diagnostics.",
+        description = "Configure the external NRF24 GPIO profile, radio status, heap telemetry, and diagnostics.",
         icon = Icons.Default.Settings,
         category = "NRF24",
         radio = "2.4GHz",
@@ -599,6 +599,26 @@ internal val modules = listOf(
         radio = "2.4GHz",
         available = false,
         statusLabel = "Upcoming",
+    ),
+
+    ModuleCardSpec(
+        id = "cc1101_config",
+        title = "CC1101 Config",
+        description = "Review the shared external SPI header, 433 MHz CC1101 radio status, heap telemetry, and diagnostics.",
+        icon = Icons.Default.Settings,
+        category = "CC1101",
+        radio = "Sub-GHz",
+        available = true,
+    ),
+
+    ModuleCardSpec(
+        id = "cc1101",
+        title = "Sub-GHz Spectrum",
+        description = "Live 433 MHz CC1101 RSSI spectrum across the 425–450 MHz band.",
+        icon = Icons.Default.SettingsInputAntenna,
+        category = "CC1101",
+        radio = "Sub-GHz",
+        available = true,
     ),
 
     ModuleCardSpec(

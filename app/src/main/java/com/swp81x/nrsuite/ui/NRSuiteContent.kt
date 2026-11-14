@@ -581,6 +581,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             "ld2450" -> "ld2450"
             "rfid" -> "rfid"
             "nrf24", "nrf24_config" -> "nrf24"
+            "cc1101", "cc1101_config" -> "cc1101"
             "ir_receiver" -> "ir_rx"
             else -> null
         }
@@ -2207,17 +2208,41 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 )
             }
 
-            activeModuleId == "nrf24_config" -> Nrf24ConfigRoute(
+            activeModuleId == "nrf24_config" -> {
+                val nrf24Connected = connectionState as? ConnectionState.Connected
+                Nrf24ConfigRoute(
+                    viewModel = viewModel,
+                    connected = isDeviceConnected,
+                    featureSupported = "nrf24" in deviceFeatures,
+                    deviceChip = nrf24Connected?.chip,
+                    firmwareVersion = nrf24Connected?.firmwareVersion,
+                    modifier = Modifier,
+                )
+            }
+
+            activeModuleId == "nrf24" -> Nrf24ModuleRoute(
                 viewModel = viewModel,
                 connected = isDeviceConnected,
                 featureSupported = "nrf24" in deviceFeatures,
                 modifier = Modifier,
             )
 
-            activeModuleId == "nrf24" -> Nrf24ModuleRoute(
+            activeModuleId == "cc1101_config" -> {
+                val cc1101Connected = connectionState as? ConnectionState.Connected
+                Cc1101ConfigRoute(
+                    viewModel = viewModel,
+                    connected = isDeviceConnected,
+                    featureSupported = "cc1101" in deviceFeatures,
+                    deviceChip = cc1101Connected?.chip,
+                    firmwareVersion = cc1101Connected?.firmwareVersion,
+                    modifier = Modifier,
+                )
+            }
+
+            activeModuleId == "cc1101" -> Cc1101ModuleRoute(
                 viewModel = viewModel,
                 connected = isDeviceConnected,
-                featureSupported = "nrf24" in deviceFeatures,
+                featureSupported = "cc1101" in deviceFeatures,
                 modifier = Modifier,
             )
 
@@ -2383,7 +2408,9 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
 
             activeModuleId == "module_catalog" -> {
                 ModulesScreen(
-                    modules = liveModules.filterNot { it.id == "ir_config" },
+                    modules = liveModules.filterNot {
+                        it.id in setOf("ir_config", "nrf24_config", "cc1101_config")
+                    },
                     onOpenModule = {
                         viewModel.onModuleOpened(it)
                         activeModuleId = it
@@ -2547,6 +2574,12 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 val categoryModules = when (selectedCategory) {
                     "WiFi" -> liveModules.filter { it.id in WIFI_ALL_MODULE_IDS }
                     "IR" -> liveModules.filter { it.id in IR_CATEGORY_MODULE_IDS }
+                    "NRF24" -> liveModules.filter {
+                        it.category == selectedCategory && it.id != "nrf24_config"
+                    }
+                    "CC1101" -> liveModules.filter {
+                        it.category == selectedCategory && it.id != "cc1101_config"
+                    }
                     else -> liveModules.filter { it.category == selectedCategory }
                 }
                 CategoryModulesScreen(
@@ -2566,6 +2599,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                         "RFID" -> categoryColor("RFID")
                         "Sensors" -> categoryColor("Sensors")
                         "NRF24" -> categoryColor("NRF24")
+                        "CC1101" -> categoryColor("Sensors")
                         else -> null
                     },
                     irTxLabel = irTxChipLabel,
@@ -2589,6 +2623,12 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     rfidSdaLabel = rfid.sdaGpio?.let { "SDA GPIO $it" } ?: "SDA --",
                     rfidSclLabel = rfid.sclGpio?.let { "SCL GPIO $it" } ?: "SCL --",
                     onOpenRfidConfig = { activeModuleId = "rfid_config" },
+                    showNrf24Info = selectedCategory == "NRF24",
+                    nrf24ProfileLabel = "SPI · configurable GPIOs",
+                    onOpenNrf24Config = { activeModuleId = "nrf24_config" },
+                    showCc1101Info = selectedCategory == "CC1101",
+                    cc1101ProfileLabel = "433 MHz · shared SPI",
+                    onOpenCc1101Config = { activeModuleId = "cc1101_config" },
                     showSensorConfigAction = selectedCategory == "Sensors",
                     onOpenSensorConfig = { activeModuleId = "sensor_config" },
                     modifier = Modifier,

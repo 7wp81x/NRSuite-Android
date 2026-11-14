@@ -54,6 +54,7 @@ import com.swp81x.nrsuite.core.hid.BlePinAttemptRecord
 import com.swp81x.nrsuite.core.hid.BlePinBruteforceUiState
 import com.swp81x.nrsuite.core.hid.PinAttemptRecord
 import com.swp81x.nrsuite.core.sensors.Ld2450UiState
+import com.swp81x.nrsuite.core.cc1101.Cc1101UiState
 import com.swp81x.nrsuite.core.nrf24.Nrf24UiState
 import com.swp81x.nrsuite.core.rfid.RfidUiState
 import com.swp81x.nrsuite.core.hid.PinBruteforceUiState
@@ -1113,6 +1114,10 @@ class MainViewModel(internal val app: Application) {
 
     internal val _nrf24 = MutableStateFlow(Nrf24UiState())
     val nrf24: StateFlow<Nrf24UiState> = _nrf24.asStateFlow()
+    internal var nrf24OperationToken: Int = 0
+    internal val _cc1101 = MutableStateFlow(Cc1101UiState())
+    val cc1101: StateFlow<Cc1101UiState> = _cc1101.asStateFlow()
+    internal var cc1101OperationToken: Int = 0
 
     internal val _bleAdvertising = MutableStateFlow(false)
     val bleAdvertising: StateFlow<Boolean> = _bleAdvertising.asStateFlow()
@@ -1968,6 +1973,19 @@ class MainViewModel(internal val app: Application) {
 
     fun refreshNrf24Status() = this.refreshNrf24StatusImpl()
     fun initNrf24() = this.initNrf24Impl()
+    fun startNrf24RealtimeScan() = this.startNrf24RealtimeScanImpl()
+    fun refreshCc1101Status() = this.refreshCc1101StatusImpl()
+    fun initCc1101() = this.initCc1101Impl()
+    fun startCc1101Spectrum() = this.startCc1101SpectrumImpl()
+    fun stopCc1101(showStatus: Boolean = true) = this.stopCc1101Impl(showStatus)
+    fun refreshCc1101Diagnostics() = this.refreshCc1101DiagnosticsImpl()
+    fun setNrf24Pins(
+        sck: Int,
+        miso: Int,
+        mosi: Int,
+        csn: Int,
+        ce: Int,
+    ) = this.setNrf24PinsImpl(sck, miso, mosi, csn, ce)
     fun startNrf24Listening(
         channel: Int,
         rate: String,
@@ -2156,6 +2174,7 @@ class MainViewModel(internal val app: Application) {
             )
         }
         _nrf24.value = Nrf24UiState()
+        _cc1101.value = Cc1101UiState()
         _storageLoading.value = false
         _badUsbUploading.value = false
         _bleScanStarting.value = false
@@ -2790,6 +2809,7 @@ class MainViewModel(internal val app: Application) {
                             if (fingerprint == activeDeviceFingerprint) {
                                 this@MainViewModel.handleRfidDisconnectedImpl()
                                 this@MainViewModel.handleNrf24DisconnectedImpl()
+                                this@MainViewModel.handleCc1101DisconnectedImpl()
                             }
                         }
                     }
@@ -2826,6 +2846,7 @@ class MainViewModel(internal val app: Application) {
                     // be interrupted by a periodic STATUS request.
                     if (session.isScanOperationActive) continue
                     if (_nrf24.value.running) continue
+                    if (_cc1101.value.running) continue
                     runCatching { session.refreshStatus() }
                 }
             },
@@ -3094,10 +3115,12 @@ class MainViewModel(internal val app: Application) {
                         "rfid_tag" -> this@MainViewModel.handleRfidTagEvent(event)
                         "rfid_error" -> this@MainViewModel.handleRfidErrorEvent(event)
                         "nrf24_packet",
+                        "nrf24_spectrum_frame",
                         "nrf24_channel",
                         "nrf24_monitor_bucket",
                         "nrf24_monitor_complete",
                         "nrf24_scan_complete" -> this@MainViewModel.handleNrf24EventImpl(event)
+                        "cc1101_spectrum_frame" -> this@MainViewModel.handleCc1101SpectrumFrameImpl(event)
                         "ir_rx" -> this@MainViewModel.handleIrRxEvent(event)
                         "ir_error" -> {
                             _irErrorMessage.value = event.optString("msg")

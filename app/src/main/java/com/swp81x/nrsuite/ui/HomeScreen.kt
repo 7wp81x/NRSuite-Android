@@ -39,6 +39,8 @@ import com.swp81x.nrsuite.ui.components.NrCompactPrimaryButton
 import com.swp81x.nrsuite.ui.components.NrPrimaryButton
 import com.swp81x.nrsuite.ui.components.NrQuietButton
 import com.swp81x.nrsuite.ui.components.NrSecondaryButton
+import com.swp81x.nrsuite.ui.components.Cc1101ModuleConfigRow
+import com.swp81x.nrsuite.ui.components.Nrf24ModuleConfigRow
 import com.swp81x.nrsuite.ui.components.RfidModuleConfigRow
 import com.swp81x.nrsuite.ui.components.RoundedTabRow
 import androidx.compose.foundation.layout.Box
@@ -576,7 +578,14 @@ internal fun HomeScreen(
                     name = "NRF24",
                     icon = Icons.Default.BarChart,
                     iconTint = categoryColor("NRF24"),
-                    moduleIds = listOf("nrf24_config", "nrf24", "nrf24_jammer_detection"),
+                    moduleIds = listOf("nrf24", "nrf24_jammer_detection"),
+                    available = true,
+                ),
+                CategorySpec(
+                    name = "CC1101",
+                    icon = Icons.Default.SettingsInputAntenna,
+                    iconTint = categoryColor("Sensors"),
+                    moduleIds = listOf("cc1101"),
                     available = true,
                 ),
                 CategorySpec(
@@ -724,6 +733,12 @@ internal fun CategoryModulesScreen(
     rfidSdaLabel: String = "SDA --",
     rfidSclLabel: String = "SCL --",
     onOpenRfidConfig: () -> Unit = {},
+    showNrf24Info: Boolean = false,
+    nrf24ProfileLabel: String = "Configurable GPIOs",
+    onOpenNrf24Config: () -> Unit = {},
+    showCc1101Info: Boolean = false,
+    cc1101ProfileLabel: String = "Shared SPI header",
+    onOpenCc1101Config: () -> Unit = {},
     showSensorConfigAction: Boolean = false,
     onOpenSensorConfig: () -> Unit = {},
     configAccent: Color? = null,
@@ -848,6 +863,24 @@ internal fun CategoryModulesScreen(
                     onOpenConfig = onOpenRfidConfig,
                     modifier = Modifier.fillMaxWidth(),
                     accentColor = effectiveAccent,
+                )
+            }
+        }
+        if (showNrf24Info) {
+            item {
+                Nrf24ModuleConfigRow(
+                    profileLabel = nrf24ProfileLabel,
+                    onOpenConfig = onOpenNrf24Config,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        if (showCc1101Info) {
+            item {
+                Cc1101ModuleConfigRow(
+                    profileLabel = cc1101ProfileLabel,
+                    onOpenConfig = onOpenCc1101Config,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }

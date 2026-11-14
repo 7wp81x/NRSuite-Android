@@ -2,14 +2,19 @@ package com.swp81x.nrsuite
 
 import com.swp81x.nrsuite.core.history.HistoryLevel
 import com.swp81x.nrsuite.core.log.LogLevel
-import com.swp81x.nrsuite.core.nrf24.Nrf24Pins
+import com.swp81x.nrsuite.core.nrf24.NRF24_EVENT_BUFFER_LIMIT
+import com.swp81x.nrsuite.core.nrf24.NRF24_LIVE_CHANNEL_LIMIT
 import com.swp81x.nrsuite.core.nrf24.appendBoundedNrf24MonitorBucket
+import com.swp81x.nrsuite.core.nrf24.appendBoundedNrf24SpectrumFrame
 import com.swp81x.nrsuite.core.nrf24.isValidNrf24Address
 import com.swp81x.nrsuite.core.nrf24.normalizeNrf24Address
 import com.swp81x.nrsuite.core.nrf24.parseNrf24MonitorBucket
+import com.swp81x.nrsuite.core.nrf24.parseNrf24GpioOptions
 import com.swp81x.nrsuite.core.nrf24.parseNrf24MonitorComplete
 import com.swp81x.nrsuite.core.nrf24.parseNrf24Packet
+import com.swp81x.nrsuite.core.nrf24.parseNrf24Pins
 import com.swp81x.nrsuite.core.nrf24.parseNrf24ScanResult
+import com.swp81x.nrsuite.core.nrf24.parseNrf24SpectrumFrame
 import com.swp81x.nrsuite.core.nrf24.prependBoundedNrf24Packet
 import com.swp81x.nrsuite.core.nrf24.sanitizeNrf24Channel
 import com.swp81x.nrsuite.core.nrf24.sanitizeNrf24PayloadSize
@@ -111,8 +116,8 @@ internal fun MainViewModel.initNrf24Impl() {
             val response = activeSession.sendCommand("NRF24_INIT", timeoutMs = 10_000)
             applyNrf24Status(response)
             if (response?.optBoolean("ok") == true) {
-                appendLog("NRF24 initialized.", tag = "nrf24")
-                addHistory("nrf24", "NRF24 initialized", HistoryLevel.SUCCESS)
+                appendLog("NRF24 detected; radio left idle.", tag = "nrf24")
+                addHistory("nrf24", "NRF24 detected", HistoryLevel.SUCCESS)
             } else {
                 val message = nrf24CommandError(response)
                 _nrf24.update { it.copy(errorMessage = message, statusMessage = null) }
@@ -127,6 +132,78 @@ internal fun MainViewModel.initNrf24Impl() {
             )
         } finally {
             _nrf24.update { it.copy(starting = false) }
+            updateForegroundService()
+        }
+    }
+}
+
+internal fun MainViewModel.setNrf24PinsImpl(
+    sck: Int,
+    miso: Int,
+    mosi: Int,
+    csn: Int,
+    ce: Int,
+) {
+    val activeSession = session ?: run {
+        _nrf24.update { it.copy(errorMessage = "Connect an NRSuite ESP32 first.") }
+        return
+    }
+    if (!nrf24FeatureAvailable()) {
+        _nrf24.update { it.copy(errorMessage = "Firmware does not advertise NRF24 support.") }
+        return
+    }
+    if (_nrf24.value.configSaving) return
+    val pins = listOf(sck, miso, mosi, csn, ce)
+    if (pins.any { it < 0 }) {
+        _nrf24.update { it.copy(errorMessage = "Select all five NRF24 GPIOs.") }
+        return
+    }
+    if (pins.distinct().size != pins.size) {
+        _nrf24.update { it.copy(errorMessage = "NRF24 GPIOs must all be different.") }
+        return
+    }
+
+    _nrf24.update {
+        it.copy(
+            configSaving = true,
+            errorMessage = null,
+            statusMessage = "Saving NRF24 GPIO configuration…",
+        )
+    }
+    scope.launch {
+        try {
+            val args = JSONObject()
+                .put("sck", sck)
+                .put("miso", miso)
+                .put("mosi", mosi)
+                .put("csn", csn)
+                .put("ce", ce)
+            val response = activeSession.sendCommand("NRF24_SET_PINS", args, timeoutMs = 8_000)
+            applyNrf24Status(response)
+            if (response?.optBoolean("ok") == true) {
+                _nrf24.update {
+                    it.copy(
+                        statusMessage = "NRF24 GPIOs saved. Detect the radio to apply them.",
+                    )
+                }
+                appendLog("NRF24 GPIO configuration saved.", tag = "nrf24")
+                addHistory("nrf24", "NRF24 GPIO configuration saved", HistoryLevel.SUCCESS)
+            } else {
+                val message = nrf24CommandError(response)
+                _nrf24.update { it.copy(errorMessage = message, statusMessage = null) }
+                appendLog("NRF24 GPIO save failed: $message", level = LogLevel.ERROR, tag = "nrf24")
+            }
+        } catch (t: Throwable) {
+            _nrf24.update {
+                it.copy(errorMessage = t.message ?: "Saving NRF24 GPIOs failed.")
+            }
+            appendLog(
+                "NRF24 GPIO save failed: ${t.message ?: t.javaClass.simpleName}",
+                level = LogLevel.ERROR,
+                tag = "nrf24",
+            )
+        } finally {
+            _nrf24.update { it.copy(configSaving = false) }
             updateForegroundService()
         }
     }
@@ -213,6 +290,8 @@ internal fun MainViewModel.startNrf24ListeningImpl(
 }
 
 internal fun MainViewModel.stopNrf24Impl(showStatus: Boolean = true) {
+    if (_nrf24.value.stopping) return
+    val operationToken = ++nrf24OperationToken
     val activeSession = session
     val current = _nrf24.value
     val shouldStop = current.running || current.initialized || current.connected
@@ -220,6 +299,7 @@ internal fun MainViewModel.stopNrf24Impl(showStatus: Boolean = true) {
         it.copy(
             listening = false,
             scanning = false,
+            continuousScanning = false,
             monitoring = false,
             starting = false,
         )
@@ -228,13 +308,14 @@ internal fun MainViewModel.stopNrf24Impl(showStatus: Boolean = true) {
         updateForegroundService()
         return
     }
-    if (_nrf24.value.stopping) return
     _nrf24.update { it.copy(stopping = true) }
     scope.launch {
         try {
             val response = activeSession.sendCommand("NRF24_STOP", timeoutMs = 6_000)
-            if (response != null) applyNrf24Status(response)
-            if (showStatus) {
+            if (operationToken == nrf24OperationToken && response != null) {
+                applyNrf24Status(response)
+            }
+            if (showStatus && operationToken == nrf24OperationToken) {
                 _nrf24.update { it.copy(statusMessage = "NRF24 stopped.") }
                 appendLog("NRF24 stopped.", tag = "nrf24")
             }
@@ -247,18 +328,113 @@ internal fun MainViewModel.stopNrf24Impl(showStatus: Boolean = true) {
                 )
             }
         } finally {
-            _nrf24.update {
-                it.copy(
-                    stopping = false,
-                    listening = false,
-                    scanning = false,
-                    monitoring = false,
-                    starting = false,
-                )
+            if (operationToken == nrf24OperationToken) {
+                _nrf24.update {
+                    it.copy(
+                        stopping = false,
+                        listening = false,
+                        scanning = false,
+                        continuousScanning = false,
+                        monitoring = false,
+                        starting = false,
+                    )
+                }
             }
             updateForegroundService()
         }
     }
+}
+
+internal fun MainViewModel.startNrf24RealtimeScanImpl() {
+    val activeSession = session ?: run {
+        _nrf24.update { it.copy(errorMessage = "Connect an NRSuite ESP32 first.") }
+        return
+    }
+    if (!nrf24FeatureAvailable()) {
+        _nrf24.update { it.copy(errorMessage = "Firmware does not advertise NRF24 support.") }
+        return
+    }
+    if (_nrf24.value.continuousScanning ||
+        _nrf24.value.starting ||
+        _nrf24.value.stopping
+    ) {
+        return
+    }
+    val operationToken = ++nrf24OperationToken
+
+    _nrf24.update {
+        it.copy(
+            continuousScanning = true,
+            scanning = false,
+            starting = true,
+            stopping = false,
+            listening = false,
+            monitoring = false,
+            errorMessage = null,
+            statusMessage = "Starting live spectrum stream…",
+            spectrumFrames = emptyList(),
+            latestSpectrumFrame = null,
+        )
+    }
+    scope.launch {
+        try {
+            val args = JSONObject()
+                .put("rx_window_us", 128)
+                .put("frame_ms", 100)
+                .put("smoothing", 3)
+            val response = activeSession.sendCommand(
+                "NRF24_SPECTRUM_START",
+                args,
+                timeoutMs = 8_000,
+            )
+            if (operationToken != nrf24OperationToken) return@launch
+            applyNrf24Status(response)
+            if (response?.optBoolean("ok") == true) {
+                _nrf24.update {
+                    it.copy(
+                        continuousScanning = true,
+                        starting = false,
+                        stopping = false,
+                        errorMessage = null,
+                        statusMessage = "Live spectrum stream running.",
+                    )
+                }
+                appendLog("NRF24 live spectrum stream started.", tag = "nrf24")
+                addHistory("nrf24", "NRF24 live spectrum stream started", HistoryLevel.INFO)
+            } else {
+                val message = nrf24CommandError(response)
+                _nrf24.update {
+                    it.copy(
+                        continuousScanning = false,
+                        scanning = false,
+                        starting = false,
+                        errorMessage = message,
+                        statusMessage = null,
+                    )
+                }
+                appendLog("NRF24 spectrum stream failed: $message", level = LogLevel.ERROR, tag = "nrf24")
+            }
+        } catch (t: Throwable) {
+            if (operationToken == nrf24OperationToken) {
+                _nrf24.update {
+                    it.copy(
+                        continuousScanning = false,
+                        scanning = false,
+                        starting = false,
+                        errorMessage = t.message ?: "NRF24 spectrum stream failed.",
+                    )
+                }
+                appendLog(
+                    "NRF24 spectrum stream failed: ${t.message ?: t.javaClass.simpleName}",
+                    level = LogLevel.ERROR,
+                    tag = "nrf24",
+                )
+            }
+        } finally {
+            updateForegroundService()
+        }
+    }
+    updateForegroundService()
 }
 
 internal fun MainViewModel.scanNrf24Impl(
@@ -463,12 +639,14 @@ internal fun MainViewModel.clearNrf24ScanImpl() {
             lastEventType = null,
             lastEventJson = null,
             recentEvents = emptyList(),
+            spectrumFrames = emptyList(),
+            latestSpectrumFrame = null,
         )
     }
 }
 
 internal fun MainViewModel.handleNrf24DisconnectedImpl() {
-    val wasActive = _nrf24.value.running
+    val wasActive = _nrf24.value.running || _nrf24.value.continuousScanning
     _nrf24.value = com.swp81x.nrsuite.core.nrf24.Nrf24UiState(
         statusMessage = if (wasActive) "ESP32 disconnected. NRF24 stopped." else null,
     )
@@ -480,17 +658,21 @@ internal fun MainViewModel.handleNrf24DisconnectedImpl() {
 
 internal fun MainViewModel.handleNrf24EventImpl(event: JSONObject) {
     val eventType = event.optString("type")
-    val eventText = event.toString().take(2_000)
-    _nrf24.update {
-        it.copy(
-            lastEventType = eventType,
-            lastEventJson = eventText,
-            recentEvents = (it.recentEvents + "[$eventType] $eventText").takeLast(80),
-            lastUpdatedAtMs = System.currentTimeMillis(),
-        )
+    if (eventType != "nrf24_spectrum_frame") {
+        val eventText = event.toString().take(2_000)
+        _nrf24.update {
+            it.copy(
+                lastEventType = eventType,
+                lastEventJson = eventText,
+                recentEvents = (it.recentEvents + "[$eventType] $eventText")
+                    .takeLast(NRF24_EVENT_BUFFER_LIMIT),
+                lastUpdatedAtMs = System.currentTimeMillis(),
+            )
+        }
     }
     when (eventType) {
         "nrf24_packet" -> handleNrf24PacketEvent(event)
+        "nrf24_spectrum_frame" -> handleNrf24SpectrumFrame(event)
         "nrf24_channel" -> {
             val hit = com.swp81x.nrsuite.core.nrf24.Nrf24LiveChannel(
                 channel = event.optInt("channel", -1).coerceIn(0, 125),
@@ -503,11 +685,12 @@ internal fun MainViewModel.handleNrf24EventImpl(event: JSONObject) {
                     .filterNot { it.channel == hit.channel }
                     .plus(hit)
                     .sortedBy { it.channel }
-                    .take(126)
+                    .take(NRF24_LIVE_CHANNEL_LIMIT)
                 state.copy(
                     supported = true,
                     scanning = true,
                     liveScanChannels = updated,
+                    lastScanChannel = hit.channel,
                     lastUpdatedAtMs = System.currentTimeMillis(),
                 )
             }
@@ -515,6 +698,24 @@ internal fun MainViewModel.handleNrf24EventImpl(event: JSONObject) {
         "nrf24_monitor_bucket" -> handleNrf24MonitorBucket(event)
         "nrf24_monitor_complete" -> handleNrf24MonitorComplete(event)
         "nrf24_scan_complete" -> handleNrf24ScanComplete(event)
+    }
+}
+
+private fun MainViewModel.handleNrf24SpectrumFrame(event: JSONObject) {
+    if (!_nrf24.value.continuousScanning) return
+    val frame = parseNrf24SpectrumFrame(event)
+    _nrf24.update { state ->
+        state.copy(
+            supported = true,
+            connected = true,
+            continuousScanning = true,
+            scanning = false,
+            starting = false,
+            latestSpectrumFrame = frame,
+            spectrumFrames = appendBoundedNrf24SpectrumFrame(state.spectrumFrames, frame),
+            statusMessage = "Live spectrum stream running.",
+            lastUpdatedAtMs = frame.receivedAtMs,
+        )
     }
 }
 
@@ -574,6 +775,7 @@ private fun MainViewModel.handleNrf24MonitorComplete(event: JSONObject) {
 
 private fun MainViewModel.handleNrf24ScanComplete(event: JSONObject) {
     val result = parseNrf24ScanResult(event)
+    val continuous = _nrf24.value.continuousScanning
     _nrf24.update {
         it.copy(
             supported = true,
@@ -589,33 +791,37 @@ private fun MainViewModel.handleNrf24ScanComplete(event: JSONObject) {
                         carrier = it.carrierHits > 0,
                     )
                 },
-            statusMessage = "Scan complete: ${result.activeChannels} active channel(s).",
+            statusMessage = if (continuous) {
+                "Live spectrum scanning."
+            } else {
+                "Scan complete: ${result.activeChannels} active channel(s)."
+            },
             lastUpdatedAtMs = result.receivedAtMs,
         )
     }
-    appendLog(
-        "NRF24 scan complete: ${result.activeChannels} active channel(s), " +
-            "${result.channelsScanned} scanned.",
-        tag = "nrf24",
-    )
-    addHistory(
-        "nrf24",
-        "NRF24 scan complete: ${result.activeChannels} active channel(s)",
-        HistoryLevel.SUCCESS,
-    )
+    // A live scan completes roughly once per second. Do not flood Runtime
+    // logs/history with one entry per repeated scan; log only the session
+    // lifecycle while continuous scanning is active.
+    if (!continuous) {
+        appendLog(
+            "NRF24 scan complete: ${result.activeChannels} active channel(s), " +
+                "${result.channelsScanned} scanned.",
+            tag = "nrf24",
+        )
+        addHistory(
+            "nrf24",
+            "NRF24 scan complete: ${result.activeChannels} active channel(s)",
+            HistoryLevel.SUCCESS,
+        )
+    }
     updateForegroundService()
 }
 
 private fun MainViewModel.applyNrf24Status(json: JSONObject?) {
     if (json == null) return
-    val pinsJson = json.optJSONObject("pins")
-    val pins = Nrf24Pins(
-        csn = pinsJson?.optionalInt("csn"),
-        ce = pinsJson?.optionalInt("ce"),
-        sck = pinsJson?.optionalInt("sck"),
-        miso = pinsJson?.optionalInt("miso"),
-        mosi = pinsJson?.optionalInt("mosi"),
-    )
+    val pins = parseNrf24Pins(json.optJSONObject("pins"))
+    val defaultPins = parseNrf24Pins(json.optJSONObject("default_pins"))
+    val gpioOptions = parseNrf24GpioOptions(json)
     val responseOk = json.optBoolean("ok", true)
     val message = json.optString("msg").ifBlank { json.optString("error") }
     _nrf24.update {
@@ -627,6 +833,10 @@ private fun MainViewModel.applyNrf24Status(json: JSONObject?) {
             listening = json.optBoolean("listening", it.listening),
             scanning = json.optBoolean("scanning", it.scanning),
             monitoring = json.optBoolean("monitoring", it.monitoring),
+            continuousScanning = json.optBoolean(
+                "spectrum_streaming",
+                it.continuousScanning,
+            ),
             channel = sanitizeNrf24Channel(json.optInt("channel", it.channel)),
             rate = json.optString("rate").ifBlank {
                 json.optString("data_rate", it.rate)
@@ -640,7 +850,10 @@ private fun MainViewModel.applyNrf24Status(json: JSONObject?) {
                 json.optBoolean("dynamic_payloads", it.dynamicPayload),
             ),
             packetCount = json.optLong("packet_count", json.optLong("packets", it.packetCount)),
-            pins = if (pins.configured) pins else it.pins,
+            pins = pins ?: it.pins,
+            defaultPins = defaultPins ?: it.defaultPins,
+            availableGpios = gpioOptions.ifEmpty { it.availableGpios },
+            pinsCustom = json.optBoolean("pins_custom", it.pinsCustom),
             spiHz = json.optionalLong("spi_hz") ?: it.spiHz,
             freeHeap = json.optionalLong("free_heap") ?: it.freeHeap,
             largestBlock = json.optionalLong("largest_block") ?: it.largestBlock,

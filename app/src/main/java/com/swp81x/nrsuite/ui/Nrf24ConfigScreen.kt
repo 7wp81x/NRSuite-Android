@@ -2,38 +2,61 @@ package com.swp81x.nrsuite.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SettingsInputAntenna
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.MainViewModel
 import com.swp81x.nrsuite.core.nrf24.Nrf24UiState
-import com.swp81x.nrsuite.ui.components.ModuleStatusCard
-import com.swp81x.nrsuite.ui.components.ModuleStatusState
 import com.swp81x.nrsuite.ui.components.NrPrimaryButton
 import com.swp81x.nrsuite.ui.components.NrQuietButton
+import com.swp81x.nrsuite.ui.components.NrSecondaryButton
+import com.swp81x.nrsuite.ui.components.StatusIndicator
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrSurface
+import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.StatusAmber
+import com.swp81x.nrsuite.ui.theme.StatusGreen
+import com.swp81x.nrsuite.ui.theme.StatusNeutral
 import com.swp81x.nrsuite.ui.theme.StatusRed
 
 @Composable
@@ -42,8 +65,18 @@ internal fun Nrf24ConfigRoute(
     connected: Boolean,
     featureSupported: Boolean,
     modifier: Modifier = Modifier,
+    deviceChip: String? = null,
+    firmwareVersion: String? = null,
 ) {
     val state by viewModel.nrf24.collectAsState()
+
+    LaunchedEffect(connected, featureSupported) {
+        if (connected && featureSupported) viewModel.refreshNrf24Status()
+    }
+    DisposableEffect(viewModel) {
+        onDispose { viewModel.stopNrf24(showStatus = false) }
+    }
+
     Nrf24ConfigScreen(
         connected = connected,
         featureSupported = featureSupported,
@@ -51,7 +84,10 @@ internal fun Nrf24ConfigRoute(
         onRefresh = viewModel::refreshNrf24Status,
         onInit = viewModel::initNrf24,
         onDiagnostics = viewModel::refreshNrf24Diagnostics,
+        onSetPins = viewModel::setNrf24Pins,
         modifier = modifier,
+        deviceChip = deviceChip,
+        firmwareVersion = firmwareVersion,
     )
 }
 
@@ -63,20 +99,51 @@ fun Nrf24ConfigScreen(
     onRefresh: () -> Unit,
     onInit: () -> Unit,
     onDiagnostics: () -> Unit,
+    onSetPins: (sck: Int, miso: Int, mosi: Int, csn: Int, ce: Int) -> Unit,
     modifier: Modifier = Modifier,
+    deviceChip: String? = null,
+    firmwareVersion: String? = null,
 ) {
-    val statusState = when {
-        !connected || !featureSupported -> ModuleStatusState.DISCONNECTED
-        state.errorMessage != null -> ModuleStatusState.ALERT
-        state.connected -> ModuleStatusState.READY
-        else -> ModuleStatusState.READY
+    var sckMenu by remember { mutableStateOf(false) }
+    var misoMenu by remember { mutableStateOf(false) }
+    var mosiMenu by remember { mutableStateOf(false) }
+    var csnMenu by remember { mutableStateOf(false) }
+    var ceMenu by remember { mutableStateOf(false) }
+
+    var selectedSck by rememberSaveable { mutableIntStateOf(state.pins.sck ?: -1) }
+    var selectedMiso by rememberSaveable { mutableIntStateOf(state.pins.miso ?: -1) }
+    var selectedMosi by rememberSaveable { mutableIntStateOf(state.pins.mosi ?: -1) }
+    var selectedCsn by rememberSaveable { mutableIntStateOf(state.pins.csn ?: -1) }
+    var selectedCe by rememberSaveable { mutableIntStateOf(state.pins.ce ?: -1) }
+
+    LaunchedEffect(state.pins) {
+        selectedSck = state.pins.sck ?: -1
+        selectedMiso = state.pins.miso ?: -1
+        selectedMosi = state.pins.mosi ?: -1
+        selectedCsn = state.pins.csn ?: -1
+        selectedCe = state.pins.ce ?: -1
     }
-    val subtitle = when {
-        !connected -> "Connect an NRSuite ESP32 with the C3 NRF24 profile."
-        !featureSupported -> "This firmware does not advertise NRF24 support."
-        state.connected -> "Radio detected on the C3 external header."
-        else -> "NRF24 has not been initialized yet."
-    }
+
+    val pins = listOf(selectedSck, selectedMiso, selectedMosi, selectedCsn, selectedCe)
+    val duplicatePins = pins.filter { it >= 0 }.size != pins.filter { it >= 0 }.distinct().size
+    val pinsChanged = state.pins.configured &&
+        (selectedSck != state.pins.sck ||
+            selectedMiso != state.pins.miso ||
+            selectedMosi != state.pins.mosi ||
+            selectedCsn != state.pins.csn ||
+            selectedCe != state.pins.ce)
+    val canEditPins = connected &&
+        featureSupported &&
+        !state.configSaving &&
+        !state.running &&
+        state.availableGpios.isNotEmpty()
+    val canSavePins = canEditPins && pins.all { it >= 0 } && !duplicatePins && pinsChanged
+    val radioDetected = state.connected || state.beginOk
+    val busy = state.starting || state.stopping || state.configSaving
+    val linkLabel = listOfNotNull(
+        deviceChip?.takeIf { it.isNotBlank() },
+        firmwareVersion?.takeIf { it.isNotBlank() }?.let { "fw $it" },
+    ).joinToString(" · ").ifBlank { "ESP32" }
 
     Column(
         modifier = modifier
@@ -85,130 +152,338 @@ fun Nrf24ConfigScreen(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        ModuleStatusCard(
-            icon = Icons.Default.Settings,
-            title = "NRF24 Config",
-            subtitle = subtitle,
-            state = statusState,
-        ) {
-            Text(
-                text = "Active module: ${if (state.connected) "NRF24" else "none"}",
-                style = MaterialTheme.typography.bodySmall,
-                color = NrOnSurfaceVariant,
-            )
-        }
-
-        Card(
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = NrSurface),
-            border = BorderStroke(1.dp, NrOutline.copy(alpha = 0.30f)),
-            shape = RoundedCornerShape(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
                 Text(
-                    text = "ESP32-C3 default header profile",
-                    style = MaterialTheme.typography.titleSmall,
+                    text = "NRF24 configuration",
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "Shared NRF24 / CC1101 2x4 header. SPI speed is deliberately conservative at 1 MHz.",
+                    text = "External radio and GPIO profile.",
                     style = MaterialTheme.typography.bodySmall,
                     color = NrOnSurfaceVariant,
                 )
-                PinRow("CSN", state.pins.csn)
-                PinRow("CE (NRF24)", state.pins.ce)
-                PinRow("SCK", state.pins.sck)
-                PinRow("MISO", state.pins.miso)
-                PinRow("MOSI", state.pins.mosi)
-                PinRow("SPI speed", state.spiHz?.let { "${it / 1_000} kHz" } ?: "1 MHz")
+            }
+            OutlinedButton(
+                onClick = onRefresh,
+                enabled = connected && featureSupported && !busy,
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Refresh")
             }
         }
 
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = NrSurface),
-            border = BorderStroke(1.dp, StatusAmber.copy(alpha = 0.45f)),
-            shape = RoundedCornerShape(12.dp),
-        ) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "Configuration status",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+        ConfigCard(title = "NRF24 radio") {
+            StatusIndicator(
+                label = when {
+                    !connected -> "ESP32 disconnected"
+                    !featureSupported -> "NRF24 unavailable"
+                    radioDetected -> if (state.running) "Radio active" else "Radio detected"
+                    else -> "Radio not detected"
+                },
+                color = when {
+                    !connected || !featureSupported -> StatusNeutral
+                    radioDetected -> if (state.running) StatusGreen else MaterialTheme.colorScheme.primary
+                    else -> StatusAmber
+                },
+                subtitle = when {
+                    !connected -> "Connect an NRSuite ESP32 to load the radio."
+                    !featureSupported -> "Connected firmware does not advertise nrf24."
+                    state.scanning -> "Running a scan."
+                    state.listening -> "Listening on channel ${state.channel}."
+                    radioDetected -> "Idle; detection does not start listening."
+                    else -> "Save the GPIO profile, then detect the radio."
+                },
+            )
+            ConfigValueRow("Connection", if (connected) linkLabel else "Disconnected")
+            ConfigValueRow("Mode", nrf24ModeLabel(state))
+            ConfigValueRow("External slot", if (state.running) "NRF24" else "None")
+            ConfigValueRow("SPI", state.spiHz?.let { "${it / 1_000} kHz" } ?: "—")
+            if (state.freeHeap != null || state.largestBlock != null) {
+                ConfigValueRow(
+                    "Heap",
+                    "${state.freeHeap?.let(::formatBytes) ?: "—"} free · " +
+                        "${state.largestBlock?.let(::formatBytes) ?: "—"} largest",
                 )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NrPrimaryButton(
+                    text = "Detect radio",
+                    onClick = onInit,
+                    enabled = connected && featureSupported && !busy,
+                    leadingIcon = Icons.Default.SettingsInputAntenna,
+                    compact = true,
+                )
+                NrSecondaryButton(
+                    text = "Diagnostics",
+                    onClick = onDiagnostics,
+                    enabled = connected && featureSupported && !busy,
+                    leadingIcon = Icons.Default.Tune,
+                    compact = true,
+                )
+            }
+            state.diagnosticsText?.let { diagnostics ->
                 Text(
-                    text = "The C3 pin profile is currently firmware-managed so a bad pin map cannot " +
-                        "take down the USB/radio path. Dynamic pin remapping will be added with the " +
-                        "shared NRF24/CC1101 board-profile editor.",
+                    text = diagnostics,
                     style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
                     color = NrOnSurfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
                 )
-                if (state.freeHeap != null) {
-                    Text(
-                        text = "heap=${state.freeHeap} · largest=${state.largestBlock ?: "—"}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = if (state.heapGuardOk == false) StatusRed else NrOnSurfaceVariant,
+            }
+        }
+
+        ConfigCard(title = "GPIO profile") {
+            Text(
+                text = if (state.pinsCustom) "Custom GPIOs saved on the device." else "Using firmware board defaults.",
+                style = MaterialTheme.typography.bodySmall,
+                color = NrOnSurfaceVariant,
+            )
+            if (!connected || !featureSupported || state.availableGpios.isEmpty()) {
+                Text(
+                    text = when {
+                        !connected -> "Connect an NRSuite ESP32 to load safe GPIO choices."
+                        !featureSupported -> "This firmware does not expose NRF24 GPIO settings."
+                        else -> "No GPIO choices received. Refresh or update the firmware."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StatusAmber,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GpioSelector(
+                    label = "SCK",
+                    selected = selectedSck,
+                    options = state.availableGpios,
+                    enabled = canEditPins,
+                    expanded = sckMenu,
+                    onExpandedChange = { sckMenu = it },
+                    onSelected = { selectedSck = it },
+                    contentDescription = "Choose NRF24 SCK GPIO",
+                    modifier = Modifier.weight(1f),
+                )
+                GpioSelector(
+                    label = "MISO",
+                    selected = selectedMiso,
+                    options = state.availableGpios,
+                    enabled = canEditPins,
+                    expanded = misoMenu,
+                    onExpandedChange = { misoMenu = it },
+                    onSelected = { selectedMiso = it },
+                    contentDescription = "Choose NRF24 MISO GPIO",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GpioSelector(
+                    label = "MOSI",
+                    selected = selectedMosi,
+                    options = state.availableGpios,
+                    enabled = canEditPins,
+                    expanded = mosiMenu,
+                    onExpandedChange = { mosiMenu = it },
+                    onSelected = { selectedMosi = it },
+                    contentDescription = "Choose NRF24 MOSI GPIO",
+                    modifier = Modifier.weight(1f),
+                )
+                GpioSelector(
+                    label = "CSN",
+                    selected = selectedCsn,
+                    options = state.availableGpios,
+                    enabled = canEditPins,
+                    expanded = csnMenu,
+                    onExpandedChange = { csnMenu = it },
+                    onSelected = { selectedCsn = it },
+                    contentDescription = "Choose NRF24 CSN GPIO",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GpioSelector(
+                    label = "CE",
+                    selected = selectedCe,
+                    options = state.availableGpios,
+                    enabled = canEditPins,
+                    expanded = ceMenu,
+                    onExpandedChange = { ceMenu = it },
+                    onSelected = { selectedCe = it },
+                    contentDescription = "Choose NRF24 CE GPIO",
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.weight(1f))
+            }
+            if (duplicatePins) {
+                Text(
+                    text = "GPIOs must be different.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StatusRed,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NrPrimaryButton(
+                    text = "Save GPIOs",
+                    onClick = { onSetPins(selectedSck, selectedMiso, selectedMosi, selectedCsn, selectedCe) },
+                    enabled = canSavePins,
+                    leadingIcon = Icons.Default.CheckCircle,
+                    compact = true,
+                )
+                NrQuietButton(
+                    text = "Defaults",
+                    onClick = {
+                        selectedSck = state.defaultPins.sck ?: -1
+                        selectedMiso = state.defaultPins.miso ?: -1
+                        selectedMosi = state.defaultPins.mosi ?: -1
+                        selectedCsn = state.defaultPins.csn ?: -1
+                        selectedCe = state.defaultPins.ce ?: -1
+                    },
+                    enabled = canEditPins && state.defaultPins.configured,
+                    compact = true,
+                )
+            }
+        }
+
+        state.errorMessage?.let { message -> MessageCard(text = message, color = StatusRed) }
+        state.statusMessage?.let { message ->
+            MessageCard(
+                text = message,
+                color = when {
+                    state.configSaving || state.starting -> StatusAmber
+                    state.errorMessage != null -> StatusRed
+                    else -> StatusGreen
+                },
+            )
+        }
+
+        Spacer(Modifier.height(40.dp))
+    }
+}
+
+@Composable
+private fun GpioSelector(
+    label: String,
+    selected: Int,
+    options: List<Int>,
+    enabled: Boolean,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onSelected: (Int) -> Unit,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = MaterialTheme.typography.labelMedium)
+        Box {
+            OutlinedButton(
+                onClick = { onExpandedChange(true) },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = enabled,
+            ) {
+                Text(
+                    text = if (selected >= 0) "GPIO $selected" else "Select",
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(Icons.Default.ArrowDropDown, contentDescription = contentDescription)
+            }
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { onExpandedChange(false) },
+            ) {
+                options.forEach { gpio ->
+                    DropdownMenuItem(
+                        text = { Text("GPIO $gpio") },
+                        onClick = {
+                            onSelected(gpio)
+                            onExpandedChange(false)
+                        },
                     )
                 }
             }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            NrPrimaryButton(
-                text = "Detect / init",
-                onClick = onInit,
-                enabled = connected && featureSupported && !state.starting,
-                leadingIcon = Icons.Default.PlayArrow,
-                compact = true,
-            )
-            NrQuietButton(
-                text = "Refresh",
-                onClick = onRefresh,
-                enabled = connected && featureSupported,
-                compact = true,
-            )
-            NrQuietButton(
-                text = "Diagnostics",
-                onClick = onDiagnostics,
-                enabled = connected && featureSupported && !state.starting,
-                compact = true,
-            )
-        }
-
-        state.errorMessage?.let { message ->
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = StatusRed,
-            )
-        }
-        state.statusMessage?.let { message ->
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = NrOnSurfaceVariant,
-            )
         }
     }
 }
 
 @Composable
-private fun PinRow(label: String, value: Any?) {
+private fun ConfigCard(
+    title: String,
+    content: @Composable () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = NrSurface),
+        border = BorderStroke(0.5.dp, NrOutline),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            content()
+        }
+    }
+}
+
+@Composable
+private fun ConfigValueRow(
+    label: String,
+    value: String,
+    valueColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface,
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
             color = NrOnSurfaceVariant,
         )
         Text(
-            text = value?.toString() ?: "—",
-            style = MaterialTheme.typography.bodyMedium,
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
             fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = valueColor,
         )
     }
+}
+
+@Composable
+private fun MessageCard(text: String, color: androidx.compose.ui.graphics.Color) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.60f)),
+        shape = RoundedCornerShape(10.dp),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = color,
+            modifier = Modifier.padding(12.dp),
+        )
+    }
+}
+
+private fun formatBytes(value: Long): String =
+    value.toString().reversed().chunked(3).joinToString(",").reversed() + " B"
+
+private fun nrf24ModeLabel(state: Nrf24UiState): String = when {
+    state.stopping -> "Stopping"
+    state.starting -> "Starting"
+    state.continuousScanning -> "Live scan"
+    state.scanning -> "Scanning"
+    state.monitoring -> "Monitoring"
+    state.listening -> "Listening"
+    else -> "Idle"
 }
