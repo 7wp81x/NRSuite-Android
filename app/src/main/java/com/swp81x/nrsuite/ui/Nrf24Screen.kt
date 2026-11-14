@@ -2,6 +2,7 @@ package com.swp81x.nrsuite.ui
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,6 +42,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -52,6 +57,7 @@ import com.swp81x.nrsuite.core.nrf24.NRF24_MIN_CHANNEL
 import com.swp81x.nrsuite.core.nrf24.NRF24_MIN_PAYLOAD_SIZE
 import com.swp81x.nrsuite.core.nrf24.NRF24_RATES
 import com.swp81x.nrsuite.MainViewModel
+import com.swp81x.nrsuite.core.nrf24.Nrf24ScanResult
 import com.swp81x.nrsuite.core.nrf24.Nrf24UiState
 import com.swp81x.nrsuite.core.nrf24.normalizeNrf24Address
 import com.swp81x.nrsuite.ui.components.ModuleStatusCard
@@ -66,6 +72,7 @@ import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrSurface
 import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.StatusAmber
+import com.swp81x.nrsuite.ui.theme.StatusGreen
 import com.swp81x.nrsuite.ui.theme.StatusRed
 
 private fun buildLiveSpectrumLines(channels: List<com.swp81x.nrsuite.core.nrf24.Nrf24LiveChannel>): List<String> {
@@ -110,6 +117,175 @@ internal fun Nrf24ModuleRoute(
         onClearResults = viewModel::clearNrf24Scan,
         modifier = modifier,
     )
+}
+
+private fun spectrumScores(
+    liveChannels: List<com.swp81x.nrsuite.core.nrf24.Nrf24LiveChannel>,
+    result: Nrf24ScanResult?,
+): List<Float> {
+    val scores = FloatArray(126)
+    if (result != null) {
+        result.channels.forEach { channel ->
+            if (channel.channel in scores.indices) {
+                scores[channel.channel] = channel.score.toFloat()
+            }
+        }
+    } else {
+        liveChannels.forEach { hit ->
+            if (hit.channel in scores.indices) {
+                scores[hit.channel] = when {
+                    hit.rpd && hit.carrier -> 3f
+                    hit.rpd -> 2f
+                    hit.carrier -> 1f
+                    else -> 0f
+                }
+            }
+        }
+    }
+    return scores.toList()
+}
+
+@Composable
+private fun SpectrumWaveCard(
+    state: Nrf24UiState,
+    modifier: Modifier = Modifier,
+) {
+    val scores = spectrumScores(state.liveScanChannels, state.scanResult)
+    val peakScore = scores.maxOrNull() ?: 0f
+    val activeChannels = scores.count { it > 0f }
+    val peakChannel = scores.indexOf(peakScore).takeIf { it >= 0 && peakScore > 0f }
+    val primary = MaterialTheme.colorScheme.primary
+    val outline = NrOutline
+    val statusRed = StatusRed
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = NrSurface),
+        border = BorderStroke(
+            1.dp,
+            if (state.scanning) StatusGreen.copy(alpha = 0.65f)
+            else NrOutline.copy(alpha = 0.30f),
+        ),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "2.4 GHz spectrum",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "nRF24 channels 0–125 · RPD + carrier",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = when {
+                        state.scanning -> "LIVE SCAN"
+                        state.monitoring -> "LIVE MONITOR"
+                        state.scanResult != null -> "LAST SCAN"
+                        else -> "IDLE"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = when {
+                        state.scanning || state.monitoring -> StatusGreen
+                        state.scanResult != null -> MaterialTheme.colorScheme.primary
+                        else -> NrOnSurfaceVariant
+                    },
+                )
+            }
+
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(150.dp),
+            ) {
+                val chartTop = 6.dp.toPx()
+                val chartBottom = size.height - 4.dp.toPx()
+                val chartHeight = (chartBottom - chartTop).coerceAtLeast(1f)
+                val slotWidth = size.width / 126f
+                val gap = (slotWidth * 0.22f).coerceAtMost(1.5f)
+                val barWidth = (slotWidth - gap).coerceAtLeast(1f)
+
+                // Horizontal activity grid.
+                repeat(4) { index ->
+                    val y = chartTop + chartHeight * index / 3f
+                    drawLine(
+                        color = outline.copy(alpha = 0.14f),
+                        start = Offset(0f, y),
+                        end = Offset(size.width, y),
+                        strokeWidth = 1f,
+                    )
+                }
+
+                val scale = peakScore.coerceAtLeast(1f)
+                scores.forEachIndexed { channel, score ->
+                    val normalized = (score / scale).coerceIn(0f, 1f)
+                    val barHeight = if (score <= 0f) {
+                        2.dp.toPx()
+                    } else {
+                        (chartHeight * (0.10f + normalized * 0.90f)).coerceAtLeast(5.dp.toPx())
+                    }
+                    val top = chartBottom - barHeight
+                    val color = if (score <= 0f) {
+                        outline.copy(alpha = 0.18f)
+                    } else {
+                        lerp(primary, statusRed, normalized * 0.85f)
+                    }
+                    drawRoundRect(
+                        color = color,
+                        topLeft = Offset(channel * slotWidth + gap / 2f, top),
+                        size = Size(barWidth, barHeight),
+                        cornerRadius = CornerRadius(1.5f, 1.5f),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                listOf(0, 25, 50, 75, 100, 125).forEach { channel ->
+                    Text(
+                        text = channel.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = NrOnSurfaceVariant,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "Active: $activeChannels/126",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = if (activeChannels > 0) MaterialTheme.colorScheme.primary
+                    else NrOnSurfaceVariant,
+                )
+                Text(
+                    text = peakChannel?.let { "Peak: CH $it · ${peakScore.toInt()}" }
+                        ?: "Peak: —",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = NrOnSurfaceVariant,
+                )
+                Text(
+                    text = "RPD/carrier",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = NrOnSurfaceVariant,
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -182,7 +358,7 @@ fun Nrf24Screen(
     ) {
         ModuleStatusCard(
             icon = Icons.Default.SettingsRemote,
-            title = "NRF24L01+",
+            title = "Spectrum Analyzer",
             subtitle = statusSubtitle,
             state = statusState,
         ) {
@@ -203,6 +379,11 @@ fun Nrf24Screen(
                 )
             }
         }
+
+        SpectrumWaveCard(
+            state = state,
+            modifier = Modifier,
+        )
 
         if (!connected || !featureSupported) {
             Text(

@@ -2557,7 +2557,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                         "IR" -> categoryColor("IR")
                         "RFID" -> categoryColor("RFID")
                         "Sensors" -> categoryColor("Sensors")
-                        "NRF24" -> categoryColor("NRF24")
+                        "Spectrum Analyzer" -> categoryColor("Spectrum Analyzer")
                         else -> null
                     },
                     irTxLabel = irTxChipLabel,

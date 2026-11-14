@@ -62,6 +62,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -572,9 +573,9 @@ internal fun HomeScreen(
                     available = true,
                 ),
                 CategorySpec(
-                    name = "NRF24",
-                    icon = Icons.Default.SettingsRemote,
-                    iconTint = categoryColor("NRF24"),
+                    name = "Spectrum Analyzer",
+                    icon = Icons.Default.BarChart,
+                    iconTint = categoryColor("Spectrum Analyzer"),
                     moduleIds = listOf("nrf24"),
                     available = true,
                 ),

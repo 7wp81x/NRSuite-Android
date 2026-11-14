@@ -70,6 +70,7 @@ class NrSession(
     @Volatile private var closed = false
     @Volatile private var lastInboundDataAtMs = 0L
     @Volatile private var scanOperationDepth = 0
+    @Volatile private var nrf24TraceEnabled = false
 
     /** True while a scan command and its pull-based retrieval are in flight. */
     val isScanOperationActive: Boolean
@@ -635,6 +636,7 @@ class NrSession(
 
         return try {
             if (cmd.startsWith("NRF24_")) {
+                nrf24TraceEnabled = true
                 android.util.Log.d("NRSuiteWire", "TX id=$id cmd=$cmd args=$args")
             }
             sendFrame(FrameType.COMMAND, id, payload)
@@ -718,6 +720,14 @@ class NrSession(
                     val frames = decoder.feed(received)
                     if (frames.isNotEmpty()) diagnosticSawProtocolFrame = true
                     for (frame in frames) {
+                        if (nrf24TraceEnabled) {
+                            android.util.Log.d(
+                                "NRSuiteWire",
+                                "RX FRAME type=${frame.type} id=${frame.id} " +
+                                    "len=${frame.payload.size} " +
+                                    "payload=${frame.payloadAsString.replace("\n", " ").take(1_200)}",
+                            )
+                        }
                         handleFrame(frame)
                     }
                 }
@@ -744,18 +754,21 @@ class NrSession(
     }
 
     private fun handleResponse(frame: Frame) {
-        val json = parseJson(frame)
+        val payloadText = frame.payloadAsString
+        val parseResult = runCatching { JSONObject(payloadText) }
+        val json = parseResult.getOrNull()
         if (json == null) {
-            val preview = frame.payloadAsString
-                .replace("\n", " ")
-                .replace("\r", " ")
-                .take(320)
-            val hex = frame.payload.take(80).joinToString(" ") { "%02X".format(it) }
-            log("Invalid JSON response for frame id=${frame.id} len=${frame.payload.size} payload=$preview")
+            val errorText = parseResult.exceptionOrNull()?.message ?: "unknown JSON error"
+            val oneLine = payloadText.replace("\n", " ").replace("\r", " ")
+            log(
+                "Invalid JSON response for frame id=${frame.id} len=${frame.payload.size} " +
+                    "error=$errorText payload=$oneLine",
+            )
             android.util.Log.w(
                 "NRSuiteWire",
                 "Invalid JSON response id=${frame.id} len=${frame.payload.size} " +
-                    "payload=$preview hex=$hex",
+                    "error=$errorText payload=$oneLine " +
+                    "hex=${frame.payload.joinToString(" ") { "%02X".format(it) }}",
             )
             return
         }
@@ -763,17 +776,19 @@ class NrSession(
     }
 
     private suspend fun handleEvent(frame: Frame) {
-        val json = parseJson(frame)
+        val payloadText = frame.payloadAsString
+        val parseResult = runCatching { JSONObject(payloadText) }
+        val json = parseResult.getOrNull()
         if (json == null) {
             invalidEventPayloads.incrementAndGet()
-            val preview = frame.payloadAsString
-                .replace("\n", " ")
-                .replace("\r", " ")
-                .take(160)
+            val errorText = parseResult.exceptionOrNull()?.message ?: "unknown JSON error"
+            val oneLine = payloadText.replace("\n", " ").replace("\r", " ")
             android.util.Log.w(
                 "NRSuiteWire",
-                "Invalid JSON event id=${frame.id} " +
-                    "invalidEvents=${invalidEventPayloads.get()} payload=$preview",
+                "Invalid JSON event id=${frame.id} len=${frame.payload.size} " +
+                    "invalidEvents=${invalidEventPayloads.get()} error=$errorText " +
+                    "payload=$oneLine " +
+                    "hex=${frame.payload.joinToString(" ") { "%02X".format(it) }}",
             )
             return
         }

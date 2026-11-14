@@ -571,10 +571,10 @@ internal val modules = listOf(
 
     ModuleCardSpec(
         id = "nrf24",
-        title = "NRF24",
-        description = "Exclusive 2.4 GHz external module: detection, listen, channel scan, monitor, and packet observation.",
-        icon = Icons.Default.SettingsRemote,
-        category = "NRF24",
+        title = "Spectrum Analyzer",
+        description = "Live nRF24 2.4 GHz channel spectrum, RPD/carrier activity, diagnostics, monitoring, and packet observation.",
+        icon = Icons.Default.BarChart,
+        category = "Spectrum Analyzer",
         radio = "2.4GHz",
         available = true,
     ),

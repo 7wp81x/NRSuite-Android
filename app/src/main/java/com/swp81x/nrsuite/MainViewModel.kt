@@ -2821,8 +2821,11 @@ class MainViewModel(internal val app: Application) {
                     if (tracked?.session !== session) break
                     if (session.state.value !is ConnectionState.Connected) continue
                     // Scan result transfer must not compete with periodic
-                    // telemetry traffic on the UART bridge.
+                    // telemetry traffic on the UART bridge. NRF24 scans and
+                    // monitors also produce their own event stream and must not
+                    // be interrupted by a periodic STATUS request.
                     if (session.isScanOperationActive) continue
+                    if (_nrf24.value.running) continue
                     runCatching { session.refreshStatus() }
                 }
             },
