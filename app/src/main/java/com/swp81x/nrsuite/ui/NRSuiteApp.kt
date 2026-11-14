@@ -570,6 +570,16 @@ internal val modules = listOf(
     ),
 
     ModuleCardSpec(
+        id = "nrf24",
+        title = "NRF24",
+        description = "Exclusive 2.4 GHz external module: detection, listen, channel scan, monitor, and packet observation.",
+        icon = Icons.Default.SettingsRemote,
+        category = "External Modules",
+        radio = "2.4GHz",
+        available = true,
+    ),
+
+    ModuleCardSpec(
         id = "rf",
         title = "RF",
         description = "Sub-GHz radio frequency module (planned).",

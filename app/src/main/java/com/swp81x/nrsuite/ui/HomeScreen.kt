@@ -572,6 +572,13 @@ internal fun HomeScreen(
                     available = true,
                 ),
                 CategorySpec(
+                    name = "External Modules",
+                    icon = Icons.Default.SettingsRemote,
+                    iconTint = categoryColor("External Modules"),
+                    moduleIds = listOf("nrf24"),
+                    available = true,
+                ),
+                CategorySpec(
                     name = "RF",
                     icon = Icons.Default.Radio,
                     iconTint = categoryColor("RF"),

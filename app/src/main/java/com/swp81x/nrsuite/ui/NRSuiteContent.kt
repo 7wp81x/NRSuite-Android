@@ -145,6 +145,7 @@ import com.swp81x.nrsuite.core.ir.IrRemoteSource
 import com.swp81x.nrsuite.core.ir.IrTransmitBackend
 import com.swp81x.nrsuite.core.log.NrSuiteMemoryLogger
 import com.swp81x.nrsuite.core.session.ConnectionState
+import com.swp81x.nrsuite.core.nrf24.shouldShowNrf24Card
 import com.swp81x.nrsuite.core.terminal.TerminalConnectionState
 import com.swp81x.nrsuite.core.terminal.shouldAttemptTerminalAutoconnect
 import com.swp81x.nrsuite.core.update.AppUpdateDownloadState
@@ -579,6 +580,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             "ble_pin_bruteforce" -> "ble_pin_bruteforce"
             "ld2450" -> "ld2450"
             "rfid" -> "rfid"
+            "nrf24" -> "nrf24"
             "ir_receiver" -> "ir_rx"
             else -> null
         }
@@ -655,6 +657,11 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             },
         )
     }
+    }.filterNot { module ->
+        // External modules are hidden when a connected firmware build does not
+        // advertise them. With no device attached, keep the card visible so the
+        // user can see the device requirement.
+        module.id == "nrf24" && !shouldShowNrf24Card(isDeviceConnected, deviceFeatures)
     }
 
     var selectedTab by rememberSaveable { mutableStateOf(AppTab.HOME) }
@@ -714,6 +721,9 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             activeModuleId != "wps_pixie_live"
         ) {
             viewModel.resetWpsPixieLiveScreen()
+        }
+        if (previousActiveModuleId == "nrf24" && activeModuleId != "nrf24") {
+            viewModel.stopNrf24(showStatus = false)
         }
         if (previousActiveModuleId != activeModuleId &&
             (previousActiveModuleId?.startsWith("ir") == true ||
@@ -1024,6 +1034,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
         serialMonitorConnected && serialMonitorSelected?.device?.deviceId == deviceId
 
     val activeModule = liveModules.firstOrNull { it.id == activeModuleId }
+        ?: modules.firstOrNull { it.id == activeModuleId }
     val irTxChipLabel = when (irTransmitBackend) {
         IrTransmitBackend.PHONE -> if (irCapabilities.hasEmitter) "TX: Phone" else "TX: Unavailable"
         IrTransmitBackend.ESP32 -> if (connected != null &&
@@ -2195,6 +2206,13 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 )
             }
 
+            activeModuleId == "nrf24" -> Nrf24ModuleRoute(
+                viewModel = viewModel,
+                connected = isDeviceConnected,
+                featureSupported = "nrf24" in deviceFeatures,
+                modifier = Modifier,
+            )
+
             activeModuleId == "rfid" -> {
                 RfidScreen(
                     connected = isDeviceConnected,
@@ -2539,6 +2557,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                         "IR" -> categoryColor("IR")
                         "RFID" -> categoryColor("RFID")
                         "Sensors" -> categoryColor("Sensors")
+                        "External Modules" -> categoryColor("External Modules")
                         else -> null
                     },
                     irTxLabel = irTxChipLabel,

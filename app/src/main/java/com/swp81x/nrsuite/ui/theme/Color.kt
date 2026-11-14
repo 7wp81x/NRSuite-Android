@@ -254,6 +254,7 @@ internal fun categoryColor(category: String, isLight: Boolean): Color = if (isLi
         "Sensors" -> Color(0xFF0284C7)
         "Mesh" -> Color(0xFF4F46E5)
         "IR" -> Color(0xFFBE123C)
+        "External Modules" -> Color(0xFF0F766E)
         else -> Color(0xFF64748B)
     }
 } else {
@@ -273,6 +274,7 @@ internal fun categoryColor(category: String, isLight: Boolean): Color = if (isLi
         "Sensors" -> Color(0xFF38BDF8)
         "Mesh" -> Color(0xFF7C6FF0)
         "IR" -> Color(0xFFFB7185)
+        "External Modules" -> Color(0xFF2DD4BF)
         else -> Color(0xFF8B949E)
     }
 }

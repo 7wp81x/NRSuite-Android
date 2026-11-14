@@ -54,6 +54,7 @@ import com.swp81x.nrsuite.core.hid.BlePinAttemptRecord
 import com.swp81x.nrsuite.core.hid.BlePinBruteforceUiState
 import com.swp81x.nrsuite.core.hid.PinAttemptRecord
 import com.swp81x.nrsuite.core.sensors.Ld2450UiState
+import com.swp81x.nrsuite.core.nrf24.Nrf24UiState
 import com.swp81x.nrsuite.core.rfid.RfidUiState
 import com.swp81x.nrsuite.core.hid.PinBruteforceUiState
 import com.swp81x.nrsuite.core.flasher.UsbSerialFlasherTransport
@@ -1110,6 +1111,9 @@ class MainViewModel(internal val app: Application) {
     internal val _rfid = MutableStateFlow(RfidUiState())
     val rfid: StateFlow<RfidUiState> = _rfid.asStateFlow()
 
+    internal val _nrf24 = MutableStateFlow(Nrf24UiState())
+    val nrf24: StateFlow<Nrf24UiState> = _nrf24.asStateFlow()
+
     internal val _bleAdvertising = MutableStateFlow(false)
     val bleAdvertising: StateFlow<Boolean> = _bleAdvertising.asStateFlow()
 
@@ -1962,6 +1966,34 @@ class MainViewModel(internal val app: Application) {
     fun clearRfidHistory() = this.clearRfidHistoryImpl()
     fun handleRfidDisconnected() = this.handleRfidDisconnectedImpl()
 
+    fun refreshNrf24Status() = this.refreshNrf24StatusImpl()
+    fun initNrf24() = this.initNrf24Impl()
+    fun startNrf24Listening(
+        channel: Int,
+        rate: String,
+        address: String,
+        payloadSize: Int,
+        dynamicPayload: Boolean,
+    ) = this.startNrf24ListeningImpl(channel, rate, address, payloadSize, dynamicPayload)
+    fun stopNrf24(showStatus: Boolean = true) = this.stopNrf24Impl(showStatus)
+    fun scanNrf24(
+        dwellMs: Int = 5,
+        sampleIntervalMs: Int = 2,
+        passes: Int = 1,
+        includeCarrier: Boolean = false,
+    ) = this.scanNrf24Impl(dwellMs, sampleIntervalMs, passes, includeCarrier)
+    fun monitorNrf24(
+        channel: Int,
+        durationMs: Int = 10_000,
+        bucketMs: Int = 500,
+        sampleIntervalMs: Int = 1,
+        rxWindowUs: Int = 200,
+    ) = this.monitorNrf24Impl(channel, durationMs, bucketMs, sampleIntervalMs, rxWindowUs)
+    fun refreshNrf24Diagnostics() = this.refreshNrf24DiagnosticsImpl()
+    fun clearNrf24Packets() = this.clearNrf24PacketsImpl()
+    fun clearNrf24Scan() = this.clearNrf24ScanImpl()
+    fun handleNrf24Disconnected() = this.handleNrf24DisconnectedImpl()
+
     fun setAutoUpdateCheck(enabled: Boolean) = this.setAutoUpdateCheckImpl(enabled)
 
     fun setExcludeBetaReleases(enabled: Boolean) = this.setExcludeBetaReleasesImpl(enabled)
@@ -2123,6 +2155,7 @@ class MainViewModel(internal val app: Application) {
                 configSaving = false,
             )
         }
+        _nrf24.value = Nrf24UiState()
         _storageLoading.value = false
         _badUsbUploading.value = false
         _bleScanStarting.value = false
@@ -2598,6 +2631,7 @@ class MainViewModel(internal val app: Application) {
             _pinBruteforce.value.running -> "PIN bruteforce active"
             _ld2450.value.active -> "mmWave radar active"
             _rfid.value.running -> "RFID scan active"
+            _nrf24.value.running -> "NRF24 external module active"
             _meshActive.value -> "Mesh active"
             _sniffing.value -> "Capture active"
             _beaconRunning.value -> "Beacon broadcast active"
@@ -2755,6 +2789,7 @@ class MainViewModel(internal val app: Application) {
                             wasConnected = false
                             if (fingerprint == activeDeviceFingerprint) {
                                 this@MainViewModel.handleRfidDisconnectedImpl()
+                                this@MainViewModel.handleNrf24DisconnectedImpl()
                             }
                         }
                     }
@@ -3055,6 +3090,11 @@ class MainViewModel(internal val app: Application) {
                         "rfid_status" -> this@MainViewModel.handleRfidStatusEvent(event)
                         "rfid_tag" -> this@MainViewModel.handleRfidTagEvent(event)
                         "rfid_error" -> this@MainViewModel.handleRfidErrorEvent(event)
+                        "nrf24_packet",
+                        "nrf24_channel",
+                        "nrf24_monitor_bucket",
+                        "nrf24_monitor_complete",
+                        "nrf24_scan_complete" -> this@MainViewModel.handleNrf24EventImpl(event)
                         "ir_rx" -> this@MainViewModel.handleIrRxEvent(event)
                         "ir_error" -> {
                             _irErrorMessage.value = event.optString("msg")

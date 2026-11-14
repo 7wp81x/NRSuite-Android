@@ -237,6 +237,17 @@ Provision, monitor, and control the ESP-NOW mesh from its own module. The underl
 
 </details>
 
+<details>
+<summary><strong>External Modules (experimental)</strong></summary>
+
+- [x] **NRF24** - feature-gated NRF24L01+ screen with C3 pin profile, detection/status, diagnostics, channel/data-rate/address/payload configuration, listener, channel scan, single-channel monitor, heap telemetry, and a bounded recent-packet feed
+- [x] **Exclusive module slot** - app surfaces firmware `module_slot_busy` errors and does not expose a generic GPIO/SPI bridge
+- [ ] **CC1101** - planned shared-header module
+- [ ] **PN532** - planned RFID module
+- [ ] **NRF24 S3/classic/C5 profiles** - C3 is the first validation target; S2 is intentionally not enabled
+
+</details>
+
 ### Visible but not yet functional
 
 The following modules appear in the app as disabled ("Unavailable") placeholder cards, reserving their place in the catalog ahead of hardware support:
