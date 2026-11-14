@@ -544,6 +544,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     ) {
         modules.map { module ->
         val runsWithoutDevice = module.id == "ducky" ||
+            module.id == "network_mode" ||
             module.id == "credential_manager" ||
             module.id == "wpa_cracker" ||
             module.id == "pcap22000" ||
@@ -557,6 +558,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             module.id == "ir_jammer"
         val requiresDevice = !runsWithoutDevice
         val featureKey = when (module.id) {
+            "network_mode" -> "network_mode"
             "wifi" -> "wifi"
             "sniff" -> "sniff"
             "beacon" -> "beacon"
@@ -1572,6 +1574,13 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             ) {
             key(wifiDeviceRevision) {
             when {
+            activeModuleId == "network_mode" -> {
+                NetworkModeRoute(
+                    viewModel = viewModel,
+                    modifier = Modifier,
+                )
+            }
+
             activeModuleId == "wifi_config" -> {
                 WifiConfigScreen(
                     connected = connected,

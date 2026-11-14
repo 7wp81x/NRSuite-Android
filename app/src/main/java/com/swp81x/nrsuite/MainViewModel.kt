@@ -86,6 +86,14 @@ import com.swp81x.nrsuite.core.ir.IrZipExtractor
 import com.swp81x.nrsuite.core.log.LogEntry
 import com.swp81x.nrsuite.core.log.LogLevel
 import com.swp81x.nrsuite.core.mesh.MeshCredentialStore
+import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
+import com.swp81x.nrsuite.core.network.NetworkApiCheckResult
+import com.swp81x.nrsuite.core.network.NetworkApiCredential
+import com.swp81x.nrsuite.core.network.NetworkApiCredentialStore
+import com.swp81x.nrsuite.core.network.NetworkModeSelection
+import com.swp81x.nrsuite.core.network.NetworkModeStatus
+import com.swp81x.nrsuite.core.network.NetworkProfile
+import com.swp81x.nrsuite.core.network.NetworkSettingsStore
 import com.swp81x.nrsuite.core.notifications.NrSuiteNotifications
 import com.swp81x.nrsuite.core.update.AppUpdateInfo
 import com.swp81x.nrsuite.core.update.AppUpdateDownloadState
@@ -875,6 +883,27 @@ class MainViewModel(internal val app: Application) {
 
     internal val _portalChannel = MutableStateFlow(0)
     val portalChannel: StateFlow<Int> = _portalChannel.asStateFlow()
+
+    internal val networkSettingsStore = NetworkSettingsStore(app)
+    internal val networkApiCredentialStore = NetworkApiCredentialStore(app)
+
+    internal val _networkModeProfile = MutableStateFlow(networkSettingsStore.load())
+    val networkModeProfile: StateFlow<NetworkProfile> = _networkModeProfile.asStateFlow()
+
+    internal val _networkModeStatus = MutableStateFlow(NetworkModeStatus())
+    val networkModeStatus: StateFlow<NetworkModeStatus> = _networkModeStatus.asStateFlow()
+
+    internal val _networkModeStarting = MutableStateFlow(false)
+    val networkModeStarting: StateFlow<Boolean> = _networkModeStarting.asStateFlow()
+
+    internal val _networkModeStopping = MutableStateFlow(false)
+    val networkModeStopping: StateFlow<Boolean> = _networkModeStopping.asStateFlow()
+
+    internal val _networkApiCheck = MutableStateFlow(NetworkApiCheckResult())
+    val networkApiCheck: StateFlow<NetworkApiCheckResult> = _networkApiCheck.asStateFlow()
+
+    internal val _networkApiKeyId = MutableStateFlow("")
+    val networkApiKeyId: StateFlow<String> = _networkApiKeyId.asStateFlow()
 
     internal val _portalMetrics = MutableStateFlow(PortalSessionMetrics())
     val portalMetrics: StateFlow<PortalSessionMetrics> = _portalMetrics.asStateFlow()

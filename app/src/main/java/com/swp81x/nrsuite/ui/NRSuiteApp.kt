@@ -181,6 +181,16 @@ internal data class CategorySpec(
 internal val modules = listOf(
 
     ModuleCardSpec(
+        id = "network_mode",
+        title = "Network Mode",
+        description = "Persistent management AP or station mode with a small authenticated remote API.",
+        icon = Icons.Default.Router,
+        category = "Networking",
+        radio = "2.4GHz",
+        available = true,
+    ),
+
+    ModuleCardSpec(
         id = "wifi",
         title = "WiFi Scan",
         description = "Active band-aware scan with SSID, BSSID, channel, RSSI, and security.",

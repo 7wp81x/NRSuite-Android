@@ -87,6 +87,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SettingsInputAntenna
@@ -504,6 +505,13 @@ internal fun HomeScreen(
 
         item {
             val categories = listOf(
+                CategorySpec(
+                    name = "Networking",
+                    icon = Icons.Default.Router,
+                    iconTint = categoryColor("Networking"),
+                    moduleIds = listOf("network_mode"),
+                    available = true,
+                ),
                 CategorySpec(
                     name = "WiFi",
                     icon = Icons.Default.WifiFind,
