@@ -634,6 +634,9 @@ class NrSession(
         }.toString().toByteArray(Charsets.UTF_8)
 
         return try {
+            if (cmd.startsWith("NRF24_")) {
+                android.util.Log.d("NRSuiteWire", "TX id=$id cmd=$cmd args=$args")
+            }
             sendFrame(FrameType.COMMAND, id, payload)
             withTimeoutOrNull(timeoutMs) { deferred.await() }
         } finally {
@@ -743,7 +746,17 @@ class NrSession(
     private fun handleResponse(frame: Frame) {
         val json = parseJson(frame)
         if (json == null) {
-            log("Invalid JSON response for frame id=${frame.id}")
+            val preview = frame.payloadAsString
+                .replace("\n", " ")
+                .replace("\r", " ")
+                .take(320)
+            val hex = frame.payload.take(80).joinToString(" ") { "%02X".format(it) }
+            log("Invalid JSON response for frame id=${frame.id} len=${frame.payload.size} payload=$preview")
+            android.util.Log.w(
+                "NRSuiteWire",
+                "Invalid JSON response id=${frame.id} len=${frame.payload.size} " +
+                    "payload=$preview hex=$hex",
+            )
             return
         }
         pendingResponses.remove(frame.id)?.complete(json)

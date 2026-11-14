@@ -574,7 +574,7 @@ internal val modules = listOf(
         title = "NRF24",
         description = "Exclusive 2.4 GHz external module: detection, listen, channel scan, monitor, and packet observation.",
         icon = Icons.Default.SettingsRemote,
-        category = "External Modules",
+        category = "NRF24",
         radio = "2.4GHz",
         available = true,
     ),
