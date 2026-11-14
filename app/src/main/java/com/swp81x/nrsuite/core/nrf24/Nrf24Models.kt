@@ -81,6 +81,13 @@ data class Nrf24MonitorComplete(
     val firmwareUptimeMs: Long? = null,
 )
 
+data class Nrf24LiveChannel(
+    val channel: Int,
+    val rpd: Boolean,
+    val carrier: Boolean,
+    val pass: Int = 0,
+)
+
 data class Nrf24UiState(
     val supported: Boolean = false,
     val connected: Boolean = false,
@@ -99,6 +106,7 @@ data class Nrf24UiState(
     val packetCount: Long = 0L,
     val packets: List<Nrf24Packet> = emptyList(),
     val scanResult: Nrf24ScanResult? = null,
+    val liveScanChannels: List<Nrf24LiveChannel> = emptyList(),
     val monitorBuckets: List<Nrf24MonitorBucket> = emptyList(),
     val lastMonitor: Nrf24MonitorComplete? = null,
     val pins: Nrf24Pins = Nrf24Pins(),
@@ -107,6 +115,9 @@ data class Nrf24UiState(
     val largestBlock: Long? = null,
     val heapGuardOk: Boolean? = null,
     val diagnosticsText: String? = null,
+    val lastEventType: String? = null,
+    val lastEventJson: String? = null,
+    val recentEvents: List<String> = emptyList(),
     val statusMessage: String? = null,
     val errorMessage: String? = null,
     val lastUpdatedAtMs: Long = 0L,

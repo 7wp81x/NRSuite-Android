@@ -68,6 +68,25 @@ import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.StatusAmber
 import com.swp81x.nrsuite.ui.theme.StatusRed
 
+private fun buildLiveSpectrumLines(channels: List<com.swp81x.nrsuite.core.nrf24.Nrf24LiveChannel>): List<String> {
+    val values = CharArray(126) { ' ' }
+    channels.forEach { hit ->
+        if (hit.channel in values.indices) {
+            values[hit.channel] = when {
+                hit.rpd && hit.carrier -> '@'
+                hit.rpd -> 'R'
+                hit.carrier -> 'C'
+                else -> '.'
+            }
+        }
+    }
+    return (0 until 126 step 42).map { start ->
+        val end = (start + 42).coerceAtMost(126)
+        val prefix = start.toString().padStart(3, '0')
+        "$prefix |${String(values, start, end - start)}|"
+    }
+}
+
 @Composable
 internal fun Nrf24ModuleRoute(
     viewModel: MainViewModel,
@@ -119,6 +138,7 @@ fun Nrf24Screen(
     var monitorExpanded by remember { mutableStateOf(true) }
     var packetsExpanded by remember { mutableStateOf(true) }
     var diagnosticsExpanded by remember { mutableStateOf(true) }
+    var serialExpanded by remember { mutableStateOf(true) }
 
     LaunchedEffect(connected, featureSupported) {
         if (connected && featureSupported) onRefresh()
@@ -358,6 +378,22 @@ fun Nrf24Screen(
                     compact = true,
                 )
             }
+            if (state.liveScanChannels.isNotEmpty()) {
+                Text(
+                    text = "Live RPD/carrier spectrum: @=both R=RPD C=carrier",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                buildLiveSpectrumLines(state.liveScanChannels).forEach { line ->
+                    Text(
+                        text = line,
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NrOnSurfaceVariant,
+                        softWrap = false,
+                    )
+                }
+            }
             state.scanResult?.let { result ->
                 Text(
                     text = "${result.activeChannels} active channel(s) · " +
@@ -474,6 +510,43 @@ fun Nrf24Screen(
                         Text(
                             text = "#${packet.counter} CH ${packet.channel} pipe ${packet.pipe} " +
                                 "len ${packet.length} ${packet.dataHex}",
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NrOnSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+
+        state.lastEventType?.let { eventType ->
+            Nrf24Panel(
+                title = "Serial monitor · last NRF24 event",
+                expanded = serialExpanded,
+                onToggle = { serialExpanded = !serialExpanded },
+            ) {
+                Text(
+                    text = "type=$eventType",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = state.lastEventJson.orEmpty(),
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NrOnSurfaceVariant,
+                )
+                if (state.recentEvents.size > 1) {
+                    Text(
+                        text = "Recent events (${state.recentEvents.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    state.recentEvents.takeLast(12).reversed().forEach { line ->
+                        Text(
+                            text = line,
                             fontFamily = FontFamily.Monospace,
                             style = MaterialTheme.typography.bodySmall,
                             color = NrOnSurfaceVariant,

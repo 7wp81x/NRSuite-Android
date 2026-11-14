@@ -285,6 +285,7 @@ internal fun MainViewModel.scanNrf24Impl(
             errorMessage = null,
             statusMessage = "Scanning NRF24 channels…",
             scanResult = null,
+            liveScanChannels = emptyList(),
         )
     }
     scope.launch {
@@ -453,7 +454,17 @@ internal fun MainViewModel.clearNrf24PacketsImpl() {
 }
 
 internal fun MainViewModel.clearNrf24ScanImpl() {
-    _nrf24.update { it.copy(scanResult = null, monitorBuckets = emptyList(), lastMonitor = null) }
+    _nrf24.update {
+        it.copy(
+            scanResult = null,
+            liveScanChannels = emptyList(),
+            monitorBuckets = emptyList(),
+            lastMonitor = null,
+            lastEventType = null,
+            lastEventJson = null,
+            recentEvents = emptyList(),
+        )
+    }
 }
 
 internal fun MainViewModel.handleNrf24DisconnectedImpl() {
@@ -468,13 +479,35 @@ internal fun MainViewModel.handleNrf24DisconnectedImpl() {
 }
 
 internal fun MainViewModel.handleNrf24EventImpl(event: JSONObject) {
-    when (event.optString("type")) {
+    val eventType = event.optString("type")
+    val eventText = event.toString().take(2_000)
+    _nrf24.update {
+        it.copy(
+            lastEventType = eventType,
+            lastEventJson = eventText,
+            recentEvents = (it.recentEvents + "[$eventType] $eventText").takeLast(80),
+            lastUpdatedAtMs = System.currentTimeMillis(),
+        )
+    }
+    when (eventType) {
         "nrf24_packet" -> handleNrf24PacketEvent(event)
         "nrf24_channel" -> {
-            _nrf24.update {
-                it.copy(
+            val hit = com.swp81x.nrsuite.core.nrf24.Nrf24LiveChannel(
+                channel = event.optInt("channel", -1).coerceIn(0, 125),
+                rpd = event.optBoolean("rpd", false),
+                carrier = event.optBoolean("carrier", false),
+                pass = event.optInt("pass", 0),
+            )
+            _nrf24.update { state ->
+                val updated = state.liveScanChannels
+                    .filterNot { it.channel == hit.channel }
+                    .plus(hit)
+                    .sortedBy { it.channel }
+                    .take(126)
+                state.copy(
                     supported = true,
                     scanning = true,
+                    liveScanChannels = updated,
                     lastUpdatedAtMs = System.currentTimeMillis(),
                 )
             }
@@ -547,6 +580,15 @@ private fun MainViewModel.handleNrf24ScanComplete(event: JSONObject) {
             scanning = false,
             listening = event.optBoolean("listening", false),
             scanResult = result,
+            liveScanChannels = result.channels
+                .filter { it.score > 0 }
+                .map {
+                    com.swp81x.nrsuite.core.nrf24.Nrf24LiveChannel(
+                        channel = it.channel,
+                        rpd = it.rpdHits > 0,
+                        carrier = it.carrierHits > 0,
+                    )
+                },
             statusMessage = "Scan complete: ${result.activeChannels} active channel(s).",
             lastUpdatedAtMs = result.receivedAtMs,
         )

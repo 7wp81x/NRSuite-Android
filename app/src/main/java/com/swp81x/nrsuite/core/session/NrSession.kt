@@ -777,7 +777,15 @@ class NrSession(
             )
             return
         }
-        if (json.optString("type").equals("heartbeat", ignoreCase = true)) {
+        val eventType = json.optString("type")
+        if (eventType.startsWith("nrf24_")) {
+            android.util.Log.d(
+                "NRSuiteWire",
+                "RX NRF24 event id=${frame.id} len=${frame.payload.size} " +
+                    "payload=${frame.payloadAsString.take(1_200)}",
+            )
+        }
+        if (eventType.equals("heartbeat", ignoreCase = true)) {
             diagnosticSawNrsuiteHeartbeat = true
         }
         _events.emit(json)
