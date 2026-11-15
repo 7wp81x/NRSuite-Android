@@ -917,6 +917,12 @@ class MainViewModel(internal val app: Application) {
     internal val _networkApiCheck = MutableStateFlow(NetworkApiCheckResult())
     val networkApiCheck: StateFlow<NetworkApiCheckResult> = _networkApiCheck.asStateFlow()
 
+    internal val _networkAutoChecking = MutableStateFlow(false)
+    val networkAutoChecking: StateFlow<Boolean> = _networkAutoChecking.asStateFlow()
+
+    internal val _networkLastSuccessAtMs = MutableStateFlow(0L)
+    val networkLastSuccessAtMs: StateFlow<Long> = _networkLastSuccessAtMs.asStateFlow()
+
     internal val _networkApiKeyId = MutableStateFlow("")
     val networkApiKeyId: StateFlow<String> = _networkApiKeyId.asStateFlow()
 
@@ -3176,6 +3182,20 @@ class MainViewModel(internal val app: Application) {
                             android.util.Log.i(
                                 "NRSuiteFirmwareMem",
                                 "device=$fingerprint $event",
+                            )
+                        }
+                        "network_diag" -> {
+                            android.util.Log.i(
+                                "NRSuiteFirmwareDiag",
+                                "device=$fingerprint $event",
+                            )
+                            val stage = event.optString("stage", "unknown")
+                            val result = event.optString("result", "")
+                            val error = event.optString("error", "")
+                            appendLog(
+                                "Firmware network diag: $stage $result" +
+                                    error.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty(),
+                                tag = "network-diag",
                             )
                         }
                         "heartbeat" -> Unit

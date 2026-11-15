@@ -14,6 +14,8 @@ data class NetworkProfile(
     val autoStart: Boolean = false,
     val apiUrl: String = "",
     val expectedDeviceId: String = "",
+    val lastCheckAtMs: Long = 0L,
+    val lastSuccessAtMs: Long = 0L,
 ) {
     val hasUsableApiUrl: Boolean
         get() = apiUrl.startsWith("http://") || apiUrl.startsWith("https://")
@@ -57,6 +59,7 @@ data class NetworkApiCheckResult(
     val deviceId: String = "",
     val apiVersion: Int = 0,
     val keyId: String = "",
+    val nrsuiteApiDetected: Boolean = false,
 )
 
 data class NetworkApiCredential(

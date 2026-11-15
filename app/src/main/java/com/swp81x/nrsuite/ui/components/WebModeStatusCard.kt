@@ -66,10 +66,10 @@ fun WebModeStatusCard(
         RemoteStatusKind.READY -> "API ready"
         RemoteStatusKind.CHECKING -> "Checking API…"
         RemoteStatusKind.ATTENTION -> "Remote attention"
-        RemoteStatusKind.HIDDEN -> if (status.targetIds.isEmpty()) {
-            "Not configured"
+        RemoteStatusKind.HIDDEN -> if (status.usbWebModeActive) {
+            "Web Mode active over USB"
         } else {
-            "Not checked"
+            "Web Mode inactive"
         }
     }
 
@@ -136,55 +136,58 @@ fun WebModeStatusCard(
                             color = statusColor,
                         )
                     }
-                    if (status.targetIds.size > 1) {
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = "Paired remote devices",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = NrOnSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        RoundedTabRow(
-                            selectedIndex = status.targetIds.indexOf(status.activeDeviceId)
-                                .coerceAtLeast(0),
-                            tabs = status.targetIds.map { it.takeLast(8) },
-                            onSelect = { index ->
-                                status.targetIds.getOrNull(index)?.let { status.onSelectTarget?.invoke(it) }
-                            },
-                        )
-                    }
                     Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { status.onCheck?.invoke() },
-                            enabled = status.onCheck != null && status.kind != RemoteStatusKind.CHECKING,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            if (status.kind == RemoteStatusKind.CHECKING) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                )
-                            } else {
-                                Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Check API")
-                            }
+                    Button(
+                        onClick = { status.onCheck?.invoke() },
+                        enabled = status.canCheck && status.kind != RemoteStatusKind.CHECKING,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (status.kind == RemoteStatusKind.CHECKING) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        } else {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Check API")
                         }
-                        OutlinedButton(
-                            onClick = { status.onStop?.invoke() },
-                            enabled = status.onStop != null &&
-                                status.kind != RemoteStatusKind.HIDDEN,
-                            modifier = Modifier.weight(1f),
+                    }
+                    if (status.canStopUsb) {
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = { status.onStopUsb?.invoke() },
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Stop Web Mode")
+                            Text("Stop USB Web Mode")
                         }
                     }
+                    if (status.canStopRemote) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { status.onStopRemote?.invoke() },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Stop Remote Web Mode")
+                        }
+                    }
+                    Spacer(Modifier.height(5.dp))
                     Text(
-                        text = "Stopping returns the device to USB/local mode and disables auto-start.",
+                        text = when {
+                            status.canStopUsb && status.canStopRemote ->
+                                "USB and a separate remote target are both active. Choose the target to stop."
+                            status.canStopUsb ->
+                                "USB device owns Web Mode. Stopping restores local radio modules."
+                            status.canStopRemote ->
+                                "Remote stop uses the most recently verified API target."
+                            else ->
+                                "Stop is available only for an active USB Web Mode device or a recently verified remote API."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = NrOnSurfaceVariant,
                     )

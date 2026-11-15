@@ -8,7 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import com.swp81x.nrsuite.MainViewModel
-import com.swp81x.nrsuite.checkNetworkApiImpl
+import com.swp81x.nrsuite.autoCheckNetworkTargetsImpl
 import com.swp81x.nrsuite.currentNetworkDeviceIdImpl
 import com.swp81x.nrsuite.ensureNetworkProfileForDeviceImpl
 import com.swp81x.nrsuite.core.session.ConnectionState
@@ -57,7 +57,7 @@ internal fun NetworkModeRoute(
     LaunchedEffect(profile.expectedDeviceId, profile.apiUrl) {
         if (profile.apiUrl.isNotBlank() && profile.expectedDeviceId.isNotBlank()) {
             kotlinx.coroutines.delay(500)
-            viewModel.checkNetworkApiImpl()
+            viewModel.autoCheckNetworkTargetsImpl()
         }
     }
 
@@ -74,7 +74,6 @@ internal fun NetworkModeRoute(
         onStop = viewModel::stopNetworkModeImpl,
         onRotateApiKey = viewModel::rotateNetworkApiKeyImpl,
         onClearApiKey = viewModel::clearNetworkApiKeyImpl,
-        onCheckApi = viewModel::checkNetworkApiImpl,
         onCopyApiKey = {
             val token = viewModel.networkApiTokenImpl()
             if (token.isNullOrBlank()) {

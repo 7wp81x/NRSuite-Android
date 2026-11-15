@@ -60,6 +60,8 @@ class NetworkSettingsStore(context: Context) {
                 put("auto_start", profile.autoStart)
                 put("api_url", profile.apiUrl)
                 put("expected_device_id", cleanId)
+                put("last_check_at_ms", profile.lastCheckAtMs)
+                put("last_success_at_ms", profile.lastSuccessAtMs)
             }
             val ids = store.getStringSet(KEY_DEVICE_IDS, emptySet()).orEmpty().toMutableSet()
             ids.add(cleanId.uppercase())
@@ -128,6 +130,8 @@ class NetworkSettingsStore(context: Context) {
             hiddenSsid = json.optBoolean("hidden_ssid", false),
             autoStart = json.optBoolean("auto_start", false),
             apiUrl = json.optString("api_url", ""),
+            lastCheckAtMs = json.optLong("last_check_at_ms", 0L),
+            lastSuccessAtMs = json.optLong("last_success_at_ms", 0L),
             expectedDeviceId = if (includeDeviceId) {
                 deviceId.ifBlank { json.optString("expected_device_id", "") }
             } else {

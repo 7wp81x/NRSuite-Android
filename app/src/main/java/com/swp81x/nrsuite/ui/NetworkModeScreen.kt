@@ -2,6 +2,7 @@ package com.swp81x.nrsuite.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,10 +23,13 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -55,6 +59,7 @@ import com.swp81x.nrsuite.core.network.NetworkModeSelection
 import com.swp81x.nrsuite.core.network.NetworkModeStatus
 import com.swp81x.nrsuite.core.network.NetworkProfile
 import com.swp81x.nrsuite.core.wifi.WIFI_AUTO_CHANNELS
+import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.components.RoundedTabRow
 import com.swp81x.nrsuite.ui.components.StatusIndicator
 import com.swp81x.nrsuite.ui.components.WifiChannelStepper
@@ -79,7 +84,6 @@ fun NetworkModeScreen(
     onStop: () -> Unit,
     onRotateApiKey: () -> Unit,
     onClearApiKey: () -> Unit,
-    onCheckApi: () -> Unit,
     onCopyApiKey: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -91,9 +95,10 @@ fun NetworkModeScreen(
     var password by rememberSaveable { mutableStateOf(profile.password) }
     var channel by rememberSaveable { mutableStateOf(profile.channel.coerceIn(1, 14)) }
     var hiddenSsid by rememberSaveable { mutableStateOf(profile.hiddenSsid) }
-    var autoStart by rememberSaveable { mutableStateOf(profile.autoStart) }
     var apiUrl by rememberSaveable { mutableStateOf(profile.apiUrl) }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    var confirmStart by rememberSaveable { mutableStateOf(false) }
+    var confirmStop by rememberSaveable { mutableStateOf(false) }
 
     val mode = if (modeIndex == 0) {
         NetworkModeSelection.ACCESS_POINT
@@ -104,7 +109,7 @@ fun NetworkModeScreen(
     LaunchedEffect(profile.apiUrl) {
         if (profile.apiUrl.isNotBlank() && apiUrl != profile.apiUrl) apiUrl = profile.apiUrl
     }
-    LaunchedEffect(modeIndex, ssid, password, channel, hiddenSsid, autoStart, apiUrl) {
+    LaunchedEffect(modeIndex, ssid, password, channel, hiddenSsid, apiUrl) {
         kotlinx.coroutines.delay(500)
         onProfileChange(
             profile.copy(
@@ -113,7 +118,7 @@ fun NetworkModeScreen(
                 password = password,
                 channel = channel,
                 hiddenSsid = hiddenSsid,
-                autoStart = autoStart,
+                autoStart = true,
                 apiUrl = apiUrl,
             ),
         )
@@ -121,8 +126,9 @@ fun NetworkModeScreen(
 
     val openAp = mode == NetworkModeSelection.ACCESS_POINT && password.isEmpty()
 
+    Box(modifier = modifier.fillMaxSize()) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(12.dp),
@@ -231,25 +237,6 @@ fun NetworkModeScreen(
                         )
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Start on boot", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            text = "Restore this network mode after reboot or power loss.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = NrOnSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = autoStart,
-                        onCheckedChange = { autoStart = it },
-                        enabled = connected && !status.running && !starting && !stopping,
-                    )
-                }
                 if (openAp) {
                     Spacer(Modifier.height(8.dp))
                     Text(
@@ -258,35 +245,6 @@ fun NetworkModeScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = StatusAmber,
                     )
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { onStart(profile.copy(mode = mode, ssid = ssid, password = password, channel = channel, hiddenSsid = hiddenSsid, autoStart = autoStart, apiUrl = apiUrl)) },
-                        enabled = connected && !status.running && !starting && !stopping && ssid.isNotBlank(),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        if (starting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                            )
-                        } else {
-                            Text("Start")
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = onStop,
-                        enabled = connected && status.running && !starting && !stopping,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        if (stopping) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        } else {
-                            Text("Stop Web Mode")
-                        }
-                    }
                 }
             }
         }
@@ -343,7 +301,7 @@ fun NetworkModeScreen(
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Rotate key")
+                        Text("Change key")
                     }
                     OutlinedButton(
                         onClick = onClearApiKey,
@@ -364,7 +322,91 @@ fun NetworkModeScreen(
             }
         }
 
-        Spacer(Modifier.height(72.dp))
+        Spacer(Modifier.height(96.dp))
+    }
+
+    ModuleActionFab(
+        onClick = {
+            if (status.running) confirmStop = true else confirmStart = true
+        },
+        modifier = Modifier
+            .align(Alignment.BottomEnd)
+            .padding(20.dp),
+        enabled = connected && !starting && !stopping &&
+            (status.running || ssid.isNotBlank()),
+        statusAction = if (status.running) NrStatusAction.STOP else NrStatusAction.START,
+    ) {
+        if (starting || stopping) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(24.dp),
+                strokeWidth = 2.5.dp,
+                color = MaterialTheme.colorScheme.onPrimary,
+            )
+        } else {
+            Icon(
+                imageVector = if (status.running) Icons.Default.Stop else Icons.Default.PlayArrow,
+                contentDescription = if (status.running) "Stop Web Mode" else "Start Web Mode",
+            )
+        }
+    }
+    }
+
+    if (confirmStart) {
+        AlertDialog(
+            onDismissRequest = { confirmStart = false },
+            title = { Text("Start Web Mode?") },
+            text = {
+                Text(
+                    "The device will start its management AP/STA and authenticated API. " +
+                        "Radio-dependent USB modules will be unavailable until Web Mode is stopped. " +
+                        "No reboot is required.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmStart = false
+                        onStart(
+                            profile.copy(
+                                mode = mode,
+                                ssid = ssid,
+                                password = password,
+                                channel = channel,
+                                hiddenSsid = hiddenSsid,
+                                autoStart = true,
+                                apiUrl = apiUrl,
+                            ),
+                        )
+                    },
+                ) { Text("Start") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmStart = false }) { Text("Cancel") }
+            },
+        )
+    }
+    if (confirmStop) {
+        AlertDialog(
+            onDismissRequest = { confirmStop = false },
+            title = { Text("Stop Web Mode?") },
+            text = {
+                Text(
+                    "This stops the management AP/STA and API, restores local radio modules, " +
+                        "and disables start-on-boot.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmStop = false
+                        onStop()
+                    },
+                ) { Text("Stop") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmStop = false }) { Text("Cancel") }
+            },
+        )
     }
 }
 

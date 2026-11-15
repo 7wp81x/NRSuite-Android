@@ -203,7 +203,7 @@ internal fun ConnectionStatusIndicator(
     val remoteStatus = LocalRemoteStatus.current
     val showRemote = state is ConnectionState.Disconnected &&
         !hasDevices &&
-        remoteStatus.kind != RemoteStatusKind.HIDDEN
+        remoteStatus.kind == RemoteStatusKind.READY
     val (label, color) = if (showRemote) {
         "Remote" to when (remoteStatus.kind) {
             RemoteStatusKind.READY -> RemoteStatusCyan

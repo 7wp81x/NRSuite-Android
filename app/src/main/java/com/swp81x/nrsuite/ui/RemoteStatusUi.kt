@@ -14,10 +14,13 @@ data class RemoteStatusUi(
     val label: String = "Remote",
     val detail: String = "",
     val activeDeviceId: String? = null,
-    val targetIds: List<String> = emptyList(),
+    val usbWebModeActive: Boolean = false,
+    val canCheck: Boolean = false,
+    val canStopUsb: Boolean = false,
+    val canStopRemote: Boolean = false,
     val onCheck: (() -> Unit)? = null,
-    val onStop: (() -> Unit)? = null,
-    val onSelectTarget: ((String) -> Unit)? = null,
+    val onStopUsb: (() -> Unit)? = null,
+    val onStopRemote: (() -> Unit)? = null,
 )
 
 val LocalRemoteStatus = compositionLocalOf { RemoteStatusUi() }

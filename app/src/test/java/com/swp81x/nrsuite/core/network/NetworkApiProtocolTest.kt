@@ -15,6 +15,14 @@ class NetworkApiProtocolTest {
     }
 
     @Test
+    fun identityUrlNormalizesTrailingSlash() {
+        assertEquals(
+            "http://192.168.4.1:8080/api/v1/identity",
+            networkApiIdentityUrl("http://192.168.4.1:8080/"),
+        )
+    }
+
+    @Test
     fun stopUrlNormalizesTrailingSlash() {
         assertEquals(
             "http://192.168.4.1:8080/api/v1/network/stop",

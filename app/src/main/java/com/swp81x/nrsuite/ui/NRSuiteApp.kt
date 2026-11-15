@@ -112,6 +112,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -127,9 +128,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.swp81x.nrsuite.MainViewModel
+import com.swp81x.nrsuite.autoCheckNetworkTargetsImpl
 import com.swp81x.nrsuite.checkNetworkApiImpl
 import com.swp81x.nrsuite.selectNetworkTargetImpl
-import com.swp81x.nrsuite.stopWebModeImpl
+import com.swp81x.nrsuite.stopNetworkModeImpl
+import com.swp81x.nrsuite.stopRemoteWebModeImpl
 import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
 import com.swp81x.nrsuite.NrSuiteApplication
 import com.swp81x.nrsuite.core.session.ConnectionState
@@ -685,47 +688,57 @@ fun NRSuiteApp() {
     val serialMonitorBusyDeviceId = serialMonitorSelected?.device?.deviceId?.takeIf {
         serialMonitorConnected || serialMonitorConnecting
     }
+    val connectionState by viewModel.connectionState.collectAsState()
     val networkApiCheck by viewModel.networkApiCheck.collectAsState()
-    val networkModeStatus by viewModel.networkModeStatus.collectAsState()
+    val networkAutoChecking by viewModel.networkAutoChecking.collectAsState()
+    val networkLastSuccessAtMs by viewModel.networkLastSuccessAtMs.collectAsState()
     val networkProfiles by viewModel.networkProfiles.collectAsState()
     val activeNetworkDeviceId by viewModel.activeNetworkDeviceId.collectAsState()
-    val remoteStatus = remember(
-        networkApiCheck.kind,
-        networkApiCheck.detail,
-        networkModeStatus.webModeActive,
-        networkProfiles.keys,
-        activeNetworkDeviceId,
-    ) {
-        val targetIds = networkProfiles.keys.sorted()
-        val kind = when {
-            networkApiCheck.kind == NetworkApiCheckKind.READY -> RemoteStatusKind.READY
-            networkApiCheck.kind == NetworkApiCheckKind.CHECKING -> RemoteStatusKind.CHECKING
-            networkApiCheck.kind in setOf(
-                NetworkApiCheckKind.UNAUTHORIZED,
-                NetworkApiCheckKind.UNREACHABLE,
-                NetworkApiCheckKind.INVALID_RESPONSE,
-                NetworkApiCheckKind.DEVICE_MISMATCH,
-                NetworkApiCheckKind.VERSION_MISMATCH,
-                NetworkApiCheckKind.KEY_MISMATCH,
-                NetworkApiCheckKind.ERROR,
-            ) -> RemoteStatusKind.ATTENTION
-            networkModeStatus.webModeActive -> RemoteStatusKind.ATTENTION
-            else -> RemoteStatusKind.HIDDEN
+    var remoteClockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(1_000)
+        while (true) {
+            viewModel.autoCheckNetworkTargetsImpl()
+            kotlinx.coroutines.delay(15_000)
         }
-        RemoteStatusUi(
-            kind = kind,
-            detail = when {
-                networkApiCheck.detail.isNotBlank() -> networkApiCheck.detail
-                targetIds.isEmpty() -> "Pair an NRSuite device over USB to configure the remote API."
-                else -> "Select a paired device and check its API status."
-            },
-            activeDeviceId = activeNetworkDeviceId,
-            targetIds = targetIds,
-            onCheck = { viewModel.checkNetworkApiImpl() },
-            onStop = { viewModel.stopWebModeImpl() },
-            onSelectTarget = { viewModel.selectNetworkTargetImpl(it) },
-        )
     }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(5_000)
+            remoteClockMs = System.currentTimeMillis()
+        }
+    }
+    val usbWebModeActive =
+        (connectionState as? ConnectionState.Connected)?.networkRunning == true
+    val remoteRecentlyReady = networkApiCheck.kind == NetworkApiCheckKind.READY &&
+        networkLastSuccessAtMs > 0L &&
+        remoteClockMs - networkLastSuccessAtMs <= 30_000L
+    val remoteKind = when {
+        remoteRecentlyReady -> RemoteStatusKind.READY
+        networkAutoChecking || networkApiCheck.kind == NetworkApiCheckKind.CHECKING ->
+            RemoteStatusKind.CHECKING
+        networkApiCheck.detail.isNotBlank() -> RemoteStatusKind.ATTENTION
+        else -> RemoteStatusKind.HIDDEN
+    }
+    val remoteStatus = RemoteStatusUi(
+        kind = remoteKind,
+        detail = when {
+            networkApiCheck.detail.isNotBlank() -> networkApiCheck.detail
+            networkProfiles.isEmpty() ->
+                "Pair an NRSuite device over USB to configure the remote API."
+            networkApiCheck.kind == NetworkApiCheckKind.IDLE ->
+                "Waiting for the next automatic API check."
+            else -> ""
+        },
+        activeDeviceId = activeNetworkDeviceId,
+        usbWebModeActive = usbWebModeActive,
+        canCheck = networkProfiles.isNotEmpty() && !networkAutoChecking,
+        canStopUsb = usbWebModeActive,
+        canStopRemote = remoteRecentlyReady,
+        onCheck = { viewModel.autoCheckNetworkTargetsImpl() },
+        onStopUsb = { viewModel.stopNetworkModeImpl() },
+        onStopRemote = { viewModel.stopRemoteWebModeImpl() },
+    )
     var showStartup by rememberSaveable { mutableStateOf(true) }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(900)
