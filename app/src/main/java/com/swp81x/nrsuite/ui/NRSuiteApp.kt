@@ -129,6 +129,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.swp81x.nrsuite.MainViewModel
 import com.swp81x.nrsuite.autoCheckNetworkTargetsImpl
+import com.swp81x.nrsuite.manualCheckNetworkTargetsImpl
 import com.swp81x.nrsuite.checkNetworkApiImpl
 import com.swp81x.nrsuite.selectNetworkTargetImpl
 import com.swp81x.nrsuite.stopNetworkModeImpl
@@ -183,6 +184,12 @@ internal val RADIO_CONFLICT_MODULE_IDS = setOf(
     "ble", "ble_scanner", "ble_profile", "tracker_detector",
     "ble_pin_bruteforce",
 )
+
+/** Feature cards shown under Connectivity > Remote Mode. Expand as remote APIs land. */
+internal val REMOTE_MODE_FEATURE_MODULE_IDS = listOf<String>()
+
+/** Feature cards shown under Connectivity > Client Mode. Expand as AP+STA tools land. */
+internal val CLIENT_MODE_FEATURE_MODULE_IDS = listOf<String>()
 internal val IR_CATEGORY_MODULE_IDS =
     listOf("ir", "ir_receiver", "ir_search", "ir_jammer")
 
@@ -201,11 +208,21 @@ internal data class CategorySpec(
 internal val modules = listOf(
 
     ModuleCardSpec(
-        id = "network_mode",
-        title = "Network Mode",
-        description = "Persistent management AP or station mode with a small authenticated remote API.",
-        icon = Icons.Default.Router,
-        category = "Networking",
+        id = "remote_mode_config",
+        title = "Remote Mode Config",
+        description = "Configure the management AP and persistent Remote API.",
+        icon = Icons.Default.Settings,
+        category = "Connectivity",
+        radio = "2.4GHz",
+        available = true,
+    ),
+
+    ModuleCardSpec(
+        id = "client_mode_config",
+        title = "Client Mode Config",
+        description = "Connect the ESP32 to an existing Wi-Fi network for USB-controlled AP+STA workflows.",
+        icon = Icons.Default.Settings,
+        category = "Connectivity",
         radio = "2.4GHz",
         available = true,
     ),
@@ -691,9 +708,11 @@ fun NRSuiteApp() {
     val connectionState by viewModel.connectionState.collectAsState()
     val networkApiCheck by viewModel.networkApiCheck.collectAsState()
     val networkAutoChecking by viewModel.networkAutoChecking.collectAsState()
+    val networkManualChecking by viewModel.networkManualChecking.collectAsState()
     val networkLastSuccessAtMs by viewModel.networkLastSuccessAtMs.collectAsState()
     val networkProfiles by viewModel.networkProfiles.collectAsState()
     val activeNetworkDeviceId by viewModel.activeNetworkDeviceId.collectAsState()
+    val activeNetworkProfile by viewModel.networkModeProfile.collectAsState()
     var remoteClockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(1_000)
@@ -708,23 +727,23 @@ fun NRSuiteApp() {
             remoteClockMs = System.currentTimeMillis()
         }
     }
-    val usbWebModeActive =
-        (connectionState as? ConnectionState.Connected)?.networkRunning == true
+    val connected = connectionState as? ConnectionState.Connected
+    val usbWebModeActive = connected?.networkRunning == true && connected.networkMode == "ap"
+    val clientModeActive = connected?.networkRunning == true && connected.networkMode == "sta"
     val remoteRecentlyReady = networkApiCheck.kind == NetworkApiCheckKind.READY &&
         networkLastSuccessAtMs > 0L &&
         remoteClockMs - networkLastSuccessAtMs <= 30_000L
     val remoteKind = when {
         remoteRecentlyReady -> RemoteStatusKind.READY
-        networkAutoChecking || networkApiCheck.kind == NetworkApiCheckKind.CHECKING ->
+        networkManualChecking || networkApiCheck.kind == NetworkApiCheckKind.CHECKING ->
             RemoteStatusKind.CHECKING
-        networkApiCheck.detail.isNotBlank() -> RemoteStatusKind.ATTENTION
         else -> RemoteStatusKind.HIDDEN
     }
     val remoteStatus = RemoteStatusUi(
         kind = remoteKind,
         detail = when {
             networkApiCheck.detail.isNotBlank() -> networkApiCheck.detail
-            networkProfiles.isEmpty() ->
+            networkProfiles.isEmpty() && !usbWebModeActive ->
                 "Pair an NRSuite device over USB to configure the remote API."
             networkApiCheck.kind == NetworkApiCheckKind.IDLE ->
                 "Waiting for the next automatic API check."
@@ -732,10 +751,18 @@ fun NRSuiteApp() {
         },
         activeDeviceId = activeNetworkDeviceId,
         usbWebModeActive = usbWebModeActive,
-        canCheck = networkProfiles.isNotEmpty() && !networkAutoChecking,
+        remoteModeActive = usbWebModeActive || remoteRecentlyReady,
+        hasTarget = networkProfiles.isNotEmpty() || usbWebModeActive,
+        clientModeActive = clientModeActive,
+        clientSsid = connected?.networkSsid.orEmpty(),
+        clientIp = connected?.networkIp.orEmpty(),
+        clientStaConnected = connected?.networkStaConnected == true,
+        uptimeMs = networkApiCheck.uptimeMs,
+        apiUrl = activeNetworkProfile.apiUrl,
+        canCheck = networkProfiles.isNotEmpty() && !networkManualChecking,
         canStopUsb = usbWebModeActive,
         canStopRemote = remoteRecentlyReady,
-        onCheck = { viewModel.autoCheckNetworkTargetsImpl() },
+        onCheck = { viewModel.manualCheckNetworkTargetsImpl() },
         onStopUsb = { viewModel.stopNetworkModeImpl() },
         onStopRemote = { viewModel.stopRemoteWebModeImpl() },
     )

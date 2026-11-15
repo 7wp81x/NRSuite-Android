@@ -887,8 +887,13 @@ class MainViewModel(internal val app: Application) {
     internal val networkSettingsStore = NetworkSettingsStore(app)
     internal val networkApiCredentialStore = NetworkApiCredentialStore(app)
 
-    internal val _networkProfiles = MutableStateFlow(networkSettingsStore.loadAll())
+    internal val _networkProfiles = MutableStateFlow(
+        networkSettingsStore.loadAllForMode(NetworkModeSelection.ACCESS_POINT),
+    )
     val networkProfiles: StateFlow<Map<String, NetworkProfile>> = _networkProfiles.asStateFlow()
+
+    internal val _selectedNetworkMode = MutableStateFlow(NetworkModeSelection.ACCESS_POINT)
+    val selectedNetworkMode: StateFlow<NetworkModeSelection> = _selectedNetworkMode.asStateFlow()
 
     internal val _activeNetworkDeviceId = MutableStateFlow(
         networkSettingsStore.selectedDeviceId()
@@ -919,6 +924,9 @@ class MainViewModel(internal val app: Application) {
 
     internal val _networkAutoChecking = MutableStateFlow(false)
     val networkAutoChecking: StateFlow<Boolean> = _networkAutoChecking.asStateFlow()
+
+    internal val _networkManualChecking = MutableStateFlow(false)
+    val networkManualChecking: StateFlow<Boolean> = _networkManualChecking.asStateFlow()
 
     internal val _networkLastSuccessAtMs = MutableStateFlow(0L)
     val networkLastSuccessAtMs: StateFlow<Long> = _networkLastSuccessAtMs.asStateFlow()

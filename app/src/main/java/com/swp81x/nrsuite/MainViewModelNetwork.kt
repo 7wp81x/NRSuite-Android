@@ -29,18 +29,22 @@ private const val NETWORK_API_TIMEOUT_MS = 4_000
 private const val NETWORK_API_FAST_TIMEOUT_MS = 2_000
 private const val DEFAULT_AP_PASSWORD = "admin@nrsuite"
 
-private fun defaultNetworkProfileForDevice(deviceId: String, apiUrl: String = ""): NetworkProfile {
+private fun defaultNetworkProfileForDevice(
+    deviceId: String,
+    mode: NetworkModeSelection,
+    apiUrl: String = "",
+): NetworkProfile {
     val suffix = deviceId.filter { it.isLetterOrDigit() }
         .takeLast(4)
         .uppercase()
         .ifBlank { "DEV" }
     return NetworkProfile(
-        mode = NetworkModeSelection.ACCESS_POINT,
-        ssid = "NRSuite-$suffix",
-        password = DEFAULT_AP_PASSWORD,
+        mode = mode,
+        ssid = if (mode == NetworkModeSelection.ACCESS_POINT) "NRSuite-$suffix" else "",
+        password = if (mode == NetworkModeSelection.ACCESS_POINT) DEFAULT_AP_PASSWORD else "",
         channel = 6,
         hiddenSsid = false,
-        autoStart = false,
+        autoStart = true,
         apiUrl = apiUrl,
         expectedDeviceId = deviceId.uppercase(),
     )
@@ -51,31 +55,43 @@ internal fun MainViewModel.currentNetworkDeviceIdImpl(): String? =
 
 internal fun MainViewModel.ensureNetworkProfileForDeviceImpl(
     deviceId: String,
+    mode: NetworkModeSelection = _selectedNetworkMode.value,
     apiUrl: String = "",
 ): NetworkProfile {
     val key = deviceId.trim().uppercase()
-    if (key.isBlank()) return NetworkProfile()
-    val existing = _networkProfiles.value[key]
+    if (key.isBlank()) return NetworkProfile(mode = mode)
+    _selectedNetworkMode.value = mode
+    val existing = networkSettingsStore.load(key, mode)
     if (existing != null) {
+        if (mode == NetworkModeSelection.ACCESS_POINT) {
+            _networkProfiles.update { it + (key to existing) }
+        }
         _activeNetworkDeviceId.value = key
         _networkModeProfile.value = existing
         networkSettingsStore.setSelectedDeviceId(key)
         return existing
     }
 
-    val legacy = networkSettingsStore.loadLegacy()
-    val fallback = defaultNetworkProfileForDevice(key, apiUrl)
+    val legacy = if (mode == NetworkModeSelection.ACCESS_POINT) {
+        networkSettingsStore.loadLegacy()
+    } else {
+        null
+    }
+    val fallback = defaultNetworkProfileForDevice(key, mode, apiUrl)
     val profile = if (legacy != null) {
         legacy.copy(
+            mode = mode,
             ssid = legacy.ssid.ifBlank { fallback.ssid },
-            password = legacy.password.ifBlank { DEFAULT_AP_PASSWORD },
+            password = legacy.password.ifBlank { fallback.password },
             expectedDeviceId = key,
             apiUrl = legacy.apiUrl.ifBlank { apiUrl },
         )
     } else {
         fallback
     }
-    _networkProfiles.update { it + (key to profile) }
+    if (mode == NetworkModeSelection.ACCESS_POINT) {
+        _networkProfiles.update { it + (key to profile) }
+    }
     _activeNetworkDeviceId.value = key
     _networkModeProfile.value = profile
     networkSettingsStore.save(key, profile)
@@ -84,11 +100,21 @@ internal fun MainViewModel.ensureNetworkProfileForDeviceImpl(
     return profile
 }
 
+internal fun MainViewModel.selectNetworkModeImpl(mode: NetworkModeSelection) {
+    _selectedNetworkMode.value = mode
+    _networkApiCheck.value = NetworkApiCheckResult()
+    val deviceId = currentNetworkDeviceIdImpl()
+        ?: _activeNetworkDeviceId.value
+        ?: return
+    ensureNetworkProfileForDeviceImpl(deviceId, mode)
+}
+
 internal fun MainViewModel.selectNetworkTargetImpl(deviceId: String) {
     val key = deviceId.trim().uppercase()
     val profile = _networkProfiles.value[key] ?: return
     _activeNetworkDeviceId.value = key
     _networkModeProfile.value = profile
+    _selectedNetworkMode.value = profile.mode
     networkSettingsStore.setSelectedDeviceId(key)
     _networkApiCheck.value = NetworkApiCheckResult()
 }
@@ -103,7 +129,10 @@ internal fun MainViewModel.saveNetworkProfileImpl(profile: NetworkProfile) {
     }
     val key = deviceId.trim().uppercase()
     val updated = profile.copy(expectedDeviceId = key)
-    _networkProfiles.update { it + (key to updated) }
+    if (updated.mode == NetworkModeSelection.ACCESS_POINT) {
+        _networkProfiles.update { it + (key to updated) }
+    }
+    _selectedNetworkMode.value = updated.mode
     _activeNetworkDeviceId.value = key
     _networkModeProfile.value = updated
     networkSettingsStore.save(key, updated)
@@ -138,9 +167,16 @@ private fun MainViewModel.applyNetworkModeStatusImpl(
 ) {
     val deviceId = response.optString("device_id", "")
         .ifBlank { currentNetworkDeviceIdImpl().orEmpty() }
+    val reportedMode = response.optString("network_mode", "")
+    val mode = when (reportedMode) {
+        "ap" -> NetworkModeSelection.ACCESS_POINT
+        "sta" -> NetworkModeSelection.STATION
+        else -> _selectedNetworkMode.value
+    }
     val profile = if (deviceId.isNotBlank()) {
         ensureNetworkProfileForDeviceImpl(
             deviceId = deviceId,
+            mode = mode,
             apiUrl = response.optString("network_api_url", ""),
         )
     } else {
@@ -227,26 +263,30 @@ internal fun MainViewModel.startNetworkModeImpl(profile: NetworkProfile) {
                 applyNetworkModeStatusImpl(response, connected = true)
                 val deviceId = response.optString("device_id", "")
                     .ifBlank { currentNetworkDeviceIdImpl().orEmpty() }
-                val keyReady = ensureApiKeyAfterStart(
-                    session = activeSession,
-                    deviceId = deviceId,
-                    apiUrl = response.optString("network_api_url", ""),
-                    firmwareConfigured = response.optBoolean("network_api_configured", false),
-                )
-                if (!keyReady) {
-                    appendLog(
-                        "Web Mode started, but the persistent API key could not be prepared.",
-                        level = LogLevel.ERROR,
-                        tag = "network",
+                if (cleaned.mode == NetworkModeSelection.ACCESS_POINT) {
+                    val keyReady = ensureApiKeyAfterStart(
+                        session = activeSession,
+                        deviceId = deviceId,
+                        apiUrl = response.optString("network_api_url", ""),
+                        firmwareConfigured = response.optBoolean("network_api_configured", false),
                     )
+                    if (!keyReady) {
+                        appendLog(
+                            "Remote Mode started, but the persistent API key could not be prepared.",
+                            level = LogLevel.ERROR,
+                            tag = "network",
+                        )
+                    }
+                } else {
+                    _networkApiCheck.value = NetworkApiCheckResult()
                 }
                 appendLog(
-                    "Web Mode started: ${cleaned.mode.label} · ${cleaned.ssid}",
+                    "${if (cleaned.mode == NetworkModeSelection.ACCESS_POINT) "Remote Mode" else "Client Mode"} started: ${cleaned.ssid}",
                     tag = "network",
                 )
                 addHistory(
                     "network",
-                    "Web Mode started: ${cleaned.mode.label} · ${cleaned.ssid}",
+                    "${if (cleaned.mode == NetworkModeSelection.ACCESS_POINT) "Remote Mode" else "Client Mode"} started: ${cleaned.ssid}",
                     HistoryLevel.SUCCESS,
                 )
                 _toastMessage.value = "Web Mode started."
@@ -343,7 +383,7 @@ private suspend fun MainViewModel.ensureApiKeyAfterStart(
     val key = deviceId.uppercase()
     val existing = networkApiCredentialStore.load(key)
     if (existing != null && firmwareConfigured) {
-        val profile = ensureNetworkProfileForDeviceImpl(key, apiUrl)
+        val profile = ensureNetworkProfileForDeviceImpl(key, NetworkModeSelection.ACCESS_POINT, apiUrl)
         if (apiUrl.isNotBlank() && profile.apiUrl != apiUrl) {
             saveNetworkProfileImpl(profile.copy(apiUrl = apiUrl))
         }
@@ -369,14 +409,18 @@ private suspend fun MainViewModel.ensureApiKeyAfterStart(
     ) {
         return false
     }
-    val profile = ensureNetworkProfileForDeviceImpl(key, effectiveUrl)
+    val profile = ensureNetworkProfileForDeviceImpl(key, NetworkModeSelection.ACCESS_POINT, effectiveUrl)
     saveNetworkProfileImpl(profile.copy(apiUrl = effectiveUrl, expectedDeviceId = key))
     _networkApiKeyId.value = keyId
     applyNetworkModeStatusImpl(response, connected = true)
     return true
 }
 
-internal fun MainViewModel.autoCheckNetworkTargetsImpl() {
+internal fun MainViewModel.manualCheckNetworkTargetsImpl() {
+    autoCheckNetworkTargetsImpl(manual = true)
+}
+
+internal fun MainViewModel.autoCheckNetworkTargetsImpl(manual: Boolean = false) {
     if (_networkAutoChecking.value) return
     val targets = _networkProfiles.value.entries
         .sortedByDescending { it.value.lastSuccessAtMs }
@@ -386,6 +430,7 @@ internal fun MainViewModel.autoCheckNetworkTargetsImpl() {
         return
     }
     _networkAutoChecking.value = true
+    if (manual) _networkManualChecking.value = true
     scope.launch {
         try {
             val results = coroutineScope {
@@ -433,6 +478,7 @@ internal fun MainViewModel.autoCheckNetworkTargetsImpl() {
             }
         } finally {
             _networkAutoChecking.value = false
+            if (manual) _networkManualChecking.value = false
         }
     }
 }
@@ -501,7 +547,7 @@ internal fun MainViewModel.rotateNetworkApiKeyImpl() {
         _toastMessage.value = "Device ID is unavailable; reconnect over USB and retry."
         return
     }
-    ensureNetworkProfileForDeviceImpl(deviceId)
+    ensureNetworkProfileForDeviceImpl(deviceId, NetworkModeSelection.ACCESS_POINT)
     scope.launch {
         val response = runCatching {
             activeSession.sendCommand("NETWORK_API_KEY_ROTATE", timeoutMs = 8_000)
@@ -687,7 +733,7 @@ private suspend fun networkApiCheckRequest(
             json = json,
             expectedDeviceId = expectedDeviceId,
             expectedKeyId = expectedKeyId,
-        )
+        ).copy(uptimeMs = json.optLong("uptime", 0L))
     } catch (_: IOException) {
         NetworkApiCheckResult(
             kind = NetworkApiCheckKind.UNREACHABLE,

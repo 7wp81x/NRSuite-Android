@@ -59,6 +59,7 @@ data class NetworkApiCheckResult(
     val deviceId: String = "",
     val apiVersion: Int = 0,
     val keyId: String = "",
+    val uptimeMs: Long = 0L,
     val nrsuiteApiDetected: Boolean = false,
 )
 

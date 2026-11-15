@@ -25,23 +25,24 @@ class NetworkSettingsStore(context: Context) {
         }.getOrNull()
     }
 
-    fun load(deviceId: String): NetworkProfile? {
+    fun load(deviceId: String, mode: NetworkModeSelection): NetworkProfile? {
         return runCatching {
             val store = prefs ?: return@runCatching null
-            val encrypted = store.getString(profileKey(deviceId), null)
+            val encrypted = store.getString(profileKey(deviceId, mode), null)
+                ?: store.getString(legacyDeviceKey(deviceId), null)
                 ?: return@runCatching null
-            decodeProfile(encrypted, deviceId)
+            decodeProfile(encrypted, deviceId).copy(mode = mode)
         }.getOrNull()
     }
 
-    fun loadAll(): Map<String, NetworkProfile> {
+    fun loadAllForMode(mode: NetworkModeSelection): Map<String, NetworkProfile> {
         return runCatching {
             val store = prefs ?: return@runCatching emptyMap()
             val ids = store.getStringSet(KEY_DEVICE_IDS, emptySet()).orEmpty()
             ids.mapNotNull { raw ->
                 val deviceId = raw.trim()
                 if (deviceId.isBlank()) return@mapNotNull null
-                load(deviceId)?.let { deviceId.uppercase() to it }
+                load(deviceId, mode)?.let { deviceId.uppercase() to it }
             }.toMap()
         }.getOrDefault(emptyMap())
     }
@@ -66,7 +67,10 @@ class NetworkSettingsStore(context: Context) {
             val ids = store.getStringSet(KEY_DEVICE_IDS, emptySet()).orEmpty().toMutableSet()
             ids.add(cleanId.uppercase())
             store.edit()
-                .putString(profileKey(cleanId), encrypt(json.toString().toByteArray(Charsets.UTF_8)))
+                .putString(
+                    profileKey(cleanId, profile.mode),
+                    encrypt(json.toString().toByteArray(Charsets.UTF_8)),
+                )
                 .putStringSet(KEY_DEVICE_IDS, ids)
                 .apply()
             true
@@ -79,7 +83,9 @@ class NetworkSettingsStore(context: Context) {
             val ids = store.getStringSet(KEY_DEVICE_IDS, emptySet()).orEmpty().toMutableSet()
             ids.remove(deviceId.trim().uppercase())
             store.edit()
-                .remove(profileKey(deviceId))
+                .remove(profileKey(deviceId, NetworkModeSelection.ACCESS_POINT))
+                .remove(profileKey(deviceId, NetworkModeSelection.STATION))
+                .remove(legacyDeviceKey(deviceId))
                 .putStringSet(KEY_DEVICE_IDS, ids)
                 .apply()
         }
@@ -140,7 +146,10 @@ class NetworkSettingsStore(context: Context) {
         )
     }
 
-    private fun profileKey(deviceId: String): String =
+    private fun profileKey(deviceId: String, mode: NetworkModeSelection): String =
+        "profile_${deviceId.trim().uppercase()}_${mode.wireName}"
+
+    private fun legacyDeviceKey(deviceId: String): String =
         "profile_${deviceId.trim().uppercase()}"
 
     private fun encrypt(plain: ByteArray): String {

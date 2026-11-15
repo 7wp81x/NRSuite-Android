@@ -539,10 +539,10 @@ internal fun HomeScreen(
                     available = true,
                 ),
                 CategorySpec(
-                    name = "Networking",
+                    name = "Connectivity",
                     icon = Icons.Default.Router,
-                    iconTint = categoryColor("Networking"),
-                    moduleIds = listOf("network_mode"),
+                    iconTint = categoryColor("Connectivity"),
+                    moduleIds = listOf("remote_mode_config", "client_mode_config"),
                     available = true,
                 ),
                 CategorySpec(
@@ -659,13 +659,14 @@ private fun categoryActivityFor(
     modules: List<ModuleCardSpec>,
     remoteStatus: RemoteStatusUi,
 ): Pair<ModuleActivityState, String?> {
-    if (categoryName == "Networking") {
-        when (remoteStatus.kind) {
-            RemoteStatusKind.READY -> return ModuleActivityState.BACKGROUND to "Remote"
-            RemoteStatusKind.CHECKING -> return ModuleActivityState.ATTENTION to "Checking"
-            RemoteStatusKind.ATTENTION -> return ModuleActivityState.ATTENTION to "Remote"
-            RemoteStatusKind.HIDDEN -> Unit
+    if (categoryName == "Connectivity") {
+        if (remoteStatus.clientModeActive) {
+            return ModuleActivityState.ACTIVE to "Client"
         }
+        if (remoteStatus.kind == RemoteStatusKind.READY) {
+            return ModuleActivityState.BACKGROUND to "Remote"
+        }
+        return ModuleActivityState.IDLE to null
     }
     val categoryModules = modules.filter { it.id in moduleIds }
     if (categoryModules.any { it.activityState == ModuleActivityState.ERROR }) {
@@ -794,11 +795,65 @@ private fun ModuleInfoTag(label: String) {
 }
 
 @Composable
+private fun ClientConnectionCard(status: RemoteStatusUi) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(0.5.dp, NrOutline),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .background(
+                            if (status.clientStaConnected) StatusGreen else StatusAmber,
+                            CircleShape,
+                        ),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Client Connection",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = if (status.clientStaConnected) "Connected" else "Connecting / disconnected",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (status.clientStaConnected) StatusGreen else StatusAmber,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "SSID: ${status.clientSsid.ifBlank { "—" }}",
+                style = MaterialTheme.typography.bodySmall,
+                color = NrOnSurfaceVariant,
+            )
+            Text(
+                text = "IP: ${status.clientIp.ifBlank { "—" }}",
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = NrOnSurfaceVariant,
+            )
+            Text(
+                text = "Control: USB only",
+                style = MaterialTheme.typography.bodySmall,
+                color = NrOnSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
 internal fun CategoryModulesScreen(
     modules: List<ModuleCardSpec>,
     onOpenModule: (String) -> Unit,
     modifier: Modifier = Modifier,
     showWifiFilters: Boolean = false,
+    showConnectivityFilters: Boolean = false,
+    connectivityModeFilter: Int = 0,
+    onConnectivityModeFilterSelected: (Int) -> Unit = {},
     wifiGroupFilter: Int = 0,
     onWifiGroupFilterSelected: (Int) -> Unit = {},
     onOpenWifiConfig: () -> Unit = {},
@@ -842,6 +897,21 @@ internal fun CategoryModulesScreen(
         modules
     }
     val effectiveAccent = configAccent ?: MaterialTheme.colorScheme.primary
+    val connectivityStatusForMode = LocalRemoteStatus.current
+    LaunchedEffect(
+        connectivityStatusForMode.remoteModeActive,
+        connectivityStatusForMode.clientModeActive,
+        showConnectivityFilters,
+    ) {
+        if (showConnectivityFilters) {
+            when {
+                connectivityStatusForMode.remoteModeActive && connectivityModeFilter != 0 ->
+                    onConnectivityModeFilterSelected(0)
+                connectivityStatusForMode.clientModeActive && connectivityModeFilter != 1 ->
+                    onConnectivityModeFilterSelected(1)
+            }
+        }
+    }
     var showIrDatabaseRescanDialog by rememberSaveable { mutableStateOf(false) }
     var irDatabaseRescanPrompted by rememberSaveable { mutableStateOf(false) }
 
@@ -883,6 +953,54 @@ internal fun CategoryModulesScreen(
                         color = StatusAmber,
                         modifier = Modifier.padding(12.dp),
                     )
+                }
+            }
+        }
+        if (showConnectivityFilters) {
+            if (connectivityModeFilter == 0 && connectivityStatusForMode.remoteModeActive) {
+                item {
+                    WebModeStatusCard(status = connectivityStatusForMode)
+                }
+            } else if (connectivityModeFilter == 1 && connectivityStatusForMode.clientModeActive) {
+                item {
+                    ClientConnectionCard(status = connectivityStatusForMode)
+                }
+            }
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val accent = categoryColor("Connectivity")
+                    val modes = listOf("Remote Mode", "Client Mode")
+                    modes.forEachIndexed { index, label ->
+                        val modeEnabled = when {
+                            connectivityStatusForMode.remoteModeActive -> index == 0
+                            connectivityStatusForMode.clientModeActive -> index == 1
+                            else -> true
+                        }
+                        FilterChip(
+                            selected = connectivityModeFilter == index,
+                            enabled = modeEnabled,
+                            onClick = { onConnectivityModeFilterSelected(index) },
+                            label = {
+                                Text(
+                                    text = label,
+                                    fontWeight = if (connectivityModeFilter == index) {
+                                        FontWeight.SemiBold
+                                    } else {
+                                        FontWeight.Medium
+                                    },
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = accent.copy(alpha = 0.18f),
+                                selectedLabelColor = accent,
+                            ),
+                        )
+                    }
                 }
             }
         }
@@ -1009,11 +1127,6 @@ internal fun CategoryModulesScreen(
                         leadingIcon = Icons.Default.Tune,
                     )
                 }
-            }
-        }
-        if (modules.any { it.id == "network_mode" }) {
-            item {
-                WebModeStatusCard(status = LocalRemoteStatus.current)
             }
         }
         item {

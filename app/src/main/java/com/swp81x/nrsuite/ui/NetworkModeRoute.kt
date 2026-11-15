@@ -11,6 +11,7 @@ import com.swp81x.nrsuite.MainViewModel
 import com.swp81x.nrsuite.autoCheckNetworkTargetsImpl
 import com.swp81x.nrsuite.currentNetworkDeviceIdImpl
 import com.swp81x.nrsuite.ensureNetworkProfileForDeviceImpl
+import com.swp81x.nrsuite.core.network.NetworkModeSelection
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.core.wifi.WIFI_2G_CHANNELS
 import com.swp81x.nrsuite.clearNetworkApiKeyImpl
@@ -18,6 +19,7 @@ import com.swp81x.nrsuite.networkApiTokenImpl
 import com.swp81x.nrsuite.refreshNetworkModeStatusImpl
 import com.swp81x.nrsuite.rotateNetworkApiKeyImpl
 import com.swp81x.nrsuite.saveNetworkProfileImpl
+import com.swp81x.nrsuite.selectNetworkModeImpl
 import com.swp81x.nrsuite.startNetworkModeImpl
 import com.swp81x.nrsuite.stopNetworkModeImpl
 import com.swp81x.nrsuite.ui.util.copyWithToast
@@ -27,6 +29,7 @@ import kotlinx.coroutines.isActive
 @Composable
 internal fun NetworkModeRoute(
     viewModel: MainViewModel,
+    mode: NetworkModeSelection,
     modifier: Modifier = Modifier,
 ) {
     val connectionState by viewModel.connectionState.collectAsState()
@@ -43,19 +46,25 @@ internal fun NetworkModeRoute(
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
 
-    LaunchedEffect(connected) {
+    LaunchedEffect(connected, mode) {
         while (isActive) {
             if (connected) {
                 viewModel.currentNetworkDeviceIdImpl()?.let { deviceId ->
-                    viewModel.ensureNetworkProfileForDeviceImpl(deviceId)
+                    viewModel.ensureNetworkProfileForDeviceImpl(deviceId, mode)
                 }
                 viewModel.refreshNetworkModeStatusImpl()
             }
             delay(3_000)
         }
     }
-    LaunchedEffect(profile.expectedDeviceId, profile.apiUrl) {
-        if (profile.apiUrl.isNotBlank() && profile.expectedDeviceId.isNotBlank()) {
+    LaunchedEffect(mode) {
+        viewModel.selectNetworkModeImpl(mode)
+    }
+    LaunchedEffect(mode, profile.expectedDeviceId, profile.apiUrl) {
+        if (mode == NetworkModeSelection.ACCESS_POINT &&
+            profile.apiUrl.isNotBlank() &&
+            profile.expectedDeviceId.isNotBlank()
+        ) {
             kotlinx.coroutines.delay(500)
             viewModel.autoCheckNetworkTargetsImpl()
         }
@@ -63,6 +72,7 @@ internal fun NetworkModeRoute(
 
     NetworkModeScreen(
         connected = connected,
+        mode = mode,
         allowedChannels = allowedChannels,
         status = status,
         profile = profile,

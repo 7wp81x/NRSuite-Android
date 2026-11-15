@@ -544,7 +544,8 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     ) {
         modules.map { module ->
         val runsWithoutDevice = module.id == "ducky" ||
-            module.id == "network_mode" ||
+            module.id == "remote_mode_config" ||
+            module.id == "client_mode_config" ||
             module.id == "credential_manager" ||
             module.id == "wpa_cracker" ||
             module.id == "pcap22000" ||
@@ -558,7 +559,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             module.id == "ir_jammer"
         val requiresDevice = !runsWithoutDevice
         val featureKey = when (module.id) {
-            "network_mode" -> "network_mode"
+            "remote_mode_config", "client_mode_config" -> "network_mode"
             "wifi" -> "wifi"
             "sniff" -> "sniff"
             "beacon" -> "beacon"
@@ -600,10 +601,10 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
         val blockedByWebMode = connected?.networkRunning == true &&
             module.id in RADIO_CONFLICT_MODULE_IDS
         val featureSupported = when {
-            // Network Mode is app-managed and must remain reachable when a
-            // separate paired remote target exists, even if the currently
-            // attached USB firmware predates the network_mode feature.
-            module.id == "network_mode" -> true
+            // Connectivity configuration remains reachable when a separate
+            // paired remote target exists, even if the attached USB firmware
+            // predates the network_mode feature.
+            module.id == "remote_mode_config" || module.id == "client_mode_config" -> true
             module.id == "badusb" -> badUsbCapableConnected
             module.id == "pin_bruteforce" -> pinBruteforceCapableConnected
             module.id == "ble_pin_bruteforce" -> blePinBruteforceCapableConnected
@@ -650,6 +651,10 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 "rogue_ap" -> rogueApRunning
                 "client_presence" -> clientPresenceRunning
                 "hidden_ap" -> hiddenApRunning
+                "remote_mode_config" ->
+                    connected?.networkRunning == true && connected.networkMode == "ap"
+                "client_mode_config" ->
+                    connected?.networkRunning == true && connected.networkMode == "sta"
                 "portal" -> portalRunning && portalMode == "portal"
                 "evil_twin" -> portalRunning && portalMode == "evil_twin"
                 "ble" -> bleSessionActive
@@ -1584,9 +1589,18 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             ) {
             key(wifiDeviceRevision) {
             when {
-            activeModuleId == "network_mode" -> {
+            activeModuleId == "remote_mode_config" -> {
                 NetworkModeRoute(
                     viewModel = viewModel,
+                    mode = com.swp81x.nrsuite.core.network.NetworkModeSelection.ACCESS_POINT,
+                    modifier = Modifier,
+                )
+            }
+
+            activeModuleId == "client_mode_config" -> {
+                NetworkModeRoute(
+                    viewModel = viewModel,
+                    mode = com.swp81x.nrsuite.core.network.NetworkModeSelection.STATION,
                     modifier = Modifier,
                 )
             }
@@ -2592,6 +2606,22 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             selectedCategory != null && selectedTab == AppTab.HOME -> {
                 val categoryModules = when (selectedCategory) {
                     "WiFi" -> liveModules.filter { it.id in WIFI_ALL_MODULE_IDS }
+                    "Connectivity" -> {
+                        val configId = if (wifiGroupFilter == 0) {
+                            "remote_mode_config"
+                        } else {
+                            "client_mode_config"
+                        }
+                        val featureIds = if (wifiGroupFilter == 0) {
+                            REMOTE_MODE_FEATURE_MODULE_IDS
+                        } else {
+                            CLIENT_MODE_FEATURE_MODULE_IDS
+                        }
+                        listOfNotNull(liveModules.firstOrNull { it.id == configId }) +
+                            featureIds.mapNotNull { id ->
+                                liveModules.firstOrNull { it.id == id }
+                            }
+                    }
                     "IR" -> liveModules.filter { it.id in IR_CATEGORY_MODULE_IDS }
                     "NRF24" -> liveModules.filter {
                         it.category == selectedCategory && it.id != "nrf24_config"
@@ -2608,6 +2638,9 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                         activeModuleId = moduleId
                     },
                     showWifiFilters = selectedCategory == "WiFi",
+                    showConnectivityFilters = selectedCategory == "Connectivity",
+                    connectivityModeFilter = wifiGroupFilter,
+                    onConnectivityModeFilterSelected = { wifiGroupFilter = it },
                     wifiGroupFilter = wifiGroupFilter,
                     onWifiGroupFilterSelected = { wifiGroupFilter = it },
                     onOpenWifiConfig = { activeModuleId = "wifi_config" },
@@ -2722,7 +2755,10 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     viewModel.onModuleOpened(it)
                     activeModuleId = it
                 },
-                onOpenCategory = { selectedCategory = it },
+                onOpenCategory = {
+                    selectedCategory = it
+                    if (it == "Connectivity" || it == "WiFi") wifiGroupFilter = 0
+                },
                 onBrowseAllModules = { activeModuleId = "module_catalog" },
                 recentModuleIds = recentModuleIds,
                 onRefreshDevices = viewModel::refreshDevices,

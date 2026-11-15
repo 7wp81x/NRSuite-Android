@@ -60,7 +60,6 @@ import com.swp81x.nrsuite.core.network.NetworkModeStatus
 import com.swp81x.nrsuite.core.network.NetworkProfile
 import com.swp81x.nrsuite.core.wifi.WIFI_AUTO_CHANNELS
 import com.swp81x.nrsuite.ui.components.NrStatusAction
-import com.swp81x.nrsuite.ui.components.RoundedTabRow
 import com.swp81x.nrsuite.ui.components.StatusIndicator
 import com.swp81x.nrsuite.ui.components.WifiChannelStepper
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
@@ -73,6 +72,7 @@ import com.swp81x.nrsuite.ui.theme.StatusRed
 @Composable
 fun NetworkModeScreen(
     connected: Boolean,
+    mode: NetworkModeSelection,
     allowedChannels: List<Int> = emptyList(),
     status: NetworkModeStatus,
     profile: NetworkProfile,
@@ -88,9 +88,6 @@ fun NetworkModeScreen(
     modifier: Modifier = Modifier,
 ) {
     val channels = allowedChannels.ifEmpty { WIFI_AUTO_CHANNELS }
-    var modeIndex by rememberSaveable {
-        mutableStateOf(if (profile.mode == NetworkModeSelection.STATION) 1 else 0)
-    }
     var ssid by rememberSaveable { mutableStateOf(profile.ssid) }
     var password by rememberSaveable { mutableStateOf(profile.password) }
     var channel by rememberSaveable { mutableStateOf(profile.channel.coerceIn(1, 14)) }
@@ -100,16 +97,17 @@ fun NetworkModeScreen(
     var confirmStart by rememberSaveable { mutableStateOf(false) }
     var confirmStop by rememberSaveable { mutableStateOf(false) }
 
-    val mode = if (modeIndex == 0) {
-        NetworkModeSelection.ACCESS_POINT
-    } else {
-        NetworkModeSelection.STATION
+    LaunchedEffect(profile.expectedDeviceId, profile.mode) {
+        ssid = profile.ssid
+        password = profile.password
+        channel = profile.channel.coerceIn(1, 14)
+        hiddenSsid = profile.hiddenSsid
+        apiUrl = profile.apiUrl
     }
-
     LaunchedEffect(profile.apiUrl) {
         if (profile.apiUrl.isNotBlank() && apiUrl != profile.apiUrl) apiUrl = profile.apiUrl
     }
-    LaunchedEffect(modeIndex, ssid, password, channel, hiddenSsid, apiUrl) {
+    LaunchedEffect(ssid, password, channel, hiddenSsid, apiUrl) {
         kotlinx.coroutines.delay(500)
         onProfileChange(
             profile.copy(
@@ -148,13 +146,6 @@ fun NetworkModeScreen(
                     color = NrOnSurfaceVariant,
                 )
                 Spacer(Modifier.height(8.dp))
-                RoundedTabRow(
-                    selectedIndex = modeIndex,
-                    tabs = listOf("Access Point", "Station"),
-                    onSelect = { modeIndex = it },
-                    enabled = { !status.running && !starting && !stopping },
-                )
-                Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = ssid,
                     onValueChange = { ssid = it.take(32) },
@@ -249,6 +240,7 @@ fun NetworkModeScreen(
             }
         }
 
+        if (mode == NetworkModeSelection.ACCESS_POINT) {
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -315,16 +307,18 @@ fun NetworkModeScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Use Check API in the Networking category's Web Mode Status card.",
+                    text = "Use the Remote API status card above the module list to check connectivity.",
                     style = MaterialTheme.typography.bodySmall,
                     color = NrOnSurfaceVariant,
                 )
             }
         }
+        }
 
         Spacer(Modifier.height(96.dp))
     }
 
+    if (connected) {
     ModuleActionFab(
         onClick = {
             if (status.running) confirmStop = true else confirmStart = true
@@ -350,16 +344,22 @@ fun NetworkModeScreen(
         }
     }
     }
+    }
 
     if (confirmStart) {
         AlertDialog(
             onDismissRequest = { confirmStart = false },
-            title = { Text("Start Web Mode?") },
+            title = { Text(if (mode == NetworkModeSelection.ACCESS_POINT) "Start Remote Mode?" else "Start Client Mode?") },
             text = {
                 Text(
-                    "The device will start its management AP/STA and authenticated API. " +
-                        "Radio-dependent USB modules will be unavailable until Web Mode is stopped. " +
-                        "No reboot is required.",
+                    if (mode == NetworkModeSelection.ACCESS_POINT) {
+                        "The device will start its management AP and authenticated Remote API. " +
+                            "Radio-dependent USB modules will be unavailable until Remote Mode is stopped. " +
+                            "No reboot is required."
+                    } else {
+                        "The device will join the selected Wi-Fi network for USB-controlled " +
+                            "Client Mode / AP+STA workflows. No reboot is required."
+                    },
                 )
             },
             confirmButton = {
@@ -388,11 +388,16 @@ fun NetworkModeScreen(
     if (confirmStop) {
         AlertDialog(
             onDismissRequest = { confirmStop = false },
-            title = { Text("Stop Web Mode?") },
+            title = { Text(if (mode == NetworkModeSelection.ACCESS_POINT) "Stop Remote Mode?" else "Stop Client Mode?") },
             text = {
                 Text(
-                    "This stops the management AP/STA and API, restores local radio modules, " +
-                        "and disables start-on-boot.",
+                    if (mode == NetworkModeSelection.ACCESS_POINT) {
+                        "This stops the management AP and Remote API, restores local radio modules, " +
+                            "and disables start-on-boot."
+                    } else {
+                        "This disconnects the client Wi-Fi link, restores local radio modules, " +
+                            "and disables start-on-boot."
+                    },
                 )
             },
             confirmButton = {
