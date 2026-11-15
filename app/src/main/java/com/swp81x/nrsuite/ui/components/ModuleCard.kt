@@ -93,17 +93,10 @@ fun ModuleCard(
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(
             width = 1.dp,
-            color = when {
-                effectiveActivity == ModuleActivityState.ERROR ->
-                    moduleActivityColor(effectiveActivity).copy(alpha = 0.55f)
-                effectiveActivity == ModuleActivityState.ATTENTION ->
-                    moduleActivityColor(effectiveActivity).copy(alpha = 0.55f)
-                effectiveActivity == ModuleActivityState.BACKGROUND ->
-                    moduleActivityColor(effectiveActivity).copy(alpha = 0.55f)
-                effectiveActivity == ModuleActivityState.ACTIVE ->
-                    moduleActivityColor(effectiveActivity).copy(alpha = 0.55f)
-                module.available -> NrOutline.copy(alpha = 0.34f)
-                else -> NrOutline.copy(alpha = 0.22f)
+            color = if (module.available) {
+                NrOutline.copy(alpha = 0.34f)
+            } else {
+                NrOutline.copy(alpha = 0.22f)
             },
         ),
     ) {

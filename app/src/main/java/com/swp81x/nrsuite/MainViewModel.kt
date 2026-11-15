@@ -887,7 +887,22 @@ class MainViewModel(internal val app: Application) {
     internal val networkSettingsStore = NetworkSettingsStore(app)
     internal val networkApiCredentialStore = NetworkApiCredentialStore(app)
 
-    internal val _networkModeProfile = MutableStateFlow(networkSettingsStore.load())
+    internal val _networkProfiles = MutableStateFlow(networkSettingsStore.loadAll())
+    val networkProfiles: StateFlow<Map<String, NetworkProfile>> = _networkProfiles.asStateFlow()
+
+    internal val _activeNetworkDeviceId = MutableStateFlow(
+        networkSettingsStore.selectedDeviceId()
+            ?.uppercase()
+            ?.takeIf { it in _networkProfiles.value.keys }
+            ?: _networkProfiles.value.keys.firstOrNull(),
+    )
+    val activeNetworkDeviceId: StateFlow<String?> = _activeNetworkDeviceId.asStateFlow()
+
+    internal val _networkModeProfile = MutableStateFlow(
+        _activeNetworkDeviceId.value
+            ?.let { _networkProfiles.value[it] }
+            ?: NetworkProfile(),
+    )
     val networkModeProfile: StateFlow<NetworkProfile> = _networkModeProfile.asStateFlow()
 
     internal val _networkModeStatus = MutableStateFlow(NetworkModeStatus())
@@ -3170,9 +3185,37 @@ class MainViewModel(internal val app: Application) {
         )
 
         deviceSessions[fingerprint]?.observers = observers
-        _deviceConnectionStates.update { it + (fingerprint to session.state.value) }
+        val observedState = session.state.value
+        _deviceConnectionStates.update { it + (fingerprint to observedState) }
         if (fingerprint == activeDeviceFingerprint) {
-            _connectionState.value = session.state.value
+            _connectionState.value = observedState
+            if (observedState is ConnectionState.Connected && observedState.networkRunning) {
+                val alternative = deviceSessions.entries.firstOrNull { (key, entry) ->
+                    key != fingerprint &&
+                        (entry.session.state.value as? ConnectionState.Connected)?.networkRunning != true
+                }
+                if (alternative != null) {
+                    _primaryFingerprint.value = alternative.key
+                    _connectionState.value = alternative.value.session.state.value
+                    appendLog(
+                        "Active USB device moved to ${alternative.value.device.displayName}: " +
+                            "the previous device is in Web Mode.",
+                        tag = "USB",
+                    )
+                }
+            }
+        } else if (observedState is ConnectionState.Connected && !observedState.networkRunning) {
+            val activeState = activeDeviceFingerprint
+                ?.let { _deviceConnectionStates.value[it] as? ConnectionState.Connected }
+            if (activeState?.networkRunning == true) {
+                _primaryFingerprint.value = fingerprint
+                _connectionState.value = observedState
+                appendLog(
+                    "Active USB device moved to ${deviceSessions[fingerprint]?.device?.displayName}: " +
+                        "the previous device is in Web Mode.",
+                    tag = "USB",
+                )
+            }
         }
     }
 

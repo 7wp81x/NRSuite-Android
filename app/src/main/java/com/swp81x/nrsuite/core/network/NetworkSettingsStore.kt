@@ -25,28 +25,30 @@ class NetworkSettingsStore(context: Context) {
         }.getOrNull()
     }
 
-    fun load(): NetworkProfile {
+    fun load(deviceId: String): NetworkProfile? {
         return runCatching {
-            val store = prefs ?: return@runCatching NetworkProfile()
-            val encrypted = store.getString(KEY_PROFILE, null)
-                ?: return@runCatching NetworkProfile()
-            val json = JSONObject(String(decrypt(encrypted), Charsets.UTF_8))
-            NetworkProfile(
-                mode = when (json.optString("mode", "ap")) {
-                    "sta" -> NetworkModeSelection.STATION
-                    else -> NetworkModeSelection.ACCESS_POINT
-                },
-                ssid = json.optString("ssid", ""),
-                password = json.optString("password", ""),
-                channel = json.optInt("channel", 6).coerceIn(1, 14),
-                autoStart = json.optBoolean("auto_start", false),
-                apiUrl = json.optString("api_url", ""),
-                expectedDeviceId = json.optString("expected_device_id", ""),
-            )
-        }.getOrDefault(NetworkProfile())
+            val store = prefs ?: return@runCatching null
+            val encrypted = store.getString(profileKey(deviceId), null)
+                ?: return@runCatching null
+            decodeProfile(encrypted, deviceId)
+        }.getOrNull()
     }
 
-    fun save(profile: NetworkProfile): Boolean {
+    fun loadAll(): Map<String, NetworkProfile> {
+        return runCatching {
+            val store = prefs ?: return@runCatching emptyMap()
+            val ids = store.getStringSet(KEY_DEVICE_IDS, emptySet()).orEmpty()
+            ids.mapNotNull { raw ->
+                val deviceId = raw.trim()
+                if (deviceId.isBlank()) return@mapNotNull null
+                load(deviceId)?.let { deviceId.uppercase() to it }
+            }.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    fun save(deviceId: String, profile: NetworkProfile): Boolean {
+        val cleanId = deviceId.trim()
+        if (cleanId.isBlank()) return false
         return runCatching {
             val store = prefs ?: return@runCatching false
             val json = JSONObject().apply {
@@ -54,18 +56,88 @@ class NetworkSettingsStore(context: Context) {
                 put("ssid", profile.ssid)
                 put("password", profile.password)
                 put("channel", profile.channel.coerceIn(1, 14))
+                put("hidden_ssid", profile.hiddenSsid)
                 put("auto_start", profile.autoStart)
                 put("api_url", profile.apiUrl)
-                put("expected_device_id", profile.expectedDeviceId)
+                put("expected_device_id", cleanId)
             }
-            store.edit().putString(KEY_PROFILE, encrypt(json.toString().toByteArray(Charsets.UTF_8))).apply()
+            val ids = store.getStringSet(KEY_DEVICE_IDS, emptySet()).orEmpty().toMutableSet()
+            ids.add(cleanId.uppercase())
+            store.edit()
+                .putString(profileKey(cleanId), encrypt(json.toString().toByteArray(Charsets.UTF_8)))
+                .putStringSet(KEY_DEVICE_IDS, ids)
+                .apply()
             true
         }.getOrDefault(false)
     }
 
-    fun clear() {
-        runCatching { prefs?.edit()?.remove(KEY_PROFILE)?.apply() }
+    fun remove(deviceId: String) {
+        runCatching {
+            val store = prefs ?: return@runCatching
+            val ids = store.getStringSet(KEY_DEVICE_IDS, emptySet()).orEmpty().toMutableSet()
+            ids.remove(deviceId.trim().uppercase())
+            store.edit()
+                .remove(profileKey(deviceId))
+                .putStringSet(KEY_DEVICE_IDS, ids)
+                .apply()
+        }
     }
+
+    fun selectedDeviceId(): String? =
+        prefs?.getString(KEY_SELECTED_DEVICE_ID, null)?.takeIf { it.isNotBlank() }
+
+    fun setSelectedDeviceId(deviceId: String?) {
+        runCatching {
+            val store = prefs ?: return@runCatching
+            if (deviceId.isNullOrBlank()) {
+                store.edit().remove(KEY_SELECTED_DEVICE_ID).apply()
+            } else {
+                store.edit().putString(KEY_SELECTED_DEVICE_ID, deviceId.uppercase()).apply()
+            }
+        }
+    }
+
+    /** Profile format from the first Network Mode implementation. */
+    fun loadLegacy(): NetworkProfile? {
+        return runCatching {
+            val store = prefs ?: return@runCatching null
+            val encrypted = store.getString(KEY_LEGACY_PROFILE, null)
+                ?: return@runCatching null
+            decodeProfile(encrypted, "", includeDeviceId = false)
+        }.getOrNull()
+    }
+
+    fun clearLegacy() {
+        runCatching { prefs?.edit()?.remove(KEY_LEGACY_PROFILE)?.apply() }
+    }
+
+    private fun decodeProfile(
+        encrypted: String,
+        deviceId: String,
+        includeDeviceId: Boolean = true,
+    ): NetworkProfile {
+        val json = JSONObject(String(decrypt(encrypted), Charsets.UTF_8))
+        return NetworkProfile(
+            mode = when (json.optString("mode", "ap")) {
+                "sta" -> NetworkModeSelection.STATION
+                else -> NetworkModeSelection.ACCESS_POINT
+            },
+            ssid = json.optString("ssid", ""),
+            password = json.optString("password", ""),
+            channel = json.optInt("channel", 6).coerceIn(1, 14),
+            hiddenSsid = json.optBoolean("hidden_ssid", false),
+            autoStart = json.optBoolean("auto_start", false),
+            apiUrl = json.optString("api_url", ""),
+            expectedDeviceId = if (includeDeviceId) {
+                deviceId.ifBlank { json.optString("expected_device_id", "") }
+            } else {
+                ""
+            },
+        )
+    }
+
+    private fun profileKey(deviceId: String): String =
+        "profile_${deviceId.trim().uppercase()}"
 
     private fun encrypt(plain: ByteArray): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -105,7 +177,9 @@ class NetworkSettingsStore(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "nrsuite_network_settings"
-        private const val KEY_PROFILE = "network_profile"
+        private const val KEY_DEVICE_IDS = "network_profile_device_ids"
+        private const val KEY_SELECTED_DEVICE_ID = "network_profile_selected_device_id"
+        private const val KEY_LEGACY_PROFILE = "network_profile"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "nrsuite_network_profile_key"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"

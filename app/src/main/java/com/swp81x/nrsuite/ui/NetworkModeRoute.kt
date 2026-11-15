@@ -9,6 +9,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import com.swp81x.nrsuite.MainViewModel
 import com.swp81x.nrsuite.checkNetworkApiImpl
+import com.swp81x.nrsuite.currentNetworkDeviceIdImpl
+import com.swp81x.nrsuite.ensureNetworkProfileForDeviceImpl
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.core.wifi.WIFI_2G_CHANNELS
 import com.swp81x.nrsuite.clearNetworkApiKeyImpl
@@ -37,20 +39,25 @@ internal fun NetworkModeRoute(
     val profile by viewModel.networkModeProfile.collectAsState()
     val starting by viewModel.networkModeStarting.collectAsState()
     val stopping by viewModel.networkModeStopping.collectAsState()
-    val apiCheck by viewModel.networkApiCheck.collectAsState()
     val apiKeyId by viewModel.networkApiKeyId.collectAsState()
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
 
-    LaunchedEffect(Unit) {
-        if (profile.apiUrl.isNotBlank() && profile.expectedDeviceId.isNotBlank()) {
-            viewModel.checkNetworkApiImpl()
-        }
-    }
     LaunchedEffect(connected) {
         while (isActive) {
-            if (connected) viewModel.refreshNetworkModeStatusImpl()
+            if (connected) {
+                viewModel.currentNetworkDeviceIdImpl()?.let { deviceId ->
+                    viewModel.ensureNetworkProfileForDeviceImpl(deviceId)
+                }
+                viewModel.refreshNetworkModeStatusImpl()
+            }
             delay(3_000)
+        }
+    }
+    LaunchedEffect(profile.expectedDeviceId, profile.apiUrl) {
+        if (profile.apiUrl.isNotBlank() && profile.expectedDeviceId.isNotBlank()) {
+            kotlinx.coroutines.delay(500)
+            viewModel.checkNetworkApiImpl()
         }
     }
 
@@ -61,7 +68,6 @@ internal fun NetworkModeRoute(
         profile = profile,
         starting = starting,
         stopping = stopping,
-        apiCheck = apiCheck,
         apiKeyId = apiKeyId,
         onProfileChange = viewModel::saveNetworkProfileImpl,
         onStart = viewModel::startNetworkModeImpl,

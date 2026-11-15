@@ -15,6 +15,14 @@ class NetworkApiProtocolTest {
     }
 
     @Test
+    fun stopUrlNormalizesTrailingSlash() {
+        assertEquals(
+            "http://192.168.4.1:8080/api/v1/network/stop",
+            networkApiStopUrl("http://192.168.4.1:8080/"),
+        )
+    }
+
+    @Test
     fun statusUrlRejectsMissingScheme() {
         assertNull(networkApiStatusUrl("192.168.4.1:8080"))
     }

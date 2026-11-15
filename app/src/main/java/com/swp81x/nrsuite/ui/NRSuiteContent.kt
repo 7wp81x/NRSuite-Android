@@ -597,17 +597,24 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             "ble_pin_bruteforce" -> connectedChip in setOf("ESP32-C3", "ESP32-S3", "ESP32")
             else -> true
         }
+        val blockedByWebMode = connected?.networkRunning == true &&
+            module.id in RADIO_CONFLICT_MODULE_IDS
         val featureSupported = when {
+            // Network Mode is app-managed and must remain reachable when a
+            // separate paired remote target exists, even if the currently
+            // attached USB firmware predates the network_mode feature.
+            module.id == "network_mode" -> true
             module.id == "badusb" -> badUsbCapableConnected
             module.id == "pin_bruteforce" -> pinBruteforceCapableConnected
             module.id == "ble_pin_bruteforce" -> blePinBruteforceCapableConnected
             deviceFeatures.isEmpty() || featureKey == null -> chipSupported
             else -> featureKey in deviceFeatures
         }
-        val supported = featureSupported
+        val supported = featureSupported && !blockedByWebMode
         val availabilityLabel = when {
             !module.available -> module.statusLabel ?: "Unavailable"
             !isDeviceConnected && requiresDevice -> "Device needed"
+            isDeviceConnected && blockedByWebMode -> "Web mode active"
             isDeviceConnected && !supported -> when {
                 connectedChip == "ESP32-S2" &&
                     module.id in setOf("portal", "evil_twin", "nrugochi") ->
@@ -620,6 +627,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
         val availabilityColor = when (availabilityLabel) {
             null -> null
             "Device needed" -> themePalette.statusNeutral
+            "Web mode active" -> themePalette.statusAmber
             "Unavailable" -> themePalette.statusNeutral.copy(alpha = 0.5f)
             "Not supported" -> themePalette.statusRed
             else -> themePalette.statusAmber
@@ -1115,6 +1123,8 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
         when (module.statusLabel) {
             "Device needed" ->
                 "Connect your NRSuite ESP32 over USB-OTG to use ${module.title}."
+            "Web mode active" ->
+                "Web Mode owns the radio. Stop Web Mode to use ${module.title}."
             "Not supported" ->
                 "This board doesn't support ${module.title}."
             "Firmware required" ->
@@ -2640,6 +2650,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     onOpenCc1101Config = { activeModuleId = "cc1101_config" },
                     showSensorConfigAction = selectedCategory == "Sensors",
                     onOpenSensorConfig = { activeModuleId = "sensor_config" },
+                    usbWebModeActive = connected?.networkRunning == true,
                     modifier = Modifier,
                 )
             }

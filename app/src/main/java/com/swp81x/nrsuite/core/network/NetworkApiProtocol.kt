@@ -3,6 +3,7 @@ package com.swp81x.nrsuite.core.network
 import org.json.JSONObject
 
 const val NETWORK_API_STATUS_PATH = "/api/v1/status"
+const val NETWORK_API_STOP_PATH = "/api/v1/network/stop"
 const val NETWORK_API_VERSION = 1
 
 fun networkApiStatusUrl(baseUrl: String): String? {
@@ -10,6 +11,13 @@ fun networkApiStatusUrl(baseUrl: String): String? {
     if (base.isBlank()) return null
     if (!base.startsWith("http://") && !base.startsWith("https://")) return null
     return base + NETWORK_API_STATUS_PATH
+}
+
+fun networkApiStopUrl(baseUrl: String): String? {
+    val base = baseUrl.trim().trimEnd('/')
+    if (base.isBlank()) return null
+    if (!base.startsWith("http://") && !base.startsWith("https://")) return null
+    return base + NETWORK_API_STOP_PATH
 }
 
 fun validateNetworkApiStatusPayload(

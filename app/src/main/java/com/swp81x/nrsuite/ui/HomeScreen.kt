@@ -165,6 +165,7 @@ import com.swp81x.nrsuite.ui.components.ConnectionDiagnosticSummary
 import com.swp81x.nrsuite.ui.components.FirmwareUpdateInlineNotice
 import com.swp81x.nrsuite.ui.components.ModuleCard
 import com.swp81x.nrsuite.ui.components.ModuleActivityState
+import com.swp81x.nrsuite.ui.components.WebModeStatusCard
 import com.swp81x.nrsuite.ui.components.ModuleCardSpec
 import com.swp81x.nrsuite.ui.components.moduleActivityColor
 import com.swp81x.nrsuite.ui.components.NrFilterChip
@@ -739,14 +740,7 @@ internal fun CategoryCard(
             },
         colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant.copy(alpha = 0.52f)),
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (category.activityState != ModuleActivityState.IDLE) {
-                activityColor.copy(alpha = 0.42f)
-            } else {
-                NrOutline.copy(alpha = 0.30f)
-            },
-        ),
+        border = BorderStroke(1.dp, NrOutline.copy(alpha = 0.30f)),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Icon(
@@ -835,6 +829,7 @@ internal fun CategoryModulesScreen(
     showSensorConfigAction: Boolean = false,
     onOpenSensorConfig: () -> Unit = {},
     configAccent: Color? = null,
+    usbWebModeActive: Boolean = false,
 ) {
     val filtered = if (showWifiFilters) {
         val ids = when (wifiGroupFilter) {
@@ -872,6 +867,25 @@ internal fun CategoryModulesScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (usbWebModeActive) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text(
+                        text = "Web Mode is active on the selected USB device. " +
+                            "Radio-dependent modules are unavailable until Web Mode is stopped.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusAmber,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+        }
         if (showWifiFilters) {
             item {
                 Row(
@@ -995,6 +1009,11 @@ internal fun CategoryModulesScreen(
                         leadingIcon = Icons.Default.Tune,
                     )
                 }
+            }
+        }
+        if (modules.any { it.id == "network_mode" }) {
+            item {
+                WebModeStatusCard(status = LocalRemoteStatus.current)
             }
         }
         item {

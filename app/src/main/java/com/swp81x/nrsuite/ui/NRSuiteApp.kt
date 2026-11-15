@@ -127,6 +127,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.swp81x.nrsuite.MainViewModel
+import com.swp81x.nrsuite.checkNetworkApiImpl
+import com.swp81x.nrsuite.selectNetworkTargetImpl
+import com.swp81x.nrsuite.stopWebModeImpl
 import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
 import com.swp81x.nrsuite.NrSuiteApplication
 import com.swp81x.nrsuite.core.session.ConnectionState
@@ -167,6 +170,16 @@ internal val WIFI_DEFEND_MODULE_IDS =
     listOf("deauth_detector", "rogue_ap", "client_presence", "wps_lock_detector", "wps_attempt_detector")
 internal val WIFI_ALL_MODULE_IDS =
     WIFI_RECON_MODULE_IDS + WIFI_ATTACK_MODULE_IDS + WIFI_DEFEND_MODULE_IDS
+
+/** Radio-dependent modules that cannot run while the management AP/STA owns the radio. */
+internal val RADIO_CONFLICT_MODULE_IDS = setOf(
+    "wifi", "sniff", "hidden_ap", "probe_monitor", "channel_analyzer",
+    "beacon", "deauth", "portal", "evil_twin", "nrugochi",
+    "deauth_detector", "rogue_ap", "client_presence",
+    "wps_lock_detector", "wps_attempt_detector", "wps_pixie_live",
+    "ble", "ble_scanner", "ble_profile", "tracker_detector",
+    "ble_pin_bruteforce",
+)
 internal val IR_CATEGORY_MODULE_IDS =
     listOf("ir", "ir_receiver", "ir_search", "ir_jammer")
 
@@ -674,7 +687,16 @@ fun NRSuiteApp() {
     }
     val networkApiCheck by viewModel.networkApiCheck.collectAsState()
     val networkModeStatus by viewModel.networkModeStatus.collectAsState()
-    val remoteStatus = remember(networkApiCheck.kind, networkModeStatus.apiConfigured) {
+    val networkProfiles by viewModel.networkProfiles.collectAsState()
+    val activeNetworkDeviceId by viewModel.activeNetworkDeviceId.collectAsState()
+    val remoteStatus = remember(
+        networkApiCheck.kind,
+        networkApiCheck.detail,
+        networkModeStatus.webModeActive,
+        networkProfiles.keys,
+        activeNetworkDeviceId,
+    ) {
+        val targetIds = networkProfiles.keys.sorted()
         val kind = when {
             networkApiCheck.kind == NetworkApiCheckKind.READY -> RemoteStatusKind.READY
             networkApiCheck.kind == NetworkApiCheckKind.CHECKING -> RemoteStatusKind.CHECKING
@@ -687,10 +709,22 @@ fun NRSuiteApp() {
                 NetworkApiCheckKind.KEY_MISMATCH,
                 NetworkApiCheckKind.ERROR,
             ) -> RemoteStatusKind.ATTENTION
-            networkModeStatus.apiConfigured -> RemoteStatusKind.ATTENTION
+            networkModeStatus.webModeActive -> RemoteStatusKind.ATTENTION
             else -> RemoteStatusKind.HIDDEN
         }
-        RemoteStatusUi(kind = kind)
+        RemoteStatusUi(
+            kind = kind,
+            detail = when {
+                networkApiCheck.detail.isNotBlank() -> networkApiCheck.detail
+                targetIds.isEmpty() -> "Pair an NRSuite device over USB to configure the remote API."
+                else -> "Select a paired device and check its API status."
+            },
+            activeDeviceId = activeNetworkDeviceId,
+            targetIds = targetIds,
+            onCheck = { viewModel.checkNetworkApiImpl() },
+            onStop = { viewModel.stopWebModeImpl() },
+            onSelectTarget = { viewModel.selectNetworkTargetImpl(it) },
+        )
     }
     var showStartup by rememberSaveable { mutableStateOf(true) }
     LaunchedEffect(Unit) {
