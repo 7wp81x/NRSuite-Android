@@ -21,6 +21,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -163,7 +164,9 @@ import com.swp81x.nrsuite.core.usb.UsbSerialDevice
 import com.swp81x.nrsuite.ui.components.ConnectionDiagnosticSummary
 import com.swp81x.nrsuite.ui.components.FirmwareUpdateInlineNotice
 import com.swp81x.nrsuite.ui.components.ModuleCard
+import com.swp81x.nrsuite.ui.components.ModuleActivityState
 import com.swp81x.nrsuite.ui.components.ModuleCardSpec
+import com.swp81x.nrsuite.ui.components.moduleActivityColor
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.StatusIndicator
 import com.swp81x.nrsuite.ui.theme.CategoryDetectionBlue
@@ -173,6 +176,7 @@ import com.swp81x.nrsuite.ui.theme.NrOnSurface
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrSurface
 import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
+import com.swp81x.nrsuite.ui.theme.RemoteStatusCyan
 import com.swp81x.nrsuite.ui.theme.categoryColor
 import com.swp81x.nrsuite.ui.theme.StatusAmber
 import com.swp81x.nrsuite.ui.theme.StatusGreen
@@ -195,18 +199,32 @@ internal fun ConnectionStatusIndicator(
     hasPendingPermissions: Boolean,
     onClick: (() -> Unit)? = null,
 ) {
-    val (label, color) = when (state) {
-        ConnectionState.Disconnected -> when {
-            hasPendingPermissions -> "Connect" to StatusAmber
-            hasDevices && hasPermission -> "Connect" to CategoryDetectionBlue
-            hasDevices -> "Unpaired" to CategoryDetectionBlue
-            else -> "Offline" to StatusNeutral
+    val remoteStatus = LocalRemoteStatus.current
+    val showRemote = state is ConnectionState.Disconnected &&
+        !hasDevices &&
+        remoteStatus.kind != RemoteStatusKind.HIDDEN
+    val (label, color) = if (showRemote) {
+        "Remote" to when (remoteStatus.kind) {
+            RemoteStatusKind.READY -> RemoteStatusCyan
+            RemoteStatusKind.CHECKING,
+            RemoteStatusKind.ATTENTION -> StatusAmber
+            RemoteStatusKind.HIDDEN -> StatusNeutral
         }
-        ConnectionState.Connecting -> "Connecting…" to StatusAmber
-        ConnectionState.Diagnosing -> "Diagnosing…" to StatusAmber
-        is ConnectionState.Connected -> (state.chip ?: "Online") to StatusGreen
-        is ConnectionState.Failed -> "Error" to StatusRed
+    } else {
+        when (state) {
+            ConnectionState.Disconnected -> when {
+                hasPendingPermissions -> "Connect" to StatusAmber
+                hasDevices && hasPermission -> "Connect" to CategoryDetectionBlue
+                hasDevices -> "Unpaired" to CategoryDetectionBlue
+                else -> "Offline" to StatusNeutral
+            }
+            ConnectionState.Connecting -> "Connecting…" to StatusAmber
+            ConnectionState.Diagnosing -> "Diagnosing…" to StatusAmber
+            is ConnectionState.Connected -> (state.chip ?: "Online") to StatusGreen
+            is ConnectionState.Failed -> "Error" to StatusRed
+        }
     }
+    val effectiveOnClick = if (showRemote) null else onClick
 
     Row(
         modifier = Modifier
@@ -216,17 +234,17 @@ internal fun ConnectionStatusIndicator(
                 shape = RoundedCornerShape(50),
             )
             .then(
-                if (onClick != null) {
-                    Modifier.clickable(onClick = onClick)
+                if (effectiveOnClick != null) {
+                    Modifier.clickable(onClick = effectiveOnClick)
                 } else {
                     Modifier
                 },
             )
-            .padding(start = 10.dp, end = if (onClick != null) 6.dp else 10.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 10.dp, end = if (effectiveOnClick != null) 6.dp else 10.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         StatusIndicator(label = label, color = color)
-        if (onClick != null) {
+        if (effectiveOnClick != null) {
             Icon(
                 imageVector = Icons.Default.ArrowDropDown,
                 contentDescription = "Switch active device",
@@ -506,13 +524,6 @@ internal fun HomeScreen(
         item {
             val categories = listOf(
                 CategorySpec(
-                    name = "Networking",
-                    icon = Icons.Default.Router,
-                    iconTint = categoryColor("Networking"),
-                    moduleIds = listOf("network_mode"),
-                    available = true,
-                ),
-                CategorySpec(
                     name = "WiFi",
                     icon = Icons.Default.WifiFind,
                     iconTint = categoryColor("WiFi"),
@@ -524,6 +535,13 @@ internal fun HomeScreen(
                     icon = Icons.Default.Bluetooth,
                     iconTint = categoryColor("BLE"),
                     moduleIds = listOf("ble_scanner", "ble_profile", "tracker_detector"),
+                    available = true,
+                ),
+                CategorySpec(
+                    name = "Networking",
+                    icon = Icons.Default.Router,
+                    iconTint = categoryColor("Networking"),
+                    moduleIds = listOf("network_mode"),
                     available = true,
                 ),
                 CategorySpec(
@@ -613,12 +631,55 @@ internal fun HomeScreen(
                     statusLabel = "Unavailable",
                 ),
             )
+            val remoteStatus = LocalRemoteStatus.current
+            val categoriesWithActivity = categories.map { category ->
+                val (activityState, activityLabel) = categoryActivityFor(
+                    categoryName = category.name,
+                    moduleIds = category.moduleIds,
+                    modules = modules,
+                    remoteStatus = remoteStatus,
+                )
+                category.copy(
+                    activityState = activityState,
+                    activityLabel = activityLabel,
+                )
+            }
             CategoryGrid(
-                categories = categories,
+                categories = categoriesWithActivity,
                 onOpenCategory = onOpenCategory,
             )
         }
     }
+}
+
+private fun categoryActivityFor(
+    categoryName: String,
+    moduleIds: List<String>,
+    modules: List<ModuleCardSpec>,
+    remoteStatus: RemoteStatusUi,
+): Pair<ModuleActivityState, String?> {
+    if (categoryName == "Networking") {
+        when (remoteStatus.kind) {
+            RemoteStatusKind.READY -> return ModuleActivityState.BACKGROUND to "Remote"
+            RemoteStatusKind.CHECKING -> return ModuleActivityState.ATTENTION to "Checking"
+            RemoteStatusKind.ATTENTION -> return ModuleActivityState.ATTENTION to "Remote"
+            RemoteStatusKind.HIDDEN -> Unit
+        }
+    }
+    val categoryModules = modules.filter { it.id in moduleIds }
+    if (categoryModules.any { it.activityState == ModuleActivityState.ERROR }) {
+        return ModuleActivityState.ERROR to "Error"
+    }
+    if (categoryModules.any { it.activityState == ModuleActivityState.ATTENTION }) {
+        return ModuleActivityState.ATTENTION to "Attention"
+    }
+    if (categoryModules.any { it.isRunning }) {
+        return ModuleActivityState.ACTIVE to "Active"
+    }
+    if (categoryModules.any { it.activityState == ModuleActivityState.BACKGROUND }) {
+        return ModuleActivityState.BACKGROUND to "Remote"
+    }
+    return ModuleActivityState.IDLE to null
 }
 
 @Composable
@@ -668,6 +729,7 @@ internal fun CategoryCard(
     } else {
         null
     }
+    val activityColor = moduleActivityColor(category.activityState)
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -677,7 +739,14 @@ internal fun CategoryCard(
             },
         colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant.copy(alpha = 0.52f)),
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, NrOutline.copy(alpha = 0.30f)),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (category.activityState != ModuleActivityState.IDLE) {
+                activityColor.copy(alpha = 0.42f)
+            } else {
+                NrOutline.copy(alpha = 0.30f)
+            },
+        ),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Icon(
@@ -692,11 +761,27 @@ internal fun CategoryCard(
                 fontWeight = FontWeight.SemiBold,
                 color = NrOnSurface,
             )
-            Text(
-                text = availabilityLabel ?: countLabel,
-                fontSize = 11.sp,
-                color = NrOnSurfaceVariant,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (category.activityState != ModuleActivityState.IDLE) {
+                    Spacer(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .background(activityColor, CircleShape),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                }
+                Text(
+                    text = availabilityLabel
+                        ?: category.activityLabel
+                        ?: countLabel,
+                    fontSize = 11.sp,
+                    color = if (category.activityState != ModuleActivityState.IDLE) {
+                        activityColor
+                    } else {
+                        NrOnSurfaceVariant
+                    },
+                )
+            }
         }
     }
 }

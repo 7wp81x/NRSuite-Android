@@ -1,6 +1,7 @@
 package com.swp81x.nrsuite.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,6 +20,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Wifi
@@ -52,6 +55,7 @@ import com.swp81x.nrsuite.core.network.NetworkModeSelection
 import com.swp81x.nrsuite.core.network.NetworkModeStatus
 import com.swp81x.nrsuite.core.network.NetworkProfile
 import com.swp81x.nrsuite.core.wifi.WIFI_AUTO_CHANNELS
+import com.swp81x.nrsuite.ui.components.NrAnimatedVisibility
 import com.swp81x.nrsuite.ui.components.RoundedTabRow
 import com.swp81x.nrsuite.ui.components.StatusIndicator
 import com.swp81x.nrsuite.ui.components.WifiChannelStepper
@@ -90,6 +94,7 @@ fun NetworkModeScreen(
     var channel by rememberSaveable { mutableStateOf(profile.channel.coerceIn(1, 14)) }
     var autoStart by rememberSaveable { mutableStateOf(profile.autoStart) }
     var apiUrl by rememberSaveable { mutableStateOf(profile.apiUrl) }
+    var statusExpanded by rememberSaveable { mutableStateOf(true) }
 
     val mode = if (modeIndex == 0) {
         NetworkModeSelection.ACCESS_POINT
@@ -99,6 +104,20 @@ fun NetworkModeScreen(
 
     LaunchedEffect(profile.apiUrl) {
         if (profile.apiUrl.isNotBlank() && apiUrl != profile.apiUrl) apiUrl = profile.apiUrl
+    }
+    LaunchedEffect(apiCheck.kind) {
+        statusExpanded = when (apiCheck.kind) {
+            NetworkApiCheckKind.READY -> false
+            NetworkApiCheckKind.CHECKING,
+            NetworkApiCheckKind.UNAUTHORIZED,
+            NetworkApiCheckKind.UNREACHABLE,
+            NetworkApiCheckKind.INVALID_RESPONSE,
+            NetworkApiCheckKind.DEVICE_MISMATCH,
+            NetworkApiCheckKind.VERSION_MISMATCH,
+            NetworkApiCheckKind.KEY_MISMATCH,
+            NetworkApiCheckKind.ERROR -> true
+            NetworkApiCheckKind.IDLE -> statusExpanded
+        }
     }
     LaunchedEffect(modeIndex, ssid, password, channel, autoStart, apiUrl) {
         kotlinx.coroutines.delay(500)
@@ -131,45 +150,112 @@ fun NetworkModeScreen(
             shape = RoundedCornerShape(12.dp),
         ) {
             Column(Modifier.padding(14.dp)) {
-                Text(
-                    text = "Network Mode",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(Modifier.height(8.dp))
-                StatusIndicator(
-                    label = when {
-                        !connected && !status.running -> "USB not connected · remote check available"
-                        status.running && status.mode == "ap" -> "Management AP running"
-                        status.running && status.mode == "sta" && status.staConnected ->
-                            "Station connected"
-                        status.running && status.mode == "sta" -> "Station connecting"
-                        else -> "Idle"
-                    },
-                    color = when {
-                        status.running && status.mode == "sta" && !status.staConnected -> StatusAmber
-                        status.running -> StatusGreen
-                        else -> StatusNeutral
-                    },
-                )
-                Spacer(Modifier.height(8.dp))
-                NetworkValueRow("Mode", status.mode.ifBlank { "off" })
-                NetworkValueRow("SSID", status.ssid.ifBlank { "—" })
-                if (status.channel > 0) NetworkValueRow("Channel", status.channel.toString())
-                NetworkValueRow("IP", status.ip.ifBlank { "—" })
-                NetworkValueRow(
-                    "API",
-                    when {
-                        status.apiUp && apiReady -> "verified"
-                        status.apiUp -> "running"
-                        status.apiConfigured -> "configured, not listening"
-                        else -> "no persistent key"
-                    },
-                )
-                if (apiKeyId.isNotBlank()) NetworkValueRow("Key ID", apiKeyId)
-                status.error?.takeIf { it.isNotBlank() }?.let {
-                    Spacer(Modifier.height(6.dp))
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = StatusRed)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { statusExpanded = !statusExpanded },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Web Mode Status",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        StatusIndicator(
+                            label = when {
+                                apiCheck.kind == NetworkApiCheckKind.READY -> "API ready"
+                                apiCheck.kind == NetworkApiCheckKind.CHECKING -> "Checking API…"
+                                !connected && !status.running -> "USB not connected"
+                                status.running && status.mode == "ap" -> "Management AP running"
+                                status.running && status.mode == "sta" && status.staConnected ->
+                                    "Station connected"
+                                status.running && status.mode == "sta" -> "Station connecting"
+                                else -> "Idle"
+                            },
+                            color = when {
+                                apiCheck.kind == NetworkApiCheckKind.READY -> StatusGreen
+                                apiCheck.kind == NetworkApiCheckKind.CHECKING -> StatusNeutral
+                                apiCheck.kind in setOf(
+                                    NetworkApiCheckKind.UNAUTHORIZED,
+                                    NetworkApiCheckKind.UNREACHABLE,
+                                    NetworkApiCheckKind.INVALID_RESPONSE,
+                                    NetworkApiCheckKind.DEVICE_MISMATCH,
+                                    NetworkApiCheckKind.VERSION_MISMATCH,
+                                    NetworkApiCheckKind.KEY_MISMATCH,
+                                    NetworkApiCheckKind.ERROR,
+                                ) -> StatusRed
+                                status.running && status.mode == "sta" && !status.staConnected ->
+                                    StatusAmber
+                                status.running -> StatusGreen
+                                else -> StatusNeutral
+                            },
+                        )
+                    }
+                    Icon(
+                        imageVector = if (statusExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (statusExpanded) "Collapse web mode status" else "Expand web mode status",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                NrAnimatedVisibility(visible = statusExpanded) {
+                    Spacer(Modifier.height(10.dp))
+                    NetworkValueRow("Mode", status.mode.ifBlank { "off" })
+                    NetworkValueRow("SSID", status.ssid.ifBlank { "—" })
+                    if (status.channel > 0) NetworkValueRow("Channel", status.channel.toString())
+                    NetworkValueRow("IP", status.ip.ifBlank { "—" })
+                    NetworkValueRow(
+                        "API",
+                        when {
+                            status.apiUp && apiReady -> "verified"
+                            status.apiUp -> "running"
+                            status.apiConfigured -> "configured, not listening"
+                            else -> "no persistent key"
+                        },
+                    )
+                    if (apiKeyId.isNotBlank()) NetworkValueRow("Key ID", apiKeyId)
+                    status.error?.takeIf { it.isNotBlank() }?.let {
+                        Spacer(Modifier.height(6.dp))
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = StatusRed)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = onCheckApi,
+                        enabled = apiCheck.kind != NetworkApiCheckKind.CHECKING,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (apiCheck.kind == NetworkApiCheckKind.CHECKING) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        } else {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Check API")
+                        }
+                    }
+                    if (apiCheck.kind != NetworkApiCheckKind.IDLE) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = apiCheck.detail.ifBlank { apiCheck.kind.name },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = when (apiCheck.kind) {
+                                NetworkApiCheckKind.READY -> StatusGreen
+                                NetworkApiCheckKind.CHECKING -> StatusNeutral
+                                NetworkApiCheckKind.UNAUTHORIZED,
+                                NetworkApiCheckKind.UNREACHABLE,
+                                NetworkApiCheckKind.INVALID_RESPONSE,
+                                NetworkApiCheckKind.DEVICE_MISMATCH,
+                                NetworkApiCheckKind.VERSION_MISMATCH,
+                                NetworkApiCheckKind.KEY_MISMATCH,
+                                NetworkApiCheckKind.ERROR -> StatusRed
+                                NetworkApiCheckKind.IDLE -> NrOnSurfaceVariant
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -351,42 +437,11 @@ fun NetworkModeScreen(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = onCheckApi,
-                    enabled = apiCheck.kind != NetworkApiCheckKind.CHECKING,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    if (apiCheck.kind == NetworkApiCheckKind.CHECKING) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                    } else {
-                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Check API")
-                    }
-                }
-                if (apiCheck.kind != NetworkApiCheckKind.IDLE) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = apiCheck.detail.ifBlank { apiCheck.kind.name },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = when (apiCheck.kind) {
-                            NetworkApiCheckKind.READY -> StatusGreen
-                            NetworkApiCheckKind.CHECKING -> StatusNeutral
-                            NetworkApiCheckKind.UNAUTHORIZED,
-                            NetworkApiCheckKind.UNREACHABLE,
-                            NetworkApiCheckKind.INVALID_RESPONSE,
-                            NetworkApiCheckKind.DEVICE_MISMATCH,
-                            NetworkApiCheckKind.VERSION_MISMATCH,
-                            NetworkApiCheckKind.KEY_MISMATCH,
-                            NetworkApiCheckKind.ERROR -> StatusRed
-                            NetworkApiCheckKind.IDLE -> NrOnSurfaceVariant
-                        },
-                    )
-                }
+                Text(
+                    text = "Use Check API in the Web Mode Status card above.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NrOnSurfaceVariant,
+                )
             }
         }
 

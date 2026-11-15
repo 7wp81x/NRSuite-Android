@@ -42,6 +42,11 @@ internal fun NetworkModeRoute(
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
 
+    LaunchedEffect(Unit) {
+        if (profile.apiUrl.isNotBlank() && profile.expectedDeviceId.isNotBlank()) {
+            viewModel.checkNetworkApiImpl()
+        }
+    }
     LaunchedEffect(connected) {
         while (isActive) {
             if (connected) viewModel.refreshNetworkModeStatusImpl()

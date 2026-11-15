@@ -234,6 +234,12 @@ val CategoryIrRose: Color
     @ReadOnlyComposable
     get() = categoryColor("IR")
 
+/** Semantic cyan used for verified remote/background connectivity. */
+val RemoteStatusCyan: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = if (NrTheme.colors.isLight) Color(0xFF0891B2) else Color(0xFF22D3EE)
+
 // Static category accents for components that resolve categories outside a
 // composition (for example a remember block). The composable overload applies
 // the light-theme variants automatically.
@@ -242,7 +248,7 @@ internal fun categoryColor(category: String, isLight: Boolean): Color = if (isLi
         "Detection" -> Color(0xFF2563EB)
         "Wireless" -> Color(0xFF4D7C0F)
         "WiFi" -> Color(0xFF6D28D9)
-        "Networking" -> Color(0xFF0E7490)
+        "Networking" -> Color(0xFFA21CAF)
         "WiFi Recon" -> Color(0xFF2563EB)
         "WiFi Attacks" -> Color(0xFFC2410C)
         "WiFi Defense" -> Color(0xFF15803D)
@@ -263,7 +269,7 @@ internal fun categoryColor(category: String, isLight: Boolean): Color = if (isLi
         "Detection" -> Color(0xFF60A5FA)
         "Wireless" -> ObsidianAccent
         "WiFi" -> Color(0xFF8B5CF6)
-        "Networking" -> Color(0xFF22D3EE)
+        "Networking" -> Color(0xFFE879F9)
         "WiFi Recon" -> Color(0xFF60A5FA)
         "WiFi Attacks" -> Color(0xFFFB923C)
         "WiFi Defense" -> Color(0xFF22C55E)

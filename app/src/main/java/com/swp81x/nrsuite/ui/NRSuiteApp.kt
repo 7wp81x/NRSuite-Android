@@ -127,6 +127,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.swp81x.nrsuite.MainViewModel
+import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
 import com.swp81x.nrsuite.NrSuiteApplication
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.core.usb.UsbSerialDevice
@@ -176,6 +177,9 @@ internal data class CategorySpec(
     val moduleIds: List<String>,
     val available: Boolean,
     val statusLabel: String? = null,
+    val activityState: com.swp81x.nrsuite.ui.components.ModuleActivityState =
+        com.swp81x.nrsuite.ui.components.ModuleActivityState.IDLE,
+    val activityLabel: String? = null,
 )
 
 internal val modules = listOf(
@@ -668,6 +672,26 @@ fun NRSuiteApp() {
     val serialMonitorBusyDeviceId = serialMonitorSelected?.device?.deviceId?.takeIf {
         serialMonitorConnected || serialMonitorConnecting
     }
+    val networkApiCheck by viewModel.networkApiCheck.collectAsState()
+    val networkModeStatus by viewModel.networkModeStatus.collectAsState()
+    val remoteStatus = remember(networkApiCheck.kind, networkModeStatus.apiConfigured) {
+        val kind = when {
+            networkApiCheck.kind == NetworkApiCheckKind.READY -> RemoteStatusKind.READY
+            networkApiCheck.kind == NetworkApiCheckKind.CHECKING -> RemoteStatusKind.CHECKING
+            networkApiCheck.kind in setOf(
+                NetworkApiCheckKind.UNAUTHORIZED,
+                NetworkApiCheckKind.UNREACHABLE,
+                NetworkApiCheckKind.INVALID_RESPONSE,
+                NetworkApiCheckKind.DEVICE_MISMATCH,
+                NetworkApiCheckKind.VERSION_MISMATCH,
+                NetworkApiCheckKind.KEY_MISMATCH,
+                NetworkApiCheckKind.ERROR,
+            ) -> RemoteStatusKind.ATTENTION
+            networkModeStatus.apiConfigured -> RemoteStatusKind.ATTENTION
+            else -> RemoteStatusKind.HIDDEN
+        }
+        RemoteStatusUi(kind = kind)
+    }
     var showStartup by rememberSaveable { mutableStateOf(true) }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(900)
@@ -676,6 +700,7 @@ fun NRSuiteApp() {
     NRSuiteTheme(mode = themeMode) {
         CompositionLocalProvider(
             LocalSerialMonitorBusyDeviceId provides serialMonitorBusyDeviceId,
+            LocalRemoteStatus provides remoteStatus,
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 NRSuiteContent(viewModel = viewModel)
