@@ -546,6 +546,8 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
         val runsWithoutDevice = module.id == "ducky" ||
             module.id == "remote_mode_config" ||
             module.id == "client_mode_config" ||
+            module.id == "remote_portal" ||
+            module.id == "remote_evil_twin" ||
             module.id == "credential_manager" ||
             module.id == "wpa_cracker" ||
             module.id == "pcap22000" ||
@@ -560,6 +562,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
         val requiresDevice = !runsWithoutDevice
         val featureKey = when (module.id) {
             "remote_mode_config", "client_mode_config" -> "network_mode"
+            "remote_portal", "remote_evil_twin" -> null
             "wifi" -> "wifi"
             "sniff" -> "sniff"
             "beacon" -> "beacon"
@@ -1605,6 +1608,14 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 )
             }
 
+            activeModuleId == "remote_portal" -> {
+                RemotePortalDemoScreen(modifier = Modifier)
+            }
+
+            activeModuleId == "remote_evil_twin" -> {
+                RemoteEvilTwinDemoScreen(modifier = Modifier)
+            }
+
             activeModuleId == "wifi_config" -> {
                 WifiConfigScreen(
                     connected = connected,
@@ -2605,22 +2616,14 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
 
             selectedCategory != null && selectedTab == AppTab.HOME -> {
                 val categoryModules = when (selectedCategory) {
-                    "WiFi" -> liveModules.filter { it.id in WIFI_ALL_MODULE_IDS }
-                    "Connectivity" -> {
-                        val configId = if (wifiGroupFilter == 0) {
-                            "remote_mode_config"
-                        } else {
-                            "client_mode_config"
+                    "WiFi" -> {
+                        val ids = when (wifiGroupFilter) {
+                            1 -> WIFI_ATTACK_MODULE_IDS
+                            2 -> WIFI_DEFEND_MODULE_IDS
+                            3 -> WIFI_REMOTE_TAB_MODULE_IDS
+                            else -> WIFI_RECON_MODULE_IDS
                         }
-                        val featureIds = if (wifiGroupFilter == 0) {
-                            REMOTE_MODE_FEATURE_MODULE_IDS
-                        } else {
-                            CLIENT_MODE_FEATURE_MODULE_IDS
-                        }
-                        listOfNotNull(liveModules.firstOrNull { it.id == configId }) +
-                            featureIds.mapNotNull { id ->
-                                liveModules.firstOrNull { it.id == id }
-                            }
+                        ids.mapNotNull { id -> liveModules.firstOrNull { it.id == id } }
                     }
                     "IR" -> liveModules.filter { it.id in IR_CATEGORY_MODULE_IDS }
                     "NRF24" -> liveModules.filter {
@@ -2638,9 +2641,17 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                         activeModuleId = moduleId
                     },
                     showWifiFilters = selectedCategory == "WiFi",
-                    showConnectivityFilters = selectedCategory == "Connectivity",
-                    connectivityModeFilter = wifiGroupFilter,
-                    onConnectivityModeFilterSelected = { wifiGroupFilter = it },
+                    remoteModules = if (selectedCategory == "WiFi") {
+                        val ids = when (wifiGroupFilter) {
+                            1 -> REMOTE_ATTACK_MODULE_IDS
+                            2 -> REMOTE_DEFEND_MODULE_IDS
+                            3 -> emptyList()
+                            else -> REMOTE_RECON_MODULE_IDS
+                        }
+                        ids.mapNotNull { id -> liveModules.firstOrNull { it.id == id } }
+                    } else {
+                        emptyList()
+                    },
                     wifiGroupFilter = wifiGroupFilter,
                     onWifiGroupFilterSelected = { wifiGroupFilter = it },
                     onOpenWifiConfig = { activeModuleId = "wifi_config" },
@@ -2757,7 +2768,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 },
                 onOpenCategory = {
                     selectedCategory = it
-                    if (it == "Connectivity" || it == "WiFi") wifiGroupFilter = 0
+                    if (it == "WiFi") wifiGroupFilter = 0
                 },
                 onBrowseAllModules = { activeModuleId = "module_catalog" },
                 recentModuleIds = recentModuleIds,

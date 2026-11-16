@@ -528,7 +528,9 @@ internal fun HomeScreen(
                     name = "WiFi",
                     icon = Icons.Default.WifiFind,
                     iconTint = categoryColor("WiFi"),
-                    moduleIds = WIFI_ALL_MODULE_IDS,
+                    moduleIds = WIFI_ALL_MODULE_IDS +
+                        WIFI_REMOTE_TAB_MODULE_IDS +
+                        REMOTE_ATTACK_MODULE_IDS,
                     available = true,
                 ),
                 CategorySpec(
@@ -539,10 +541,10 @@ internal fun HomeScreen(
                     available = true,
                 ),
                 CategorySpec(
-                    name = "Connectivity",
+                    name = "Networking",
                     icon = Icons.Default.Router,
-                    iconTint = categoryColor("Connectivity"),
-                    moduleIds = listOf("remote_mode_config", "client_mode_config"),
+                    iconTint = categoryColor("Networking"),
+                    moduleIds = listOf("client_mode_config") + CLIENT_MODE_FEATURE_MODULE_IDS,
                     available = true,
                 ),
                 CategorySpec(
@@ -659,14 +661,14 @@ private fun categoryActivityFor(
     modules: List<ModuleCardSpec>,
     remoteStatus: RemoteStatusUi,
 ): Pair<ModuleActivityState, String?> {
-    if (categoryName == "Connectivity") {
+    if (categoryName == "Networking") {
         if (remoteStatus.clientModeActive) {
             return ModuleActivityState.ACTIVE to "Client"
         }
-        if (remoteStatus.kind == RemoteStatusKind.READY) {
-            return ModuleActivityState.BACKGROUND to "Remote"
-        }
         return ModuleActivityState.IDLE to null
+    }
+    if (categoryName == "WiFi" && remoteStatus.kind == RemoteStatusKind.READY) {
+        return ModuleActivityState.BACKGROUND to "Remote"
     }
     val categoryModules = modules.filter { it.id in moduleIds }
     if (categoryModules.any { it.activityState == ModuleActivityState.ERROR }) {
@@ -795,6 +797,34 @@ private fun ModuleInfoTag(label: String) {
 }
 
 @Composable
+private fun RemoteModePill(ready: Boolean) {
+    Row(
+        modifier = Modifier
+            .background(
+                color = RemoteStatusCyan.copy(alpha = 0.12f),
+                shape = RoundedCornerShape(50),
+            )
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Spacer(
+            modifier = Modifier
+                .size(6.dp)
+                .background(
+                    if (ready) RemoteStatusCyan else StatusNeutral,
+                    CircleShape,
+                ),
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = "Remote",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (ready) RemoteStatusCyan else NrOnSurfaceVariant,
+        )
+    }
+}
+
+@Composable
 private fun ClientConnectionCard(status: RemoteStatusUi) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -851,9 +881,7 @@ internal fun CategoryModulesScreen(
     onOpenModule: (String) -> Unit,
     modifier: Modifier = Modifier,
     showWifiFilters: Boolean = false,
-    showConnectivityFilters: Boolean = false,
-    connectivityModeFilter: Int = 0,
-    onConnectivityModeFilterSelected: (Int) -> Unit = {},
+    remoteModules: List<ModuleCardSpec> = emptyList(),
     wifiGroupFilter: Int = 0,
     onWifiGroupFilterSelected: (Int) -> Unit = {},
     onOpenWifiConfig: () -> Unit = {},
@@ -886,32 +914,9 @@ internal fun CategoryModulesScreen(
     configAccent: Color? = null,
     usbWebModeActive: Boolean = false,
 ) {
-    val filtered = if (showWifiFilters) {
-        val ids = when (wifiGroupFilter) {
-            1 -> WIFI_ATTACK_MODULE_IDS
-            2 -> WIFI_DEFEND_MODULE_IDS
-            else -> WIFI_RECON_MODULE_IDS
-        }
-        ids.mapNotNull { id -> modules.firstOrNull { it.id == id } }
-    } else {
-        modules
-    }
+    val filtered = modules
     val effectiveAccent = configAccent ?: MaterialTheme.colorScheme.primary
-    val connectivityStatusForMode = LocalRemoteStatus.current
-    LaunchedEffect(
-        connectivityStatusForMode.remoteModeActive,
-        connectivityStatusForMode.clientModeActive,
-        showConnectivityFilters,
-    ) {
-        if (showConnectivityFilters) {
-            when {
-                connectivityStatusForMode.remoteModeActive && connectivityModeFilter != 0 ->
-                    onConnectivityModeFilterSelected(0)
-                connectivityStatusForMode.clientModeActive && connectivityModeFilter != 1 ->
-                    onConnectivityModeFilterSelected(1)
-            }
-        }
-    }
+    val remoteUi = LocalRemoteStatus.current
     var showIrDatabaseRescanDialog by rememberSaveable { mutableStateOf(false) }
     var irDatabaseRescanPrompted by rememberSaveable { mutableStateOf(false) }
 
@@ -956,54 +961,6 @@ internal fun CategoryModulesScreen(
                 }
             }
         }
-        if (showConnectivityFilters) {
-            if (connectivityModeFilter == 0 && connectivityStatusForMode.remoteModeActive) {
-                item {
-                    WebModeStatusCard(status = connectivityStatusForMode)
-                }
-            } else if (connectivityModeFilter == 1 && connectivityStatusForMode.clientModeActive) {
-                item {
-                    ClientConnectionCard(status = connectivityStatusForMode)
-                }
-            }
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val accent = categoryColor("Connectivity")
-                    val modes = listOf("Remote Mode", "Client Mode")
-                    modes.forEachIndexed { index, label ->
-                        val modeEnabled = when {
-                            connectivityStatusForMode.remoteModeActive -> index == 0
-                            connectivityStatusForMode.clientModeActive -> index == 1
-                            else -> true
-                        }
-                        FilterChip(
-                            selected = connectivityModeFilter == index,
-                            enabled = modeEnabled,
-                            onClick = { onConnectivityModeFilterSelected(index) },
-                            label = {
-                                Text(
-                                    text = label,
-                                    fontWeight = if (connectivityModeFilter == index) {
-                                        FontWeight.SemiBold
-                                    } else {
-                                        FontWeight.Medium
-                                    },
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = accent.copy(alpha = 0.18f),
-                                selectedLabelColor = accent,
-                            ),
-                        )
-                    }
-                }
-            }
-        }
         if (showWifiFilters) {
             item {
                 Row(
@@ -1013,6 +970,9 @@ internal fun CategoryModulesScreen(
                 ) {
                     ModuleInfoTag("2.4 GHz")
                     ModuleInfoTag("5 GHz")
+                    if (remoteUi.remoteModeActive) {
+                        RemoteModePill(ready = remoteUi.kind == RemoteStatusKind.READY)
+                    }
                     Spacer(Modifier.weight(1f))
                     NrQuietButton(
                         text = "WiFi Config",
@@ -1032,6 +992,7 @@ internal fun CategoryModulesScreen(
                         "Recon" to categoryColor("WiFi Recon"),
                         "Attack" to categoryColor("WiFi Attacks"),
                         "Defend" to categoryColor("WiFi Defense"),
+                        "Remote" to RemoteStatusCyan,
                     )
                     groups.forEachIndexed { index, (label, accent) ->
                         FilterChip(
@@ -1129,19 +1090,66 @@ internal fun CategoryModulesScreen(
                 }
             }
         }
-        item {
-            Text(
-                text = "${filtered.size} modules",
-                style = MaterialTheme.typography.bodySmall,
-                color = NrOnSurfaceVariant,
-                modifier = Modifier.padding(bottom = 4.dp),
-            )
-        }
-        items(filtered, key = { it.id }, contentType = { "module" }) { module ->
-            ModuleCard(
-                module = module,
-                onClick = { if (module.available) onOpenModule(module.id) },
-            )
+        if (showWifiFilters && wifiGroupFilter == 3) {
+            if (remoteUi.remoteModeActive) {
+                item { WebModeStatusCard(status = remoteUi) }
+            }
+            item {
+                Text(
+                    text = "Remote mode",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = RemoteStatusCyan,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
+            items(filtered, key = { it.id }, contentType = { "module" }) { module ->
+                ModuleCard(
+                    module = module,
+                    onClick = { if (module.available) onOpenModule(module.id) },
+                )
+            }
+        } else {
+            if (!showWifiFilters && filtered.any { it.id == "client_mode_config" } &&
+                remoteUi.clientModeActive
+            ) {
+                item { ClientConnectionCard(status = remoteUi) }
+            }
+            if (filtered.isNotEmpty()) {
+                item {
+                    Text(
+                        text = if (showWifiFilters) {
+                            "USB modules (${filtered.size})"
+                        } else {
+                            "${filtered.size} modules"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NrOnSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
+                items(filtered, key = { it.id }, contentType = { "module" }) { module ->
+                    ModuleCard(
+                        module = module,
+                        onClick = { if (module.available) onOpenModule(module.id) },
+                    )
+                }
+            }
+            if (showWifiFilters && remoteModules.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Remote modules (${remoteModules.size})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RemoteStatusCyan,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
+                    )
+                }
+                items(remoteModules, key = { it.id }, contentType = { "remote-module" }) { module ->
+                    ModuleCard(
+                        module = module.copy(iconTint = RemoteStatusCyan),
+                        onClick = { if (module.available) onOpenModule(module.id) },
+                    )
+                }
+            }
         }
     }
 

@@ -175,6 +175,11 @@ internal val WIFI_DEFEND_MODULE_IDS =
 internal val WIFI_ALL_MODULE_IDS =
     WIFI_RECON_MODULE_IDS + WIFI_ATTACK_MODULE_IDS + WIFI_DEFEND_MODULE_IDS
 
+internal val WIFI_REMOTE_TAB_MODULE_IDS = listOf("remote_mode_config")
+internal val REMOTE_RECON_MODULE_IDS = listOf<String>()
+internal val REMOTE_ATTACK_MODULE_IDS = listOf("remote_portal", "remote_evil_twin")
+internal val REMOTE_DEFEND_MODULE_IDS = listOf<String>()
+
 /** Radio-dependent modules that cannot run while the management AP/STA owns the radio. */
 internal val RADIO_CONFLICT_MODULE_IDS = setOf(
     "wifi", "sniff", "hidden_ap", "probe_monitor", "channel_analyzer",
@@ -185,10 +190,7 @@ internal val RADIO_CONFLICT_MODULE_IDS = setOf(
     "ble_pin_bruteforce",
 )
 
-/** Feature cards shown under Connectivity > Remote Mode. Expand as remote APIs land. */
-internal val REMOTE_MODE_FEATURE_MODULE_IDS = listOf<String>()
-
-/** Feature cards shown under Connectivity > Client Mode. Expand as AP+STA tools land. */
+/** Feature cards shown under Networking > Client Mode. Expand as AP+STA tools land. */
 internal val CLIENT_MODE_FEATURE_MODULE_IDS = listOf<String>()
 internal val IR_CATEGORY_MODULE_IDS =
     listOf("ir", "ir_receiver", "ir_search", "ir_jammer")
@@ -212,7 +214,7 @@ internal val modules = listOf(
         title = "Remote Mode Config",
         description = "Configure the management AP and persistent Remote API.",
         icon = Icons.Default.Settings,
-        category = "Connectivity",
+        category = "WiFi",
         radio = "2.4GHz",
         available = true,
     ),
@@ -222,7 +224,27 @@ internal val modules = listOf(
         title = "Client Mode Config",
         description = "Connect the ESP32 to an existing Wi-Fi network for USB-controlled AP+STA workflows.",
         icon = Icons.Default.Settings,
-        category = "Connectivity",
+        category = "Networking",
+        radio = "2.4GHz",
+        available = true,
+    ),
+
+    ModuleCardSpec(
+        id = "remote_portal",
+        title = "Captive Portal",
+        description = "Remote API view of the captive portal workflow (preview).",
+        icon = Icons.Default.Language,
+        category = "WiFi",
+        radio = "2.4GHz",
+        available = true,
+    ),
+
+    ModuleCardSpec(
+        id = "remote_evil_twin",
+        title = "Evil Twin",
+        description = "Remote API view of the Evil Twin handshake workflow (preview).",
+        icon = Icons.Default.ContentCopy,
+        category = "WiFi",
         radio = "2.4GHz",
         available = true,
     ),
