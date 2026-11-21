@@ -532,7 +532,7 @@ private fun ConfigZone(
 }
 
 @Composable
-private fun CapturedCredentialsZone(credentials: List<CapturedCredential>) {
+internal fun CapturedCredentialsZone(credentials: List<CapturedCredential>) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
 
@@ -674,7 +674,7 @@ private fun portalFieldLabel(raw: String): String =
         .ifBlank { "Field" }
 
 @Composable
-private fun ResultZone(
+internal fun ResultZone(
     connected: Boolean,
     running: Boolean,
     starting: Boolean = false,

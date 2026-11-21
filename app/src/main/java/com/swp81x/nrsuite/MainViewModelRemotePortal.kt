@@ -40,10 +40,15 @@ internal fun MainViewModel.appendRemotePortalLogImpl(message: String) {
     val stamp = java.time.LocalTime.now()
         .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"))
     _remotePortalLogs.update { (it + "[$stamp] $message").takeLast(200) }
+    appendLog(message, tag = "remote-portal")
 }
 
 internal fun MainViewModel.clearRemotePortalLogsImpl() {
     _remotePortalLogs.value = emptyList()
+}
+
+internal fun MainViewModel.clearRemotePortalEventsImpl() {
+    _remotePortalEvents.value = emptyList()
 }
 private const val REMOTE_PORTAL_POLL_INTERVAL_MS = 4_000L
 

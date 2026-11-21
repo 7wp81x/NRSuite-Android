@@ -23,6 +23,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
@@ -55,15 +60,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.NrSuiteApplication
 import com.swp81x.nrsuite.RemotePortalFeature
-import com.swp81x.nrsuite.clearRemotePortalLogsImpl
+import com.swp81x.nrsuite.clearEvilTwinPasswordsImpl
+import com.swp81x.nrsuite.clearRemotePortalEventsImpl
+import com.swp81x.nrsuite.core.eapol.EapolHandshake
 import com.swp81x.nrsuite.core.network.RemotePortalEventEntry
-import com.swp81x.nrsuite.core.network.RemotePortalSubmissionEntry
+import com.swp81x.nrsuite.core.network.RemotePortalStatus
+import com.swp81x.nrsuite.core.portal.PortalSessionMetrics
+import com.swp81x.nrsuite.clearRemotePortalLogsImpl
+import com.swp81x.nrsuite.core.wpa.EvilTwinResult
 import com.swp81x.nrsuite.core.portal.PortalVisitor
 import com.swp81x.nrsuite.kickRemotePortalVisitorImpl
 import com.swp81x.nrsuite.refreshRemotePortalStatusImpl
@@ -75,6 +87,7 @@ import com.swp81x.nrsuite.startRemoteWifiScanImpl
 import com.swp81x.nrsuite.stopRemotePortalImpl
 import com.swp81x.nrsuite.ui.components.HtmlTemplatesTab
 import com.swp81x.nrsuite.ui.components.HtmlUploadSection
+import com.swp81x.nrsuite.ui.components.NrAnimatedVisibility
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.components.PortalDnsHijackToggle
@@ -83,6 +96,7 @@ import com.swp81x.nrsuite.ui.components.PortalVisitorsTab
 import com.swp81x.nrsuite.ui.components.RoundedTabRow
 import com.swp81x.nrsuite.ui.components.ScanButtonContent
 import com.swp81x.nrsuite.ui.components.ScanTargetList
+import com.swp81x.nrsuite.ui.components.StatusIndicator
 import com.swp81x.nrsuite.ui.components.WifiChannelStepper
 import com.swp81x.nrsuite.ui.components.WifiChannelSummaryPill
 import com.swp81x.nrsuite.core.wifi.WIFI_AUTO_CHANNELS
@@ -94,6 +108,7 @@ import com.swp81x.nrsuite.ui.theme.StatusAmber
 import com.swp81x.nrsuite.ui.theme.StatusGreen
 import com.swp81x.nrsuite.ui.theme.StatusNeutral
 import com.swp81x.nrsuite.ui.theme.StatusRed
+import com.swp81x.nrsuite.ui.util.copyWithToast
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -139,11 +154,15 @@ private fun RemotePortalFeatureScreen(
     val remoteHtmlSelectedSize by viewModel.remoteHtmlSelectedSize.collectAsState()
     val remoteTemplateUploading by viewModel.remoteHtmlTemplateUploading.collectAsState()
     val remoteTemplateProgress by viewModel.remoteHtmlTemplateProgress.collectAsState()
-    val remoteLogs by viewModel.remotePortalLogs.collectAsState()
     val remoteEvents by viewModel.remotePortalEvents.collectAsState()
-    val remoteSubmissions by viewModel.remotePortalSubmissions.collectAsState()
+    val portalCredentials by viewModel.portalCredentials.collectAsState()
+    val evilTwinResults by viewModel.evilTwinResults.collectAsState()
+    val portalMetrics by viewModel.portalMetrics.collectAsState()
+    val evilTwinMetrics by viewModel.evilTwinMetrics.collectAsState()
+    val portalHandshake by viewModel.portalHandshake.collectAsState()
     val saveHandshakePcap by viewModel.evilTwinSavePcap.collectAsState()
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
 
     var ssid by rememberSaveable(feature) {
@@ -154,6 +173,7 @@ private fun RemotePortalFeatureScreen(
     var idleKickSeconds by rememberSaveable(feature) { mutableIntStateOf(120) }
     var selectedTab by rememberSaveable(feature) { mutableIntStateOf(0) }
     var targetExpanded by rememberSaveable { mutableStateOf(true) }
+    var configExpanded by rememberSaveable(feature) { mutableStateOf(true) }
     var confirmStart by rememberSaveable { mutableStateOf(false) }
     var confirmStop by rememberSaveable { mutableStateOf(false) }
 
@@ -185,6 +205,9 @@ private fun RemotePortalFeatureScreen(
             delay(viewModel.remotePortalPollDelayMs())
         }
     }
+    LaunchedEffect(status.running) {
+        if (status.running) configExpanded = false
+    }
 
     val selectedTemplate = templates.firstOrNull { it.name == remoteTemplateName }
     val selectedHtmlSize = remoteHtmlSelectedSize ?: selectedTemplate?.sizeBytes
@@ -199,12 +222,13 @@ private fun RemotePortalFeatureScreen(
             }
         }
     }
+    val remoteEventLogLines = remember(remoteEvents) {
+        remoteEvents.map { remoteEventLogLine(it) }
+    }
     val tabs = listOf(
         "Overview",
-        "Logs (${remoteLogs.size})",
+        "Logs (${remoteEventLogLines.size})",
         "Visitors (${status.visitorCount})",
-        "Events (${remoteEvents.size})",
-        "Submissions (${remoteSubmissions.size})",
         "HTML Templates",
     )
 
@@ -257,6 +281,12 @@ private fun RemotePortalFeatureScreen(
                         )
 
                         if (feature == RemotePortalFeature.EVIL_TWIN) {
+                            RemoteEvilTwinStatusCard(
+                                status = status,
+                                metrics = evilTwinMetrics,
+                                handshake = portalHandshake,
+                                connected = remote.kind == RemoteStatusKind.READY,
+                            )
                             RemoteEvilTwinOverview(
                                 status = status,
                                 busy = busy,
@@ -297,10 +327,19 @@ private fun RemotePortalFeatureScreen(
                                 idleKickSeconds = idleKickSeconds,
                                 onIdleKickSecondsChange = { idleKickSeconds = it },
                             )
+                            if (status.running || evilTwinResults.isNotEmpty()) {
+                                RemoteEvilTwinCapturedPasswordsCard(
+                                    results = evilTwinResults,
+                                    onClear = viewModel::clearEvilTwinPasswordsImpl,
+                                    clipboard = clipboard,
+                                )
+                            }
                         } else {
                             RemoteCaptivePortalOverview(
                                 status = status,
                                 busy = busy,
+                                configExpanded = configExpanded,
+                                onConfigToggle = { configExpanded = !configExpanded },
                                 ssid = ssid,
                                 onSsidChange = { ssid = it.take(32) },
                                 channel = channel,
@@ -321,8 +360,24 @@ private fun RemotePortalFeatureScreen(
                                 idleKickSeconds = idleKickSeconds,
                                 onIdleKickSecondsChange = { idleKickSeconds = it },
                             )
+                            ResultZone(
+                                connected = remote.kind == RemoteStatusKind.READY,
+                                running = status.running,
+                                starting = busy && status.transitionPending,
+                                htmlSize = status.templateSize,
+                                htmlComplete = status.templateComplete,
+                                activeSsid = ssid,
+                                activeChannel = channel,
+                                portalViews = portalMetrics.pageViews,
+                                portalClients = portalMetrics.clientsAssociated,
+                                capturedData = portalMetrics.capturedPosts,
+                            )
+                            if (portalCredentials.isNotEmpty()) {
+                                CapturedCredentialsZone(credentials = portalCredentials)
+                            }
                         }
                         RemoteAuthorizedUseWarning()
+                        Spacer(Modifier.height(80.dp))
                     }
                 }
                 1 -> {
@@ -334,10 +389,11 @@ private fun RemotePortalFeatureScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         RemoteLogsCard(
-                            logs = remoteLogs,
-                            onClear = viewModel::clearRemotePortalLogsImpl,
+                            logs = remoteEventLogLines,
+                            onClear = viewModel::clearRemotePortalEventsImpl,
                         )
                         RemoteAuthorizedUseWarning()
+                        Spacer(Modifier.height(80.dp))
                     }
                 }
                 2 -> {
@@ -348,30 +404,6 @@ private fun RemotePortalFeatureScreen(
                         modifier = Modifier.weight(1f),
                         emptyText = "No remote visitors yet.",
                     )
-                }
-                3 -> {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        RemoteEventsCard(events = remoteEvents)
-                        RemoteAuthorizedUseWarning()
-                    }
-                }
-                4 -> {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        RemoteSubmissionsCard(submissions = remoteSubmissions)
-                        RemoteAuthorizedUseWarning()
-                    }
                 }
                 else -> {
                     HtmlTemplatesTab(
@@ -598,6 +630,8 @@ private fun RemoteApiStatusCard(
 private fun RemoteCaptivePortalOverview(
     status: com.swp81x.nrsuite.core.network.RemotePortalStatus,
     busy: Boolean,
+    configExpanded: Boolean,
+    onConfigToggle: () -> Unit,
     ssid: String,
     onSsidChange: (String) -> Unit,
     channel: Int,
@@ -637,46 +671,56 @@ private fun RemoteCaptivePortalOverview(
                         color = NrOnSurfaceVariant,
                     )
                 }
+                IconButton(onClick = onConfigToggle) {
+                    Icon(
+                        imageVector = if (configExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (configExpanded) "Collapse" else "Expand",
+                    )
+                }
             }
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = ssid,
-                onValueChange = onSsidChange,
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !status.running && !busy,
-                label = { Text("SSID") },
-                singleLine = true,
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Channel", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                WifiChannelSummaryPill(channel)
+            NrAnimatedVisibility(visible = configExpanded) {
+                Column {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = ssid,
+                        onValueChange = onSsidChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !status.running && !busy,
+                        label = { Text("SSID") },
+                        singleLine = true,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Channel", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                        WifiChannelSummaryPill(channel)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    WifiChannelStepper(
+                        value = channel,
+                        enabled = !status.running && !busy,
+                        onChannelChange = onChannelChange,
+                        allowedChannels = allowedChannels.ifEmpty { WIFI_AUTO_CHANNELS },
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    HtmlUploadSection(
+                        selectedName = selectedHtmlName,
+                        selectedSizeBytes = selectedHtmlSize,
+                        uploading = htmlUploading,
+                        progress = htmlProgress,
+                        completed = htmlComplete,
+                        enabled = !status.running && !busy,
+                        templates = templates,
+                        onSelectTemplate = onSelectTemplate,
+                        onChoose = onChooseHtml,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    RemoteIdleKickChips(
+                        idleKickSeconds = idleKickSeconds,
+                        enabled = !status.running && !busy,
+                        onChange = onIdleKickSecondsChange,
+                    )
+                }
             }
-            Spacer(Modifier.height(6.dp))
-            WifiChannelStepper(
-                value = channel,
-                enabled = !status.running && !busy,
-                onChannelChange = onChannelChange,
-                allowedChannels = allowedChannels.ifEmpty { WIFI_AUTO_CHANNELS },
-            )
-            Spacer(Modifier.height(12.dp))
-            HtmlUploadSection(
-                selectedName = selectedHtmlName,
-                selectedSizeBytes = selectedHtmlSize,
-                uploading = htmlUploading,
-                progress = htmlProgress,
-                completed = htmlComplete,
-                enabled = !status.running && !busy,
-                templates = templates,
-                onSelectTemplate = onSelectTemplate,
-                onChoose = onChooseHtml,
-            )
-            Spacer(Modifier.height(10.dp))
-            RemoteIdleKickChips(
-                idleKickSeconds = idleKickSeconds,
-                enabled = !status.running && !busy,
-                onChange = onIdleKickSecondsChange,
-            )
         }
     }
 }
@@ -867,7 +911,7 @@ private fun RemoteLogsCard(
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "Remote session log (${logs.size})",
+                    text = "Portal event log (${logs.size})",
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
@@ -878,7 +922,7 @@ private fun RemoteLogsCard(
             Spacer(Modifier.height(6.dp))
             if (logs.isEmpty()) {
                 Text(
-                    text = "Remote actions and errors will appear here.",
+                    text = "Portal page views, client events, and submissions will appear here.",
                     style = MaterialTheme.typography.bodySmall,
                     color = NrOnSurfaceVariant,
                 )
@@ -896,98 +940,200 @@ private fun RemoteLogsCard(
     }
 }
 
+private fun remoteEventLogLine(event: RemotePortalEventEntry): String {
+    val payload = runCatching { JSONObject(event.payloadJson) }.getOrNull()
+    val detail = when (event.type) {
+        "portal_client_seen" -> {
+            val ip = payload?.optString("ip", "unknown").orEmpty()
+            val request = payload?.optString("request_type", "").orEmpty()
+            "$ip $request".trim()
+        }
+        "portal_viewed" ->
+            "GET / from ${payload?.optString("client_ip", "unknown").orEmpty()}"
+        "captive_data" -> {
+            val ip = payload?.optString("ip", "unknown").orEmpty()
+            val request = payload?.optString("request_type", "").orEmpty()
+            "Captive data from $ip · $request".trim()
+        }
+        "portal_sta_count" ->
+            "clients=${payload?.optInt("clients", 0) ?: 0}"
+        "portal_client_kicked" -> {
+            val mac = payload?.optString("mac", "unknown").orEmpty()
+            val reason = payload?.optString("reason", "manual").orEmpty()
+            "$mac · $reason"
+        }
+        else -> payload?.toString().orEmpty()
+    }
+    return "#${event.id} ${event.type}" + detail.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+}
+
 @Composable
-private fun RemoteEventsCard(events: List<RemotePortalEventEntry>) {
+private fun RemoteEvilTwinStatusCard(
+    status: RemotePortalStatus,
+    metrics: PortalSessionMetrics,
+    handshake: EapolHandshake,
+    connected: Boolean,
+) {
+    if (!status.running && !handshake.m1 && !handshake.m2 &&
+        !handshake.m3 && !handshake.m4) {
+        return
+    }
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(0.5.dp, NrOutline),
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(Modifier.padding(14.dp)) {
             Text(
-                text = "Remote portal events (${events.size})",
+                text = "Evil Twin status",
+                style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
-            Spacer(Modifier.height(6.dp))
-            if (events.isEmpty()) {
-                Text(
-                    text = "No remote events captured yet.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NrOnSurfaceVariant,
-                )
-            } else {
-                events.asReversed().forEach { event ->
-                    Text(
-                        text = "#${event.id} · ${event.type.ifBlank { "event" }} · " +
-                            "uptime ${event.timestamp} ms" +
-                            if (event.truncated) " · payload truncated" else "",
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = NrOnSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                    Text(
-                        text = event.payloadJson,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = NrOnSurfaceVariant,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                }
-            }
+            Spacer(Modifier.height(8.dp))
+            StatusIndicator(
+                label = when {
+                    !connected -> "No device connected"
+                    status.running -> "Evil Twin running"
+                    else -> "Stopped"
+                },
+                color = when {
+                    !connected -> StatusNeutral
+                    status.running -> StatusGreen
+                    else -> StatusNeutral
+                },
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Views ${metrics.pageViews} · clients ${metrics.clientsAssociated} · " +
+                    "posts ${metrics.capturedPosts}",
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = NrOnSurfaceVariant,
+            )
         }
     }
 }
 
 @Composable
-private fun RemoteSubmissionsCard(submissions: List<RemotePortalSubmissionEntry>) {
+private fun RemoteEvilTwinCapturedPasswordsCard(
+    results: List<EvilTwinResult>,
+    onClear: () -> Unit,
+    clipboard: androidx.compose.ui.platform.ClipboardManager,
+) {
+    val context = LocalContext.current
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(0.5.dp, NrOutline),
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(Modifier.padding(14.dp)) {
-            Text(
-                text = "Captured submissions (${submissions.size})",
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "Raw form submissions may contain credentials. This view is for " +
-                    "authorized testing only.",
-                style = MaterialTheme.typography.bodySmall,
-                color = StatusAmber,
-            )
-            Spacer(Modifier.height(6.dp))
-            if (submissions.isEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "No captive submissions captured yet.",
+                    text = "Captured passwords (${results.size})",
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                    onClick = {
+                        clipboard.copyWithToast(
+                            context,
+                            results.joinToString("\n") { it.password },
+                            "Passwords copied",
+                        )
+                    },
+                    enabled = results.isNotEmpty(),
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy passwords")
+                }
+                IconButton(onClick = onClear, enabled = results.isNotEmpty()) {
+                    Icon(Icons.Default.Delete, contentDescription = "Clear passwords")
+                }
+            }
+            if (results.isEmpty()) {
+                Text(
+                    text = "No password captured yet.",
                     style = MaterialTheme.typography.bodySmall,
                     color = NrOnSurfaceVariant,
                 )
             } else {
-                submissions.asReversed().forEach { submission ->
-                    Text(
-                        text = "#${submission.id} · uptime ${submission.timestamp} ms" +
-                            if (submission.truncated) " · payload truncated" else "",
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = NrOnSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                    Text(
-                        text = submission.payloadJson,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = NrOnSurfaceVariant,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
+                results.reversed().forEach { result ->
+                    val statusColor = when (result.status) {
+                        EvilTwinResult.Status.CORRECT -> StatusGreen
+                        EvilTwinResult.Status.INCORRECT -> MaterialTheme.colorScheme.error
+                        EvilTwinResult.Status.PENDING -> Color(0xFF3D9BFF)
+                        EvilTwinResult.Status.INVALID_LENGTH -> StatusAmber
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "[${result.timestamp}] ${result.password}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = statusColor,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                imageVector = when (result.status) {
+                                    EvilTwinResult.Status.CORRECT -> Icons.Default.CheckCircle
+                                    EvilTwinResult.Status.INCORRECT -> Icons.Default.ErrorOutline
+                                    EvilTwinResult.Status.PENDING -> Icons.Default.Schedule
+                                    EvilTwinResult.Status.INVALID_LENGTH -> Icons.Default.WarningAmber
+                                },
+                                contentDescription = when (result.status) {
+                                    EvilTwinResult.Status.CORRECT -> "Correct password"
+                                    EvilTwinResult.Status.INCORRECT -> "Incorrect password"
+                                    EvilTwinResult.Status.PENDING -> "Pending verification"
+                                    EvilTwinResult.Status.INVALID_LENGTH -> "Invalid password length"
+                                },
+                                tint = statusColor,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                clipboard.copyWithToast(context, result.password, "Password copied")
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ContentCopy,
+                                contentDescription = "Copy password",
+                                tint = NrOnSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
+            Spacer(Modifier.height(6.dp))
+            val verificationText = when {
+                results.any { it.status == EvilTwinResult.Status.CORRECT } ->
+                    "A submitted password matched the captured WPA2 handshake."
+                results.any { it.status == EvilTwinResult.Status.INCORRECT } ->
+                    "Submitted passwords were checked against the captured WPA2 handshake."
+                results.any { it.status == EvilTwinResult.Status.PENDING } ->
+                    "Waiting for a complete M1 + M2 handshake with matching BSSID/STA before verification."
+                results.any { it.status == EvilTwinResult.Status.INVALID_LENGTH } ->
+                    "One or more submitted passwords are outside the WPA2 passphrase length range (8-63 characters)."
+                else ->
+                    "WPA2 verification runs automatically after a password is submitted and matching M1 + M2 material is captured."
+            }
+            Text(
+                text = verificationText,
+                style = MaterialTheme.typography.bodySmall,
+                color = when {
+                    results.any { it.status == EvilTwinResult.Status.CORRECT } -> StatusGreen
+                    results.any { it.status == EvilTwinResult.Status.INCORRECT } -> MaterialTheme.colorScheme.error
+                    results.any { it.status == EvilTwinResult.Status.PENDING } -> StatusAmber
+                    results.any { it.status == EvilTwinResult.Status.INVALID_LENGTH } -> StatusAmber
+                    else -> NrOnSurfaceVariant
+                },
+            )
         }
     }
 }
