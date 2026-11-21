@@ -88,7 +88,9 @@ import com.swp81x.nrsuite.core.log.LogLevel
 import com.swp81x.nrsuite.core.mesh.MeshCredentialStore
 import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
 import com.swp81x.nrsuite.core.network.NetworkApiCheckResult
+import com.swp81x.nrsuite.core.network.RemotePortalEventEntry
 import com.swp81x.nrsuite.core.network.RemotePortalStatus
+import com.swp81x.nrsuite.core.network.RemotePortalSubmissionEntry
 import com.swp81x.nrsuite.core.network.RemoteWifiScanState
 import com.swp81x.nrsuite.core.network.NetworkApiCredential
 import com.swp81x.nrsuite.core.network.NetworkApiCredentialStore
@@ -967,6 +969,13 @@ class MainViewModel(internal val app: Application) {
 
     internal val _remotePortalLogs = MutableStateFlow<List<String>>(emptyList())
     val remotePortalLogs: StateFlow<List<String>> = _remotePortalLogs.asStateFlow()
+
+    internal val _remotePortalEvents = MutableStateFlow<List<RemotePortalEventEntry>>(emptyList())
+    val remotePortalEvents: StateFlow<List<RemotePortalEventEntry>> = _remotePortalEvents.asStateFlow()
+
+    internal val _remotePortalSubmissions = MutableStateFlow<List<RemotePortalSubmissionEntry>>(emptyList())
+    val remotePortalSubmissions: StateFlow<List<RemotePortalSubmissionEntry>> =
+        _remotePortalSubmissions.asStateFlow()
 
     internal val _portalMetrics = MutableStateFlow(PortalSessionMetrics())
     val portalMetrics: StateFlow<PortalSessionMetrics> = _portalMetrics.asStateFlow()

@@ -62,6 +62,8 @@ import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.NrSuiteApplication
 import com.swp81x.nrsuite.RemotePortalFeature
 import com.swp81x.nrsuite.clearRemotePortalLogsImpl
+import com.swp81x.nrsuite.core.network.RemotePortalEventEntry
+import com.swp81x.nrsuite.core.network.RemotePortalSubmissionEntry
 import com.swp81x.nrsuite.core.portal.PortalVisitor
 import com.swp81x.nrsuite.kickRemotePortalVisitorImpl
 import com.swp81x.nrsuite.refreshRemotePortalStatusImpl
@@ -138,6 +140,8 @@ private fun RemotePortalFeatureScreen(
     val remoteTemplateUploading by viewModel.remoteHtmlTemplateUploading.collectAsState()
     val remoteTemplateProgress by viewModel.remoteHtmlTemplateProgress.collectAsState()
     val remoteLogs by viewModel.remotePortalLogs.collectAsState()
+    val remoteEvents by viewModel.remotePortalEvents.collectAsState()
+    val remoteSubmissions by viewModel.remotePortalSubmissions.collectAsState()
     val saveHandshakePcap by viewModel.evilTwinSavePcap.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -199,6 +203,8 @@ private fun RemotePortalFeatureScreen(
         "Overview",
         "Logs (${remoteLogs.size})",
         "Visitors (${status.visitorCount})",
+        "Events (${remoteEvents.size})",
+        "Submissions (${remoteSubmissions.size})",
         "HTML Templates",
     )
 
@@ -342,6 +348,30 @@ private fun RemotePortalFeatureScreen(
                         modifier = Modifier.weight(1f),
                         emptyText = "No remote visitors yet.",
                     )
+                }
+                3 -> {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        RemoteEventsCard(events = remoteEvents)
+                        RemoteAuthorizedUseWarning()
+                    }
+                }
+                4 -> {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        RemoteSubmissionsCard(submissions = remoteSubmissions)
+                        RemoteAuthorizedUseWarning()
+                    }
                 }
                 else -> {
                     HtmlTemplatesTab(
@@ -859,6 +889,102 @@ private fun RemoteLogsCard(
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         color = NrOnSurfaceVariant,
                         modifier = Modifier.padding(vertical = 2.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteEventsCard(events: List<RemotePortalEventEntry>) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(0.5.dp, NrOutline),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Text(
+                text = "Remote portal events (${events.size})",
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(6.dp))
+            if (events.isEmpty()) {
+                Text(
+                    text = "No remote events captured yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NrOnSurfaceVariant,
+                )
+            } else {
+                events.asReversed().forEach { event ->
+                    Text(
+                        text = "#${event.id} · ${event.type.ifBlank { "event" }} · " +
+                            "uptime ${event.timestamp} ms" +
+                            if (event.truncated) " · payload truncated" else "",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = NrOnSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    Text(
+                        text = event.payloadJson,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = NrOnSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteSubmissionsCard(submissions: List<RemotePortalSubmissionEntry>) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(0.5.dp, NrOutline),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Text(
+                text = "Captured submissions (${submissions.size})",
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Raw form submissions may contain credentials. This view is for " +
+                    "authorized testing only.",
+                style = MaterialTheme.typography.bodySmall,
+                color = StatusAmber,
+            )
+            Spacer(Modifier.height(6.dp))
+            if (submissions.isEmpty()) {
+                Text(
+                    text = "No captive submissions captured yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NrOnSurfaceVariant,
+                )
+            } else {
+                submissions.asReversed().forEach { submission ->
+                    Text(
+                        text = "#${submission.id} · uptime ${submission.timestamp} ms" +
+                            if (submission.truncated) " · payload truncated" else "",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = NrOnSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    Text(
+                        text = submission.payloadJson,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = NrOnSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp),
                     )
                 }
             }

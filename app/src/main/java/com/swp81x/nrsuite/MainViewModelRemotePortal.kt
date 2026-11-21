@@ -3,7 +3,9 @@ package com.swp81x.nrsuite
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import com.swp81x.nrsuite.core.network.RemotePortalEventEntry
 import com.swp81x.nrsuite.core.network.RemotePortalStatus
+import com.swp81x.nrsuite.core.network.RemotePortalSubmissionEntry
 import com.swp81x.nrsuite.core.network.RemoteWifiNetwork
 import com.swp81x.nrsuite.core.network.RemoteWifiScanState
 import com.swp81x.nrsuite.core.portal.PortalHtmlRenderer
@@ -190,6 +192,66 @@ private fun parseRemotePortalStatus(body: String): RemotePortalStatus? {
     )
 }
 
+private fun parseRemotePortalEvents(body: String): List<RemotePortalEventEntry> {
+    val json = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
+    if (!json.optBoolean("ok", false)) return emptyList()
+    val array = json.optJSONArray("events") ?: return emptyList()
+    val events = mutableListOf<RemotePortalEventEntry>()
+    for (index in 0 until array.length()) {
+        val item = array.optJSONObject(index) ?: continue
+        events += RemotePortalEventEntry(
+            id = item.optLong("id", 0L),
+            type = item.optString("type", ""),
+            timestamp = item.optLong("timestamp", 0L),
+            payloadJson = item.optString("payload_json", ""),
+            truncated = item.optBoolean("truncated", false),
+        )
+    }
+    return events
+}
+
+private fun parseRemotePortalSubmissions(body: String): List<RemotePortalSubmissionEntry> {
+    val json = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
+    if (!json.optBoolean("ok", false)) return emptyList()
+    val array = json.optJSONArray("submissions") ?: return emptyList()
+    val submissions = mutableListOf<RemotePortalSubmissionEntry>()
+    for (index in 0 until array.length()) {
+        val item = array.optJSONObject(index) ?: continue
+        submissions += RemotePortalSubmissionEntry(
+            id = item.optLong("id", 0L),
+            timestamp = item.optLong("timestamp", 0L),
+            payloadJson = item.optString("payload_json", ""),
+            truncated = item.optBoolean("truncated", false),
+        )
+    }
+    return submissions
+}
+
+private suspend fun MainViewModel.refreshRemotePortalCaptureImpl(
+    connection: RemotePortalConnection,
+) {
+    val eventsResponse = remotePortalHttpRequest(
+        connection,
+        "GET",
+        "/api/v1/portal/events",
+        "since=0&limit=20",
+    )
+    if (eventsResponse != null && eventsResponse.code in 200..299) {
+        _remotePortalEvents.value = parseRemotePortalEvents(eventsResponse.body)
+    }
+
+    val submissionsResponse = remotePortalHttpRequest(
+        connection,
+        "GET",
+        "/api/v1/portal/submissions",
+        "since=0&limit=20",
+    )
+    if (submissionsResponse != null && submissionsResponse.code in 200..299) {
+        _remotePortalSubmissions.value =
+            parseRemotePortalSubmissions(submissionsResponse.body)
+    }
+}
+
 internal suspend fun MainViewModel.refreshRemotePortalStatusImpl(feature: RemotePortalFeature) {
     // Do not compete with template upload/start/stop transitions. The screen
     // polls every few seconds, and concurrent requests during a SoftAP change
@@ -260,6 +322,7 @@ internal suspend fun MainViewModel.refreshRemotePortalStatusImpl(feature: Remote
         reachable = true,
         message = if (parsed.running) "Remote portal session active." else "",
     )
+    refreshRemotePortalCaptureImpl(connection)
 }
 
 internal fun MainViewModel.startRemotePortalImpl(
@@ -294,6 +357,8 @@ internal fun MainViewModel.startRemotePortalImpl(
         return
     }
     _remotePortalBusy.value = true
+    _remotePortalEvents.value = emptyList()
+    _remotePortalSubmissions.value = emptyList()
     scope.launch {
         try {
             val hasSelectedHtml = _remoteHtmlSelectedUri.value != null ||

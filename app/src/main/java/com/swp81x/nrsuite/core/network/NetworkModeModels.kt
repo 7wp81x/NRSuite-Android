@@ -91,6 +91,21 @@ data class RemotePortalStatus(
     val updatedAtMs: Long = 0L,
 )
 
+data class RemotePortalEventEntry(
+    val id: Long = 0,
+    val type: String = "",
+    val timestamp: Long = 0,
+    val payloadJson: String = "",
+    val truncated: Boolean = false,
+)
+
+data class RemotePortalSubmissionEntry(
+    val id: Long = 0,
+    val timestamp: Long = 0,
+    val payloadJson: String = "",
+    val truncated: Boolean = false,
+)
+
 data class RemoteWifiNetwork(
     val ssid: String = "",
     val bssid: String = "",
