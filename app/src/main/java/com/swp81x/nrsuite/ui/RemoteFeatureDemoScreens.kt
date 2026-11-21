@@ -838,9 +838,9 @@ private fun RemoteEvilTwinOverview(
                     Column(Modifier.weight(1f)) {
                         Text("Save 4-way handshake PCAP", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            text = "Visible for UI parity. Remote capture/PCAP sync is not wired yet.",
+                            text = "Captured EAPOL frames are synced over the authenticated Remote API when enabled.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = StatusAmber,
+                            color = NrOnSurfaceVariant,
                         )
                     }
                     Spacer(Modifier.width(12.dp))
@@ -1003,6 +1003,13 @@ private fun RemoteEvilTwinStatusCard(
                 },
             )
             Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                RemoteEapolBadge("M1", handshake.m1)
+                RemoteEapolBadge("M2", handshake.m2)
+                RemoteEapolBadge("M3", handshake.m3)
+                RemoteEapolBadge("M4", handshake.m4)
+            }
+            Spacer(Modifier.height(8.dp))
             Text(
                 text = "Views ${metrics.pageViews} · clients ${metrics.clientsAssociated} · " +
                     "posts ${metrics.capturedPosts}",
@@ -1011,6 +1018,21 @@ private fun RemoteEvilTwinStatusCard(
             )
         }
     }
+}
+
+@Composable
+private fun RemoteEapolBadge(label: String, captured: Boolean) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+        color = if (captured) StatusGreen else NrOnSurfaceVariant,
+        modifier = Modifier
+            .background(
+                if (captured) StatusGreen.copy(alpha = 0.16f) else NrSurfaceVariant,
+                RoundedCornerShape(6.dp),
+            )
+            .padding(horizontal = 7.dp, vertical = 4.dp),
+    )
 }
 
 @Composable

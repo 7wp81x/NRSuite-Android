@@ -6,6 +6,7 @@ import android.content.Intent
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.net.Uri
+import android.util.Base64
 import androidx.documentfile.provider.DocumentFile
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -129,6 +130,7 @@ import com.swp81x.nrsuite.core.wpa.CrackerSourceType
 import com.swp81x.nrsuite.core.wpa.CrackerTargetSnapshot
 import com.swp81x.nrsuite.core.wpa.CrackerTargetStatus
 import com.swp81x.nrsuite.core.wpa.WpaCracker
+import com.swp81x.nrsuite.core.wpa.WpaHandshakeTracker
 import com.swp81x.nrsuite.core.wpa.WpaHandshakeVerifier
 import com.swp81x.nrsuite.core.wpa.WpaHandshakeParser
 import com.swp81x.nrsuite.core.wpa.WpaHandshake
@@ -977,6 +979,14 @@ class MainViewModel(internal val app: Application) {
     val remotePortalSubmissions: StateFlow<List<RemotePortalSubmissionEntry>> =
         _remotePortalSubmissions.asStateFlow()
     internal var remotePortalLastProcessedSubmissionId = 0L
+
+    internal var remoteCaptureSessionId = 0L
+    internal var remoteCaptureLastSeq = 0L
+    internal var remoteCapturePcapWriter: PcapWriter? = null
+    internal var remoteCapturePcapFile: File? = null
+    internal var remoteCaptureEapolTracker: EapolHandshakeTracker? = null
+    internal var remoteCaptureWpaTracker: WpaHandshakeTracker? = null
+    internal var remoteCaptureLastHandshakeSignature = ""
 
     internal val _portalMetrics = MutableStateFlow(PortalSessionMetrics())
     val portalMetrics: StateFlow<PortalSessionMetrics> = _portalMetrics.asStateFlow()
