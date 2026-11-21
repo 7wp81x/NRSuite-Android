@@ -3,13 +3,18 @@ package com.swp81x.nrsuite
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import com.swp81x.nrsuite.core.credentials.CredentialSession
+import com.swp81x.nrsuite.core.credentials.CredentialSource
+import com.swp81x.nrsuite.core.eapol.EapolHandshake
 import com.swp81x.nrsuite.core.network.RemotePortalEventEntry
 import com.swp81x.nrsuite.core.network.RemotePortalStatus
 import com.swp81x.nrsuite.core.network.RemotePortalSubmissionEntry
 import com.swp81x.nrsuite.core.network.RemoteWifiNetwork
 import com.swp81x.nrsuite.core.network.RemoteWifiScanState
 import com.swp81x.nrsuite.core.portal.PortalHtmlRenderer
+import com.swp81x.nrsuite.core.portal.PortalSessionMetrics
 import com.swp81x.nrsuite.core.portal.portalVisitorFromJson
+import com.swp81x.nrsuite.core.wpa.WpaHandshake
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -227,6 +232,29 @@ private fun parseRemotePortalSubmissions(body: String): List<RemotePortalSubmiss
     return submissions
 }
 
+private fun MainViewModel.processRemotePortalSubmissions(
+    submissions: List<RemotePortalSubmissionEntry>,
+) {
+    for (submission in submissions.sortedBy { it.id }) {
+        if (submission.id <= remotePortalLastProcessedSubmissionId) continue
+        remotePortalLastProcessedSubmissionId = submission.id
+        if (submission.truncated) {
+            appendRemotePortalLogImpl(
+                "Submission #${submission.id} was truncated by the firmware payload limit.",
+            )
+            continue
+        }
+        val event = runCatching { JSONObject(submission.payloadJson) }.getOrNull()
+        if (event == null) {
+            appendRemotePortalLogImpl(
+                "Submission #${submission.id} had an invalid payload_json value.",
+            )
+            continue
+        }
+        handleCaptiveDataEventImpl(event)
+    }
+}
+
 private suspend fun MainViewModel.refreshRemotePortalCaptureImpl(
     connection: RemotePortalConnection,
 ) {
@@ -247,8 +275,9 @@ private suspend fun MainViewModel.refreshRemotePortalCaptureImpl(
         "since=0&limit=20",
     )
     if (submissionsResponse != null && submissionsResponse.code in 200..299) {
-        _remotePortalSubmissions.value =
-            parseRemotePortalSubmissions(submissionsResponse.body)
+        val submissions = parseRemotePortalSubmissions(submissionsResponse.body)
+        _remotePortalSubmissions.value = submissions
+        processRemotePortalSubmissions(submissions)
     }
 }
 
@@ -318,6 +347,9 @@ internal suspend fun MainViewModel.refreshRemotePortalStatusImpl(feature: Remote
         }
     }
 
+    if (parsed.running) {
+        _portalMode.value = feature.apiMode
+    }
     _remotePortalStatus.value = parsed.copy(
         reachable = true,
         message = if (parsed.running) "Remote portal session active." else "",
@@ -359,6 +391,24 @@ internal fun MainViewModel.startRemotePortalImpl(
     _remotePortalBusy.value = true
     _remotePortalEvents.value = emptyList()
     _remotePortalSubmissions.value = emptyList()
+    remotePortalLastProcessedSubmissionId = 0L
+    val portalModeName = if (feature == RemotePortalFeature.EVIL_TWIN) "evil_twin" else "portal"
+    _portalMode.value = portalModeName
+    _portalSsid.value = cleanSsid
+    _portalChannel.value = channel.coerceIn(1, 14)
+    if (feature == RemotePortalFeature.EVIL_TWIN) {
+        _evilTwinMetrics.value = PortalSessionMetrics(ssid = cleanSsid, channel = channel.coerceIn(1, 14))
+        _evilTwinVisitors.value = emptyList()
+        _evilTwinPasswords.value = emptyList()
+        _evilTwinResults.value = emptyList()
+        _evilTwinEventLog.value = emptyList()
+    } else {
+        _portalMetrics.value = PortalSessionMetrics(ssid = cleanSsid, channel = channel.coerceIn(1, 14))
+        _portalVisitors.value = emptyList()
+        _portalCredentials.value = emptyList()
+    }
+    _portalHandshake.value = EapolHandshake()
+    _portalWpaHandshake.value = WpaHandshake()
     scope.launch {
         try {
             val hasSelectedHtml = _remoteHtmlSelectedUri.value != null ||
@@ -406,6 +456,23 @@ internal fun MainViewModel.startRemotePortalImpl(
                         message = "AP transition started. Reconnect the phone to '$cleanSsid', " +
                             "then tap Refresh.",
                         updatedAtMs = System.currentTimeMillis(),
+                    )
+                }
+                synchronized(credentialLock) {
+                    activeCredentialSession = CredentialSession(
+                        id = System.currentTimeMillis().toString(),
+                        source = if (feature == RemotePortalFeature.EVIL_TWIN) {
+                            CredentialSource.EVIL_TWIN
+                        } else {
+                            CredentialSource.PORTAL
+                        },
+                        ssid = cleanSsid,
+                        bssid = cleanBssid,
+                        channel = channel.coerceIn(1, 13),
+                        startedAt = timestampNow(),
+                        endedAt = null,
+                        pcapPath = null,
+                        credentials = emptyList(),
                     )
                 }
                 appendLog("Remote ${feature.label} start requested: $cleanSsid", tag = "network")
@@ -467,6 +534,12 @@ internal fun MainViewModel.stopRemotePortalImpl(feature: RemotePortalFeature) {
                 appendLog("Remote ${feature.label} stop requested.", tag = "network")
                 appendRemotePortalLogImpl("${feature.label}: stop requested.")
                 _toastMessage.value = "Remote ${feature.label} stopping; reconnect to the management AP."
+                scope.launch {
+                    // Allow the final status/submission poll to run before closing
+                    // the credential session.
+                    delay(2_000)
+                    finishActiveCredentialSession()
+                }
             } else if (response != null) {
                 val error = remotePortalError(response.body, "Remote stop failed (HTTP ${response.code}).")
                 _toastMessage.value = error

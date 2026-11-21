@@ -976,6 +976,7 @@ class MainViewModel(internal val app: Application) {
     internal val _remotePortalSubmissions = MutableStateFlow<List<RemotePortalSubmissionEntry>>(emptyList())
     val remotePortalSubmissions: StateFlow<List<RemotePortalSubmissionEntry>> =
         _remotePortalSubmissions.asStateFlow()
+    internal var remotePortalLastProcessedSubmissionId = 0L
 
     internal val _portalMetrics = MutableStateFlow(PortalSessionMetrics())
     val portalMetrics: StateFlow<PortalSessionMetrics> = _portalMetrics.asStateFlow()
@@ -3089,72 +3090,7 @@ class MainViewModel(internal val app: Application) {
                                     "count: $count$heapText"
                             )
                         }
-                        "captive_data" -> {
-                            if (_portalMode.value == "evil_twin") {
-                                _evilTwinMetrics.update {
-                                    it.copy(capturedPosts = it.capturedPosts + 1)
-                                }
-                            } else {
-                                _portalMetrics.update {
-                                    it.copy(capturedPosts = it.capturedPosts + 1)
-                                }
-                            }
-                            val ip = event.optString("ip", "unknown")
-                            val userAgent = event.optString("user_agent", "")
-                            val data = event.optJSONObject("data")
-                            val fields = data?.keys()?.asSequence()?.joinToString(", ") { key ->
-                                "$key=${data.optString(key)}"
-                            } ?: ""
-                            appendLog("Captive data received from $ip.")
-                            this@MainViewModel.portalLogImpl("POST /login from $ip | UA: $userAgent | data: $fields")
-                            val details = linkedMapOf<String, String>()
-                            data?.keys()?.forEach { key ->
-                                details[key] = data.optString(key)
-                            }
-
-                            val submittedPassword = extractCaptivePassword(data)
-                            if (submittedPassword.isNotBlank() && _portalMode.value == "evil_twin") {
-                                appendLog("Captured password candidate (${submittedPassword.length} chars).")
-                                val capturedAt = java.time.LocalTime.now()
-                                    .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"))
-                                _evilTwinPasswords.update {
-                                    (it + CapturedPassword(submittedPassword, capturedAt)).takeLast(50)
-                                }
-                                NrSuiteNotifications.notifyCredential(
-                                    app,
-                                    "Evil Twin credential received",
-                                    "$ip · password candidate (${submittedPassword.length} chars)",
-                                )
-                                updateForegroundService()
-                                this@MainViewModel.verifyEvilTwinPasswordsImpl()
-                            } else if (_portalMode.value == "portal" && details.isNotEmpty()) {
-                                val capturedAt = java.time.LocalTime.now()
-                                    .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"))
-                                val value = submittedPassword.ifBlank {
-                                    details.values.firstOrNull().orEmpty()
-                                }
-                                val credential = CapturedCredential(
-                                    value = value,
-                                    capturedAt = capturedAt,
-                                    status = CredentialStatus.UNVERIFIED,
-                                    source = CredentialSource.PORTAL,
-                                    details = details,
-                                )
-                                synchronized(credentialLock) {
-                                    activeCredentialSession = activeCredentialSession
-                                        ?.takeIf { it.source == CredentialSource.PORTAL }
-                                        ?.let { it.copy(credentials = it.credentials + credential) }
-                                }
-                                _portalCredentials.update { (it + credential).takeLast(100) }
-                                appendLog("Portal credential captured (${details.size} field(s)).")
-                                NrSuiteNotifications.notifyCredential(
-                                    app,
-                                    "Portal credential received",
-                                    "$ip · ${details.size} field(s)",
-                                )
-                                updateForegroundService()
-                            }
-                        }
+                        "captive_data" -> handleCaptiveDataEventImpl(event)
                         "client_associated" -> {
                             // This event is filtered to the real target BSSID. It
                             // is useful context for deauth/reconnect activity but
@@ -3587,5 +3523,77 @@ class MainViewModel(internal val app: Application) {
         private const val PREF_FIRMWARE_ONBOARDING_DISMISSED = "firmware_onboarding_dismissed"
         private const val DISCONNECT_TEARDOWN_WAIT_MS = 8_000L
         internal val MAC_PATTERN = Regex("^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
+    }
+}
+
+
+/**
+ * Applies a captive_data event to the same credential/session/notification
+ * pipeline for both USB event delivery and remote API polling.
+ */
+internal fun MainViewModel.handleCaptiveDataEventImpl(event: JSONObject) {
+    if (_portalMode.value == "evil_twin") {
+        _evilTwinMetrics.update {
+            it.copy(capturedPosts = it.capturedPosts + 1)
+        }
+    } else {
+        _portalMetrics.update {
+            it.copy(capturedPosts = it.capturedPosts + 1)
+        }
+    }
+    val ip = event.optString("ip", "unknown")
+    val userAgent = event.optString("user_agent", "")
+    val data = event.optJSONObject("data")
+    val fields = data?.keys()?.asSequence()?.joinToString(", ") { key ->
+        "$key=${data.optString(key)}"
+    } ?: ""
+    appendLog("Captive data received from $ip.")
+    this.portalLogImpl("POST /login from $ip | UA: $userAgent | data: $fields")
+    val details = linkedMapOf<String, String>()
+    data?.keys()?.forEach { key ->
+        details[key] = data.optString(key)
+    }
+
+    val submittedPassword = extractCaptivePassword(data)
+    if (submittedPassword.isNotBlank() && _portalMode.value == "evil_twin") {
+        appendLog("Captured password candidate (${submittedPassword.length} chars).")
+        val capturedAt = java.time.LocalTime.now()
+            .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"))
+        _evilTwinPasswords.update {
+            (it + CapturedPassword(submittedPassword, capturedAt)).takeLast(50)
+        }
+        NrSuiteNotifications.notifyCredential(
+            app,
+            "Evil Twin credential received",
+            "$ip · password candidate (${submittedPassword.length} chars)",
+        )
+        updateForegroundService()
+        this.verifyEvilTwinPasswordsImpl()
+    } else if (_portalMode.value == "portal" && details.isNotEmpty()) {
+        val capturedAt = java.time.LocalTime.now()
+            .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"))
+        val value = submittedPassword.ifBlank {
+            details.values.firstOrNull().orEmpty()
+        }
+        val credential = CapturedCredential(
+            value = value,
+            capturedAt = capturedAt,
+            status = CredentialStatus.UNVERIFIED,
+            source = CredentialSource.PORTAL,
+            details = details,
+        )
+        synchronized(credentialLock) {
+            activeCredentialSession = activeCredentialSession
+                ?.takeIf { it.source == CredentialSource.PORTAL }
+                ?.let { it.copy(credentials = it.credentials + credential) }
+        }
+        _portalCredentials.update { (it + credential).takeLast(100) }
+        appendLog("Portal credential captured (${details.size} field(s)).")
+        NrSuiteNotifications.notifyCredential(
+            app,
+            "Portal credential received",
+            "$ip · ${details.size} field(s)",
+        )
+        updateForegroundService()
     }
 }
