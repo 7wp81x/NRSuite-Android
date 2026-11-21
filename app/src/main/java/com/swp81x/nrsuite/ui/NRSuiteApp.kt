@@ -180,6 +180,13 @@ internal val REMOTE_RECON_MODULE_IDS = listOf<String>()
 internal val REMOTE_ATTACK_MODULE_IDS = listOf("remote_portal", "remote_evil_twin")
 internal val REMOTE_DEFEND_MODULE_IDS = listOf<String>()
 
+/** Remote-specific surfaces use the semantic remote accent, not the host category accent. */
+internal val REMOTE_ACCENT_MODULE_IDS =
+    (WIFI_REMOTE_TAB_MODULE_IDS + REMOTE_ATTACK_MODULE_IDS).toSet()
+
+internal fun moduleAccentCategory(moduleId: String?, fallback: String?): String? =
+    if (moduleId != null && moduleId in REMOTE_ACCENT_MODULE_IDS) "Remote" else fallback
+
 /** Radio-dependent modules that cannot run while the management AP/STA owns the radio. */
 internal val RADIO_CONFLICT_MODULE_IDS = setOf(
     "wifi", "sniff", "hidden_ap", "probe_monitor", "channel_analyzer",

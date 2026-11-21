@@ -466,14 +466,23 @@ internal fun MainViewModel.autoCheckNetworkTargetsImpl(manual: Boolean = false) 
             }
             val chosen = ready ?: detected ?: failure
             if (chosen != null) {
-                _activeNetworkDeviceId.value = chosen.first
-                _networkModeProfile.value = _networkProfiles.value[chosen.first]
-                    ?: _networkModeProfile.value
-                networkSettingsStore.setSelectedDeviceId(chosen.first)
-                _networkApiCheck.value = chosen.second
-                if (chosen.second.kind == NetworkApiCheckKind.READY) {
+                // Automatic API checks must not switch the active device/profile.
+                // Doing so rewrites the Remote Config form fields while the user
+                // is editing SSID/password/API URL. Only use the check result for
+                // the already-selected device; select a device only if none exists.
+                val activeId = _activeNetworkDeviceId.value
+                if (activeId.isNullOrBlank()) {
+                    _activeNetworkDeviceId.value = chosen.first
+                    _networkModeProfile.value = _networkProfiles.value[chosen.first]
+                        ?: _networkModeProfile.value
+                    networkSettingsStore.setSelectedDeviceId(chosen.first)
+                }
+                val selectedResult = results.firstOrNull { it.first == activeId }?.second
+                    ?: chosen.second
+                _networkApiCheck.value = selectedResult
+                if (selectedResult.kind == NetworkApiCheckKind.READY) {
                     _networkLastSuccessAtMs.value = now
-                    appendLog("Remote API verified for ${chosen.second.deviceId}.", tag = "network")
+                    appendLog("Remote API verified for ${selectedResult.deviceId}.", tag = "network")
                 }
             }
         } finally {

@@ -1,0 +1,761 @@
+package com.swp81x.nrsuite
+
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import com.swp81x.nrsuite.core.network.RemotePortalStatus
+import com.swp81x.nrsuite.core.network.RemoteWifiNetwork
+import com.swp81x.nrsuite.core.network.RemoteWifiScanState
+import com.swp81x.nrsuite.core.portal.PortalHtmlRenderer
+import com.swp81x.nrsuite.core.portal.portalVisitorFromJson
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLConnection
+import java.net.URLEncoder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+internal enum class RemotePortalFeature(val label: String, val apiMode: String) {
+    CAPTIVE_PORTAL("Captive Portal", "portal"),
+    EVIL_TWIN("Evil Twin", "evil_twin"),
+}
+
+private const val REMOTE_PORTAL_TIMEOUT_MS = 4_000
+
+internal fun MainViewModel.appendRemotePortalLogImpl(message: String) {
+    if (message.isBlank()) return
+    val stamp = java.time.LocalTime.now()
+        .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"))
+    _remotePortalLogs.update { (it + "[$stamp] $message").takeLast(200) }
+}
+
+internal fun MainViewModel.clearRemotePortalLogsImpl() {
+    _remotePortalLogs.value = emptyList()
+}
+private const val REMOTE_PORTAL_POLL_INTERVAL_MS = 4_000L
+
+private data class RemotePortalConnection(
+    val baseUrl: String,
+    val token: String,
+)
+
+private data class RemoteHttpResult(
+    val code: Int,
+    val body: String,
+)
+
+private fun MainViewModel.localWifiNetwork(): Network? {
+    val connectivity = app.getSystemService(ConnectivityManager::class.java) ?: return null
+    return connectivity.allNetworks.firstOrNull { network ->
+        connectivity.getNetworkCapabilities(network)
+            ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+    }
+}
+
+private fun MainViewModel.openRemoteApiConnection(url: URL): URLConnection {
+    // The portal/management AP has no internet access. Android may otherwise
+    // route the request through cellular after the SoftAP transition. Bind the
+    // request to the Wi-Fi network that actually owns 192.168.4.1.
+    return localWifiNetwork()?.openConnection(url) ?: url.openConnection()
+}
+
+private fun MainViewModel.remotePortalConnection(): RemotePortalConnection? {
+    val profile = _networkModeProfile.value
+    val deviceId = profile.expectedDeviceId
+        .ifBlank { _activeNetworkDeviceId.value.orEmpty() }
+        .ifBlank { currentNetworkDeviceIdImpl().orEmpty() }
+    if (deviceId.isBlank()) return null
+    val credential = networkApiCredentialStore.load(deviceId) ?: return null
+    val baseUrl = profile.apiUrl
+        .ifBlank { credential.apiUrl }
+        .trim()
+        .trimEnd('/')
+    if (!baseUrl.startsWith("http://") && !baseUrl.startsWith("https://")) return null
+    return RemotePortalConnection(baseUrl = baseUrl, token = credential.token)
+}
+
+private suspend fun MainViewModel.remotePortalHttpRequest(
+    connection: RemotePortalConnection,
+    method: String,
+    path: String,
+    query: String = "",
+    timeoutMs: Int = REMOTE_PORTAL_TIMEOUT_MS,
+): RemoteHttpResult? = withContext(Dispatchers.IO) {
+    val url = runCatching {
+        URL(
+            connection.baseUrl + path +
+                query.takeIf { it.isNotBlank() }?.let { "?$it" }.orEmpty(),
+        )
+    }.getOrNull() ?: return@withContext null
+    var http: HttpURLConnection? = null
+    try {
+        http = (openRemoteApiConnection(url) as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            instanceFollowRedirects = false
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Connection", "close")
+            setRequestProperty("Authorization", "Bearer ${connection.token}")
+            if (method == "POST") {
+                doOutput = true
+                setRequestProperty("Content-Length", "0")
+            }
+        }
+        val code = http.responseCode
+        val stream = if (code in 200..299) http.inputStream else http.errorStream
+        val body = stream?.bufferedReader()?.use { it.readText().take(32 * 1024) }.orEmpty()
+        RemoteHttpResult(code, body)
+    } catch (_: IOException) {
+        null
+    } catch (_: Throwable) {
+        null
+    } finally {
+        http?.disconnect()
+    }
+}
+
+private suspend fun MainViewModel.remotePortalHttpRequestWithRetry(
+    connection: RemotePortalConnection,
+    method: String,
+    path: String,
+    query: String = "",
+    timeoutMs: Int = REMOTE_PORTAL_TIMEOUT_MS,
+    attempts: Int = 3,
+): RemoteHttpResult? {
+    var last: RemoteHttpResult? = null
+    for (attempt in 1..attempts) {
+        last = remotePortalHttpRequest(connection, method, path, query, timeoutMs)
+        if (last != null && last.code < 500) return last
+        if (attempt < attempts) delay(400L * attempt)
+    }
+    return last
+}
+
+private suspend fun MainViewModel.waitForRemoteApiReady(connection: RemotePortalConnection): Boolean {
+    repeat(10) {
+        val response = remotePortalHttpRequest(
+            connection,
+            "GET",
+            "/api/v1/identity",
+            timeoutMs = 1_500,
+        )
+        if (response?.code in 200..299) return true
+        delay(500)
+    }
+    return false
+}
+
+private fun queryEncode(value: String): String =
+    URLEncoder.encode(value, Charsets.UTF_8.name())
+
+private fun remotePortalError(body: String, fallback: String): String {
+    val json = runCatching { JSONObject(body) }.getOrNull() ?: return fallback
+    return json.optString("error")
+        .takeIf { it.isNotBlank() }
+        ?: json.optString("msg").takeIf { it.isNotBlank() }
+        ?: fallback
+}
+
+private fun parseRemotePortalStatus(body: String): RemotePortalStatus? {
+    val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
+    if (!json.optBoolean("ok", false)) return null
+    val visitors = mutableListOf<com.swp81x.nrsuite.core.portal.PortalVisitor>()
+    json.optJSONArray("visitors")?.let { array ->
+        for (index in 0 until array.length()) {
+            array.optJSONObject(index)?.let { visitors += portalVisitorFromJson(it) }
+        }
+    }
+    return RemotePortalStatus(
+        reachable = true,
+        running = json.optBoolean("portal_running", false),
+        transitionPending = json.optBoolean("portal_transition_pending", false),
+        operatorRegistered = json.optBoolean("operator_registered", false),
+        idleKickSeconds = json.optInt("idle_kick_seconds", 120),
+        visitorCount = json.optInt("visitor_count", 0),
+        visitorsTotal = json.optInt("visitors_total", 0),
+        visitorsKicked = json.optInt("visitors_kicked", 0),
+        visitors = visitors,
+        templateComplete = json.optBoolean("html_complete", false),
+        templateSize = json.optInt("html_size", 0),
+        templateExpected = json.optInt("html_expected", 0),
+        lastError = json.optString("portal_last_error", ""),
+        updatedAtMs = System.currentTimeMillis(),
+    )
+}
+
+internal suspend fun MainViewModel.refreshRemotePortalStatusImpl(feature: RemotePortalFeature) {
+    // Do not compete with template upload/start/stop transitions. The screen
+    // polls every few seconds, and concurrent requests during a SoftAP change
+    // are both unnecessary and prone to stale-route failures on Android.
+    if (_remotePortalBusy.value) return
+    val connection = remotePortalConnection()
+    if (connection == null) {
+        _remotePortalStatus.update {
+            it.copy(
+                reachable = false,
+                message = "Remote API is not paired. Connect over USB and verify the API key.",
+            )
+        }
+        return
+    }
+
+    var response = remotePortalHttpRequest(connection, "GET", "/api/v1/portal/status")
+    if (response == null) {
+        _remotePortalStatus.update {
+            it.copy(
+                reachable = false,
+                message = "Reconnect the phone to the ${feature.label} AP, then retry.",
+                updatedAtMs = System.currentTimeMillis(),
+            )
+        }
+        return
+    }
+
+    var parsed = parseRemotePortalStatus(response.body)
+    if (response.code == 401) {
+        _remotePortalStatus.update {
+            it.copy(
+                reachable = true,
+                message = "The device rejected the saved Remote API key.",
+                updatedAtMs = System.currentTimeMillis(),
+            )
+        }
+        return
+    }
+    if (response.code !in 200..299 || parsed == null) {
+        _remotePortalStatus.update {
+            it.copy(
+                reachable = false,
+                message = if (response.code == 404) {
+                    "Firmware does not expose the remote portal endpoints yet."
+                } else {
+                    remotePortalError(response.body, "Remote portal status failed (HTTP ${response.code}).")
+                },
+                updatedAtMs = System.currentTimeMillis(),
+            )
+        }
+        return
+    }
+
+    if (parsed.running && !parsed.operatorRegistered) {
+        val registered = remotePortalHttpRequest(
+            connection,
+            "POST",
+            "/api/v1/portal/operator/register",
+        )
+        if (registered?.code in 200..299) {
+            response = remotePortalHttpRequest(connection, "GET", "/api/v1/portal/status")
+            parsed = response?.let { parseRemotePortalStatus(it.body) } ?: parsed
+        }
+    }
+
+    _remotePortalStatus.value = parsed.copy(
+        reachable = true,
+        message = if (parsed.running) "Remote portal session active." else "",
+    )
+}
+
+internal fun MainViewModel.startRemotePortalImpl(
+    feature: RemotePortalFeature,
+    ssid: String,
+    channel: Int,
+    targetBssid: String,
+    idleKickSeconds: Int,
+    showNotice: Boolean,
+    dnsHijack: Boolean,
+) {
+    if (_remotePortalBusy.value) return
+    val cleanSsid = ssid.trim()
+    if (cleanSsid.isBlank() || cleanSsid.length > 32) {
+        _toastMessage.value = "Enter a valid SSID (1-32 characters)."
+        return
+    }
+    if (channel !in 1..14) {
+        _toastMessage.value = "AP channel must be between 1 and 14."
+        return
+    }
+    val cleanBssid = targetBssid.trim()
+    if (feature == RemotePortalFeature.EVIL_TWIN &&
+        !Regex("^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$").matches(cleanBssid)
+    ) {
+        _toastMessage.value = "Enter the target BSSID for Evil Twin."
+        return
+    }
+    val connection = remotePortalConnection()
+    if (connection == null) {
+        _toastMessage.value = "Remote API is not paired. Verify the API key over USB first."
+        return
+    }
+    _remotePortalBusy.value = true
+    scope.launch {
+        try {
+            val hasSelectedHtml = _remoteHtmlSelectedUri.value != null ||
+                _remoteHtmlTemplateId.value != null
+            if (!hasSelectedHtml) {
+                _toastMessage.value = "Select an HTML template or file before starting ${feature.label}."
+                return@launch
+            }
+            if (!waitForRemoteApiReady(connection)) {
+                val message = "Remote API is unreachable. Reconnect the phone to the " +
+                    "management AP, wait a moment, then try again."
+                _toastMessage.value = message
+                appendRemotePortalLogImpl("${feature.label}: $message")
+                return@launch
+            }
+            if (!uploadRemoteHtmlTemplateSuspend(connection, cleanSsid)) {
+                val detail = _remoteHtmlTemplateMessage.value?.takeIf { it.isNotBlank() }
+                val message = detail?.let { "HTML upload failed: $it" }
+                    ?: "HTML upload failed; ${feature.label} was not started."
+                _toastMessage.value = message
+                appendRemotePortalLogImpl("${feature.label}: $message")
+                return@launch
+            }
+            val query = buildString {
+                append("ssid=").append(queryEncode(cleanSsid))
+                append("&channel=").append(channel.coerceIn(1, 14))
+                append("&idle_kick_seconds=")
+                    .append(idleKickSeconds.coerceIn(0, 600))
+                append("&show_notice=").append(if (showNotice) "true" else "false")
+                append("&dns_hijack=").append(if (dnsHijack) "true" else "false")
+                if (cleanBssid.isNotBlank()) append("&bssid=").append(queryEncode(cleanBssid))
+            }
+            val response = remotePortalHttpRequest(
+                connection,
+                "POST",
+                "/api/v1/portal/start",
+                query,
+            )
+            if (response?.code in 200..299) {
+                _remotePortalStatus.update {
+                    it.copy(
+                        reachable = true,
+                        running = true,
+                        transitionPending = true,
+                        message = "AP transition started. Reconnect the phone to '$cleanSsid', " +
+                            "then tap Refresh.",
+                        updatedAtMs = System.currentTimeMillis(),
+                    )
+                }
+                appendLog("Remote ${feature.label} start requested: $cleanSsid", tag = "network")
+                appendRemotePortalLogImpl("${feature.label}: start requested for $cleanSsid.")
+                _toastMessage.value = "Remote ${feature.label} starting; reconnect to $cleanSsid."
+            } else if (response != null) {
+                val error = remotePortalError(response.body, "Remote start failed (HTTP ${response.code}).")
+                val displayError = when (error) {
+                    "template_not_ready" ->
+                        "The HTML template was not ready on the firmware. Re-select it and try again."
+                    else -> error
+                }
+                _remotePortalStatus.update {
+                    it.copy(reachable = true, message = displayError, updatedAtMs = System.currentTimeMillis())
+                }
+                _toastMessage.value = displayError
+                appendRemotePortalLogImpl("${feature.label}: start failed — $displayError")
+            } else {
+                _remotePortalStatus.update {
+                    it.copy(
+                        reachable = false,
+                        message = "Could not reach the Remote API to start ${feature.label}.",
+                        updatedAtMs = System.currentTimeMillis(),
+                    )
+                }
+                _toastMessage.value = "Remote ${feature.label} start timed out."
+            }
+        } finally {
+            _remotePortalBusy.value = false
+        }
+    }
+}
+
+internal fun MainViewModel.stopRemotePortalImpl(feature: RemotePortalFeature) {
+    if (_remotePortalBusy.value) return
+    val connection = remotePortalConnection() ?: run {
+        _toastMessage.value = "Remote API is not paired."
+        return
+    }
+    _remotePortalBusy.value = true
+    scope.launch {
+        try {
+            val response = remotePortalHttpRequest(
+                connection,
+                "POST",
+                "/api/v1/portal/stop",
+            )
+            if (response?.code in 200..299) {
+                _remotePortalStatus.update {
+                    it.copy(
+                        reachable = true,
+                        running = false,
+                        transitionPending = true,
+                        visitors = emptyList(),
+                        message = "Portal stopping. Reconnect to the management AP, then tap Refresh.",
+                        updatedAtMs = System.currentTimeMillis(),
+                    )
+                }
+                appendLog("Remote ${feature.label} stop requested.", tag = "network")
+                appendRemotePortalLogImpl("${feature.label}: stop requested.")
+                _toastMessage.value = "Remote ${feature.label} stopping; reconnect to the management AP."
+            } else if (response != null) {
+                val error = remotePortalError(response.body, "Remote stop failed (HTTP ${response.code}).")
+                _toastMessage.value = error
+            } else {
+                _toastMessage.value = "Could not reach the Remote API to stop ${feature.label}."
+            }
+        } finally {
+            _remotePortalBusy.value = false
+        }
+    }
+}
+
+internal fun MainViewModel.kickRemotePortalVisitorImpl(mac: String) {
+    if (mac.isBlank()) return
+    val connection = remotePortalConnection() ?: run {
+        _toastMessage.value = "Remote API is not paired."
+        return
+    }
+    scope.launch {
+        val response = remotePortalHttpRequest(
+            connection,
+            "POST",
+            "/api/v1/portal/visitors/kick",
+            "mac=${queryEncode(mac)}",
+        )
+        if (response?.code in 200..299) {
+            _toastMessage.value = "Visitor disconnect requested."
+            appendRemotePortalLogImpl("Visitor kick requested: $mac")
+            refreshRemotePortalStatusImpl(RemotePortalFeature.CAPTIVE_PORTAL)
+        } else if (response != null) {
+            _toastMessage.value = remotePortalError(
+                response.body,
+                "Visitor kick failed (HTTP ${response.code}).",
+            )
+        } else {
+            _toastMessage.value = "Visitor kick request timed out."
+        }
+    }
+}
+
+internal fun MainViewModel.remotePortalPollDelayMs(): Long = REMOTE_PORTAL_POLL_INTERVAL_MS
+
+
+private fun parseRemoteScanNetworks(body: String): Pair<Int, List<RemoteWifiNetwork>>? {
+    val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
+    if (!json.optBoolean("ok", false)) return null
+    val scanId = json.optInt("scan_id", 0)
+    val networks = mutableListOf<RemoteWifiNetwork>()
+    json.optJSONArray("results")?.let { array ->
+        for (index in 0 until array.length()) {
+            val item = array.optJSONObject(index) ?: continue
+            networks += RemoteWifiNetwork(
+                ssid = item.optString("ssid", ""),
+                bssid = item.optString("bssid", ""),
+                channel = item.optInt("channel", 0),
+                rssi = item.optInt("rssi", -127),
+                security = item.optString("security", ""),
+            )
+        }
+    }
+    return scanId to networks
+}
+
+private suspend fun MainViewModel.loadRemoteScanResults(
+    connection: RemotePortalConnection,
+): RemoteWifiScanState? {
+    val statusResponse = remotePortalHttpRequest(
+        connection,
+        "GET",
+        "/api/v1/wifi/scan/status",
+    ) ?: return null
+    val status = runCatching { JSONObject(statusResponse.body) }.getOrNull() ?: return null
+    if (statusResponse.code !in 200..299 || !status.optBoolean("ok", false)) return null
+    if (status.optBoolean("scanning", false)) {
+        return RemoteWifiScanState(
+            scanning = true,
+            scanId = status.optInt("scan_id", 0),
+            total = status.optInt("count", 0),
+            updatedAtMs = System.currentTimeMillis(),
+        )
+    }
+    val scanId = status.optInt("scan_id", 0)
+    val total = status.optInt("count", 0)
+    val scanError = status.optString("error", "")
+    if (scanId <= 0 || total <= 0 || scanError.isNotBlank()) {
+        return RemoteWifiScanState(
+            scanning = false,
+            scanId = scanId,
+            total = total,
+            error = scanError.ifBlank { "No remote scan results." },
+            updatedAtMs = System.currentTimeMillis(),
+        )
+    }
+
+    val networks = mutableListOf<RemoteWifiNetwork>()
+    var offset = 0
+    while (offset < total) {
+        val response = remotePortalHttpRequest(
+            connection,
+            "GET",
+            "/api/v1/wifi/scan/results",
+            "offset=$offset&limit=8",
+        ) ?: return null
+        val parsed = parseRemoteScanNetworks(response.body) ?: return null
+        networks += parsed.second
+        val next = runCatching {
+            JSONObject(response.body).optInt("next_offset", networks.size)
+        }.getOrDefault(networks.size)
+        if (next <= offset) break
+        offset = next
+    }
+    return RemoteWifiScanState(
+        scanning = false,
+        scanId = scanId,
+        total = total,
+        networks = networks,
+        updatedAtMs = System.currentTimeMillis(),
+    )
+}
+
+internal fun MainViewModel.startRemoteWifiScanImpl() {
+    if (_remoteWifiScanBusy.value) return
+    val connection = remotePortalConnection() ?: run {
+        _toastMessage.value = "Remote API is not paired."
+        return
+    }
+    _remoteWifiScanBusy.value = true
+    _remoteWifiScan.update {
+        it.copy(scanning = true, error = "", updatedAtMs = System.currentTimeMillis())
+    }
+    scope.launch {
+        try {
+            val response = remotePortalHttpRequest(
+                connection,
+                "POST",
+                "/api/v1/wifi/scan",
+                "band=2g&settle_ms=900&dwell_ms=300",
+                timeoutMs = 10_000,
+            )
+            if (response?.code !in 200..299) {
+                _remoteWifiScan.update {
+                    it.copy(
+                        scanning = false,
+                        error = response?.let {
+                            remotePortalError(it.body, "Remote scan failed.")
+                        } ?: "Remote scan request timed out.",
+                        updatedAtMs = System.currentTimeMillis(),
+                    )
+                }
+                return@launch
+            }
+            repeat(15) {
+                delay(1_000)
+                val loaded = loadRemoteScanResults(connection)
+                if (loaded == null) {
+                    _remoteWifiScan.update {
+                        it.copy(
+                            scanning = false,
+                            error = "Lost Remote API connection during scan.",
+                            updatedAtMs = System.currentTimeMillis(),
+                        )
+                    }
+                    return@launch
+                }
+                _remoteWifiScan.value = loaded
+                if (!loaded.scanning) return@launch
+            }
+            _remoteWifiScan.update {
+                it.copy(
+                    scanning = false,
+                    error = "Remote scan timed out.",
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+            }
+        } finally {
+            _remoteWifiScanBusy.value = false
+        }
+    }
+}
+
+internal fun MainViewModel.refreshRemoteWifiScanImpl() {
+    if (_remoteWifiScanBusy.value) return
+    val connection = remotePortalConnection() ?: run {
+        _toastMessage.value = "Remote API is not paired."
+        return
+    }
+    _remoteWifiScanBusy.value = true
+    scope.launch {
+        try {
+            val loaded = loadRemoteScanResults(connection)
+            if (loaded == null) {
+                _remoteWifiScan.update {
+                    it.copy(
+                        scanning = false,
+                        error = "Could not load remote scan results.",
+                        updatedAtMs = System.currentTimeMillis(),
+                    )
+                }
+            } else {
+                _remoteWifiScan.value = loaded
+            }
+        } finally {
+            _remoteWifiScanBusy.value = false
+        }
+    }
+}
+
+
+internal fun MainViewModel.setRemoteHtmlFileImpl(uri: android.net.Uri, name: String?) {
+    val displayName = name?.let { safeSafBasename(it, "HTML template.html") }
+        ?: resolveSafDisplayName(uri, "HTML template.html")
+    val size = querySafSize(uri)
+    if (size != null && size > com.swp81x.nrsuite.core.portal.HtmlTemplateStore.MAX_TEMPLATE_BYTES) {
+        _remoteHtmlTemplateMessage.value =
+            "HTML file is ${size} bytes; firmware limit is " +
+                "${com.swp81x.nrsuite.core.portal.HtmlTemplateStore.MAX_TEMPLATE_BYTES} bytes."
+        _remoteHtmlTemplateMessageError.value = true
+        return
+    }
+    _remoteHtmlSelectedUri.value = uri
+    _remoteHtmlSelectedSize.value = size
+    _remoteHtmlTemplateId.value = null
+    _remoteHtmlTemplateName.value = displayName
+    _remoteHtmlTemplateMessage.value =
+        "Selected '$displayName'. It will be uploaded when Start is pressed."
+    _remoteHtmlTemplateMessageError.value = false
+    appendRemotePortalLogImpl("HTML file selected: $displayName")
+}
+
+internal fun MainViewModel.selectRemoteHtmlTemplateImpl(id: String) {
+    val template = _htmlTemplates.value.firstOrNull { it.id == id } ?: return
+    _remoteHtmlSelectedUri.value = null
+    _remoteHtmlSelectedSize.value = template.sizeBytes
+    _remoteHtmlTemplateId.value = template.id
+    _remoteHtmlTemplateName.value = template.name
+    _remoteHtmlTemplateMessage.value =
+        "Selected '${template.name}'. It will be uploaded when Start is pressed."
+    _remoteHtmlTemplateMessageError.value = false
+}
+
+private suspend fun MainViewModel.uploadRemoteHtmlTemplateSuspend(
+    connection: RemotePortalConnection,
+    ssid: String,
+): Boolean {
+    val selectedTemplate = _htmlTemplates.value.firstOrNull {
+        it.id == _remoteHtmlTemplateId.value
+    }
+    val selectedUri = _remoteHtmlSelectedUri.value
+        ?: selectedTemplate?.let { runCatching { htmlTemplateStore.uri(it) }.getOrNull() }
+    val selectedName = _remoteHtmlTemplateName.value ?: selectedTemplate?.name ?: "HTML file"
+    if (selectedUri == null) {
+        _remoteHtmlTemplateMessage.value = "Select an HTML template or file first."
+        _remoteHtmlTemplateMessageError.value = true
+        return false
+    }
+    var renderedFile: File? = null
+    _remoteHtmlTemplateUploading.value = true
+    _remoteHtmlTemplateProgress.value = 0
+    _remoteHtmlTemplateMessage.value = "Rendering and uploading $selectedName…"
+    _remoteHtmlTemplateMessageError.value = false
+    try {
+        renderedFile = withContext(Dispatchers.IO) {
+            runCatching {
+                val uri = selectedUri
+                val directory = File(app.cacheDir, "remote_portal").apply { mkdirs() }
+                val file = File(directory, "remote_${System.currentTimeMillis()}.html")
+                app.contentResolver.openInputStream(uri)?.use { source ->
+                    file.outputStream().use { output ->
+                        PortalHtmlRenderer.render(source, output, ssid.ifBlank { "Free WiFi" })
+                    }
+                } ?: error("Could not open selected HTML template")
+                check(file.length() in 1..(24 * 1024L)) {
+                    "Rendered HTML must be between 1 and 24576 bytes"
+                }
+                file
+            }.getOrNull()
+        }
+        if (renderedFile == null) {
+            _remoteHtmlTemplateMessage.value = "Could not render the selected HTML template."
+            _remoteHtmlTemplateMessageError.value = true
+            return false
+        }
+
+        val total = renderedFile.length().toInt()
+        val reset = remotePortalHttpRequestWithRetry(
+            connection,
+            "POST",
+            "/api/v1/portal/template/reset",
+            "size=$total",
+        )
+        if (reset?.code !in 200..299) {
+            _remoteHtmlTemplateMessage.value = reset?.let {
+                remotePortalError(it.body, "Remote template reset failed.")
+            } ?: "Remote template reset timed out."
+            _remoteHtmlTemplateMessageError.value = true
+            return false
+        }
+
+        val buffer = ByteArray(512)
+        var offset = 0
+        renderedFile.inputStream().buffered().use { input ->
+            while (offset < total) {
+                val read = input.read(buffer, 0, minOf(buffer.size, total - offset))
+                if (read <= 0) error("HTML ended before expected size")
+                val last = offset + read >= total
+                val encoded = android.util.Base64.encodeToString(
+                    buffer,
+                    0,
+                    read,
+                    android.util.Base64.NO_WRAP,
+                )
+                val chunk = remotePortalHttpRequestWithRetry(
+                    connection,
+                    "POST",
+                    "/api/v1/portal/template/chunk",
+                    "offset=$offset&last=$last&data=${queryEncode(encoded)}",
+                    timeoutMs = 8_000,
+                )
+                if (chunk?.code !in 200..299) {
+                    _remoteHtmlTemplateMessage.value = chunk?.let {
+                        remotePortalError(it.body, "Remote template chunk rejected.")
+                    } ?: "Remote template chunk timed out at offset $offset."
+                    _remoteHtmlTemplateMessageError.value = true
+                    return false
+                }
+                offset += read
+                _remoteHtmlTemplateProgress.value =
+                    ((offset.toLong() * 100L) / total.toLong()).toInt().coerceIn(0, 100)
+            }
+        }
+
+        val statusResponse = remotePortalHttpRequestWithRetry(
+            connection,
+            "GET",
+            "/api/v1/portal/template/status",
+        )
+        val statusJson = statusResponse?.body?.let {
+            runCatching { JSONObject(it) }.getOrNull()
+        }
+        if (statusResponse?.code !in 200..299 ||
+            statusJson?.optBoolean("html_complete", false) != true
+        ) {
+            _remoteHtmlTemplateMessage.value = "Device did not confirm template completion."
+            _remoteHtmlTemplateMessageError.value = true
+            return false
+        }
+        _remoteHtmlTemplateProgress.value = 100
+        _remoteHtmlTemplateMessage.value =
+            "Uploaded '$selectedName' (${statusJson.optInt("html_size", total)} bytes)."
+        _remoteHtmlTemplateMessageError.value = false
+        appendRemotePortalLogImpl("HTML uploaded: $selectedName ($total bytes).")
+        return true
+    } finally {
+        renderedFile?.delete()
+        _remoteHtmlTemplateUploading.value = false
+    }
+}

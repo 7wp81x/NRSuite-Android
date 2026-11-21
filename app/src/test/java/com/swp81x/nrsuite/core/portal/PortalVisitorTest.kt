@@ -1,6 +1,9 @@
 package com.swp81x.nrsuite.core.portal
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PortalVisitorTest {
@@ -39,6 +42,30 @@ class PortalVisitorTest {
         assertEquals(1, merged.size)
         assertEquals("AA:BB:CC:DD:EE:FF", merged.single().mac)
         assertEquals(2, merged.single().visitCount)
+    }
+
+    @Test
+    fun `firmware visitor json preserves activity and kick state`() {
+        val parsed = portalVisitorFromJson(
+            JSONObject()
+                .put("mac", "AA:BB:CC:DD:EE:FF")
+                .put("ip", "192.168.4.2")
+                .put("user_agent", "Test agent")
+                .put("request_type", "POST /login")
+                .put("request_count", 7)
+                .put("active", false)
+                .put("has_submitted", true)
+                .put("kicked", true)
+                .put("idle_ms", 125000L),
+        )
+
+        assertEquals("AA:BB:CC:DD:EE:FF", parsed.mac)
+        assertEquals(7, parsed.visitCount)
+        assertFalse(parsed.active)
+        assertTrue(parsed.hasSubmitted)
+        assertTrue(parsed.kicked)
+        assertEquals(125000L, parsed.idleMs)
+        assertEquals("2m ago", parsed.lastSeen)
     }
 
     @Test

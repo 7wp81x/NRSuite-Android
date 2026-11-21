@@ -51,10 +51,10 @@ fun WebModeStatusCard(
     val statusText = when (status.kind) {
         RemoteStatusKind.READY -> "Ready"
         RemoteStatusKind.CHECKING -> "Checking…"
-        RemoteStatusKind.HIDDEN -> if (status.usbWebModeActive) {
-            "Active · API not verified"
-        } else {
-            "Offline"
+        RemoteStatusKind.HIDDEN -> when {
+            status.usbWebModeActive -> "Active · API not verified"
+            !status.hasTarget -> "Not configured"
+            else -> "Offline"
         }
         RemoteStatusKind.ATTENTION -> "Offline"
     }

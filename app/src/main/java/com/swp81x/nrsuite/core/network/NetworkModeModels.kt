@@ -1,5 +1,7 @@
 package com.swp81x.nrsuite.core.network
 
+import com.swp81x.nrsuite.core.portal.PortalVisitor
+
 enum class NetworkModeSelection(val wireName: String, val label: String) {
     ACCESS_POINT("ap", "Access Point"),
     STATION("sta", "Station"),
@@ -68,4 +70,40 @@ data class NetworkApiCredential(
     val keyId: String,
     val deviceId: String,
     val apiUrl: String,
+)
+
+/** Runtime snapshot for the Remote API Captive Portal / Evil Twin screens. */
+data class RemotePortalStatus(
+    val reachable: Boolean = false,
+    val running: Boolean = false,
+    val transitionPending: Boolean = false,
+    val operatorRegistered: Boolean = false,
+    val idleKickSeconds: Int = 120,
+    val visitorCount: Int = 0,
+    val visitorsTotal: Int = 0,
+    val visitorsKicked: Int = 0,
+    val visitors: List<PortalVisitor> = emptyList(),
+    val templateComplete: Boolean = false,
+    val templateSize: Int = 0,
+    val templateExpected: Int = 0,
+    val lastError: String = "",
+    val message: String = "",
+    val updatedAtMs: Long = 0L,
+)
+
+data class RemoteWifiNetwork(
+    val ssid: String = "",
+    val bssid: String = "",
+    val channel: Int = 0,
+    val rssi: Int = -127,
+    val security: String = "",
+)
+
+data class RemoteWifiScanState(
+    val scanning: Boolean = false,
+    val scanId: Int = 0,
+    val total: Int = 0,
+    val networks: List<RemoteWifiNetwork> = emptyList(),
+    val error: String = "",
+    val updatedAtMs: Long = 0L,
 )

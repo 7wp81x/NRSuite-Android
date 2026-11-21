@@ -1091,9 +1091,7 @@ internal fun CategoryModulesScreen(
             }
         }
         if (showWifiFilters && wifiGroupFilter == 3) {
-            if (remoteUi.remoteModeActive) {
-                item { WebModeStatusCard(status = remoteUi) }
-            }
+            item { WebModeStatusCard(status = remoteUi) }
             item {
                 Text(
                     text = "Remote mode",

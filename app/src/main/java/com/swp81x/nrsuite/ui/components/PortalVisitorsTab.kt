@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 fun PortalVisitorsTab(
     visitors: List<PortalVisitor>,
     onClearVisitors: () -> Unit,
+    onKickVisitor: (String) -> Unit,
     modifier: Modifier = Modifier,
     emptyText: String = "Visitors will appear here after a client requests a portal page.",
 ) {
@@ -98,7 +100,10 @@ fun PortalVisitorsTab(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(visitors.asReversed()) { visitor ->
-                        VisitorCard(visitor)
+                        VisitorCard(
+                            visitor = visitor,
+                            onKick = { onKickVisitor(visitor.mac) },
+                        )
                     }
                 }
             }
@@ -107,7 +112,10 @@ fun PortalVisitorsTab(
 }
 
 @Composable
-private fun VisitorCard(visitor: PortalVisitor) {
+private fun VisitorCard(
+    visitor: PortalVisitor,
+    onKick: () -> Unit,
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -132,11 +140,35 @@ private fun VisitorCard(visitor: PortalVisitor) {
                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                 color = NrOnSurfaceVariant,
             )
-            Text(
-                text = "Last: ${visitor.lastSeen.ifBlank { "unknown" }} · ${visitor.requestType}",
-                style = MaterialTheme.typography.bodySmall,
-                color = NrOnSurfaceVariant,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Last: ${visitor.lastSeen.ifBlank { "unknown" }} · ${visitor.requestType}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NrOnSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                if (visitor.active && !visitor.kicked) {
+                    TextButton(onClick = onKick) {
+                        Text("Kick")
+                    }
+                } else {
+                    Text(
+                        text = when {
+                            visitor.kicked -> "Kicked"
+                            else -> "Disconnected"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                }
+            }
+            if (visitor.hasSubmitted) {
+                Text(
+                    text = "Password submitted",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
             if (visitor.userAgent.isNotBlank()) {
                 Text(
                     text = "UA: ${visitor.userAgent}",

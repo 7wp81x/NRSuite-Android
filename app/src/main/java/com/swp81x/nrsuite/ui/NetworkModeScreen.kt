@@ -105,7 +105,9 @@ fun NetworkModeScreen(
         apiUrl = profile.apiUrl
     }
     LaunchedEffect(profile.apiUrl) {
-        if (profile.apiUrl.isNotBlank() && apiUrl != profile.apiUrl) apiUrl = profile.apiUrl
+        // API status polling can populate an initially blank URL, but it must
+        // never overwrite a URL the user is currently editing.
+        if (profile.apiUrl.isNotBlank() && apiUrl.isBlank()) apiUrl = profile.apiUrl
     }
     LaunchedEffect(ssid, password, channel, hiddenSsid, apiUrl) {
         kotlinx.coroutines.delay(500)

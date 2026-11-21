@@ -88,6 +88,8 @@ import com.swp81x.nrsuite.core.log.LogLevel
 import com.swp81x.nrsuite.core.mesh.MeshCredentialStore
 import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
 import com.swp81x.nrsuite.core.network.NetworkApiCheckResult
+import com.swp81x.nrsuite.core.network.RemotePortalStatus
+import com.swp81x.nrsuite.core.network.RemoteWifiScanState
 import com.swp81x.nrsuite.core.network.NetworkApiCredential
 import com.swp81x.nrsuite.core.network.NetworkApiCredentialStore
 import com.swp81x.nrsuite.core.network.NetworkModeSelection
@@ -933,6 +935,38 @@ class MainViewModel(internal val app: Application) {
 
     internal val _networkApiKeyId = MutableStateFlow("")
     val networkApiKeyId: StateFlow<String> = _networkApiKeyId.asStateFlow()
+
+    internal val _remotePortalStatus = MutableStateFlow(RemotePortalStatus())
+    val remotePortalStatus: StateFlow<RemotePortalStatus> = _remotePortalStatus.asStateFlow()
+
+    internal val _remotePortalBusy = MutableStateFlow(false)
+    val remotePortalBusy: StateFlow<Boolean> = _remotePortalBusy.asStateFlow()
+
+    internal val _remoteWifiScan = MutableStateFlow(RemoteWifiScanState())
+    val remoteWifiScan: StateFlow<RemoteWifiScanState> = _remoteWifiScan.asStateFlow()
+
+    internal val _remoteWifiScanBusy = MutableStateFlow(false)
+    val remoteWifiScanBusy: StateFlow<Boolean> = _remoteWifiScanBusy.asStateFlow()
+
+    internal val _remoteHtmlTemplateId = MutableStateFlow<String?>(null)
+    val remoteHtmlTemplateId: StateFlow<String?> = _remoteHtmlTemplateId.asStateFlow()
+    internal val _remoteHtmlTemplateName = MutableStateFlow<String?>(null)
+    val remoteHtmlTemplateName: StateFlow<String?> = _remoteHtmlTemplateName.asStateFlow()
+    internal val _remoteHtmlTemplateUploading = MutableStateFlow(false)
+    val remoteHtmlTemplateUploading: StateFlow<Boolean> = _remoteHtmlTemplateUploading.asStateFlow()
+    internal val _remoteHtmlTemplateProgress = MutableStateFlow(0)
+    val remoteHtmlTemplateProgress: StateFlow<Int> = _remoteHtmlTemplateProgress.asStateFlow()
+    internal val _remoteHtmlTemplateMessage = MutableStateFlow<String?>(null)
+    val remoteHtmlTemplateMessage: StateFlow<String?> = _remoteHtmlTemplateMessage.asStateFlow()
+    internal val _remoteHtmlTemplateMessageError = MutableStateFlow(false)
+    val remoteHtmlTemplateMessageError: StateFlow<Boolean> = _remoteHtmlTemplateMessageError.asStateFlow()
+    internal val _remoteHtmlSelectedUri = MutableStateFlow<android.net.Uri?>(null)
+    val remoteHtmlSelectedUri: StateFlow<android.net.Uri?> = _remoteHtmlSelectedUri.asStateFlow()
+    internal val _remoteHtmlSelectedSize = MutableStateFlow<Long?>(null)
+    val remoteHtmlSelectedSize: StateFlow<Long?> = _remoteHtmlSelectedSize.asStateFlow()
+
+    internal val _remotePortalLogs = MutableStateFlow<List<String>>(emptyList())
+    val remotePortalLogs: StateFlow<List<String>> = _remotePortalLogs.asStateFlow()
 
     internal val _portalMetrics = MutableStateFlow(PortalSessionMetrics())
     val portalMetrics: StateFlow<PortalSessionMetrics> = _portalMetrics.asStateFlow()
@@ -2437,6 +2471,10 @@ class MainViewModel(internal val app: Application) {
 
     fun clearEvilTwinVisitors() = this.clearEvilTwinVisitorsImpl()
 
+    fun setRemoteHtmlFile(uri: Uri, name: String?) =
+        this.setRemoteHtmlFileImpl(uri, name)
+
+    fun kickPortalVisitor(mac: String) = this.kickPortalVisitorImpl(mac)
 
     fun stopPortal() = this.stopPortalImpl()
 
@@ -2996,6 +3034,29 @@ class MainViewModel(internal val app: Application) {
                             }
                             this@MainViewModel.portalLogImpl(
                                 "SoftAP clients connected: $clients"
+                            )
+                        }
+                        "portal_client_kicked" -> {
+                            val mac = event.optString("mac", "")
+                            val reason = event.optString("reason", "manual")
+                            if (mac.isNotBlank()) {
+                                val update: (List<PortalVisitor>) -> List<PortalVisitor> = { visitors ->
+                                    visitors.map { visitor ->
+                                        if (visitor.mac.equals(mac, ignoreCase = true)) {
+                                            visitor.copy(active = false, kicked = true)
+                                        } else {
+                                            visitor
+                                        }
+                                    }
+                                }
+                                if (_portalMode.value == "evil_twin") {
+                                    _evilTwinVisitors.update(update)
+                                } else {
+                                    _portalVisitors.update(update)
+                                }
+                            }
+                            this@MainViewModel.portalLogImpl(
+                                "Visitor kicked: ${mac.ifBlank { "unknown" }} | reason: $reason"
                             )
                         }
                         "portal_dns_hijack" -> {

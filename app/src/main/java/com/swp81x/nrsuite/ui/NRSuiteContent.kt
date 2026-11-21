@@ -642,7 +642,10 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             // does not advertise the capability disables the card instead of
             // letting the user enter a screen that cannot work.
             available = module.available && (!isDeviceConnected || supported),
-            iconTint = categoryColor(module.category, themePalette.isLight),
+            iconTint = categoryColor(
+                moduleAccentCategory(module.id, module.category) ?: module.category,
+                themePalette.isLight,
+            ),
             statusLabel = availabilityLabel,
             statusColor = availabilityColor,
             isRunning = when (module.id) {
@@ -1583,7 +1586,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             "wifi_config" -> "WiFi"
             "rfid_config" -> "RFID"
             "sensor_config" -> "Sensors"
-            else -> activeModule?.category
+            else -> moduleAccentCategory(activeModuleId, activeModule?.category)
         }
         CategoryAccentTheme(screenAccentCategory) {
             ModuleScreenScaffold(
@@ -2766,10 +2769,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     viewModel.onModuleOpened(it)
                     activeModuleId = it
                 },
-                onOpenCategory = {
-                    selectedCategory = it
-                    if (it == "WiFi") wifiGroupFilter = 0
-                },
+                onOpenCategory = { selectedCategory = it },
                 onBrowseAllModules = { activeModuleId = "module_catalog" },
                 recentModuleIds = recentModuleIds,
                 onRefreshDevices = viewModel::refreshDevices,
