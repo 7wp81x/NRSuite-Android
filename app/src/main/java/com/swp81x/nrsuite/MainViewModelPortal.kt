@@ -199,6 +199,9 @@ internal fun MainViewModel.startPortalInternalImpl(
     }
 
     val startJob = scope.launch {
+        val supportsPrestartHtml = (_connectionState.value as? ConnectionState.Connected)
+            ?.features
+            ?.contains("portal_html_prestart") == true
         val renderedHtmlFile = withContext(Dispatchers.IO) {
             htmlUri?.let { uri ->
                 runCatching {
@@ -249,17 +252,24 @@ internal fun MainViewModel.startPortalInternalImpl(
                 "upload will stream from storage."
         )
 
-        htmlCompleteFlowImpl().value = false
-        val uploadOk = uploadPortalHtmlImpl(activeSession, renderedHtmlFile)
-        renderedHtmlFile.delete()
-        if (!uploadOk) {
-            val message = "Firmware rejected the HTML upload; portal was not started."
-            appendLog(message, level = LogLevel.ERROR)
-            _toastMessage.value = message
-            _portalMode.value = null
-            return@launch
+        if (supportsPrestartHtml) {
+            htmlCompleteFlowImpl().value = false
+            val uploadOk = uploadPortalHtmlImpl(activeSession, renderedHtmlFile)
+            renderedHtmlFile.delete()
+            if (!uploadOk) {
+                val message = "Firmware rejected the HTML upload; portal was not started."
+                appendLog(message, level = LogLevel.ERROR)
+                _toastMessage.value = message
+                _portalMode.value = null
+                return@launch
+            }
+            appendLog("HTML upload confirmed before starting the AP.")
+        } else {
+            appendLog(
+                "Firmware does not advertise pre-start HTML upload; " +
+                    "using legacy upload after portal start."
+            )
         }
-        appendLog("HTML upload confirmed before starting the AP.")
 
         val args = JSONObject().apply {
             put("ssid", cleanSsid)
@@ -426,6 +436,19 @@ internal fun MainViewModel.startPortalInternalImpl(
                 }
             }
         }
+        if (!supportsPrestartHtml) {
+            htmlCompleteFlowImpl().value = false
+            val uploadOk = uploadPortalHtmlImpl(activeSession, renderedHtmlFile)
+            renderedHtmlFile.delete()
+            if (!uploadOk) {
+                val message = "Firmware rejected the HTML upload; portal was stopped."
+                appendLog(message, level = LogLevel.ERROR)
+                _toastMessage.value = message
+                stopPortalImpl()
+                return@launch
+            }
+        }
+
         startPortalStatusPollingImpl(activeSession)
         appendLog("Portal is running.")
         addHistory("portal", "Portal started: $cleanSsid", HistoryLevel.SUCCESS)
