@@ -459,7 +459,7 @@ internal fun SettingsScreen(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = "Android uses the system folder picker instead of a broad storage permission. " +
-                        "Choose a writable folder; NRSuite creates Pcap/, Logs/, Portals/, and DuckyEditor/ inside it.",
+                        "Choose a writable folder; NRSuite creates Pcap/, Logs/, Portals/, and DuckyEditor/ inside it. Captures are grouped under Pcap/Captures, Pcap/Handshakes, and Pcap/NRuGochi.",
                     style = MaterialTheme.typography.bodySmall,
                     color = NrOnSurfaceVariant,
                 )

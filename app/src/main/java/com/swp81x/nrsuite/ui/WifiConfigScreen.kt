@@ -13,12 +13,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -59,6 +63,8 @@ fun WifiConfigScreen(
     ouiRules: List<OuiRule> = emptyList(),
     onAddOuiRule: (ouiPrefix: String, label: String, action: OuiRuleAction) -> Unit = { _, _, _ -> },
     onDeleteOuiRule: (id: String) -> Unit = {},
+    remoteAutoOpenWifiSettings: Boolean = false,
+    onRemoteAutoOpenWifiSettingsChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -142,13 +148,46 @@ fun WifiConfigScreen(
             border = BorderStroke(0.5.dp, NrOutline),
             shape = RoundedCornerShape(12.dp),
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Wifi,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(end = 10.dp),
+                )
+                Column(Modifier.weight(1f)) {
+                    Text("Remote connectivity", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "Automatically open Wi-Fi settings when a remote session loses its API connection.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = remoteAutoOpenWifiSettings,
+                    onCheckedChange = onRemoteAutoOpenWifiSettingsChange,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = NrSurface),
+            border = BorderStroke(0.5.dp, NrOutline),
+            shape = RoundedCornerShape(12.dp),
+        ) {
             Column(Modifier.padding(14.dp)) {
                 Text("Capture output", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = "WiFi captures use the global NRSuite root by default. " +
-                        "You can choose a separate folder for Packet Sniffer PCAP files. " +
-                        "Files are saved under Pcap/.",
+                        "You can choose a separate folder for Packet Capture PCAP files. " +
+                        "Files are saved under Pcap/Captures, Pcap/Handshakes, or Pcap/NRuGochi.",
                     style = MaterialTheme.typography.bodySmall,
                     color = NrOnSurfaceVariant,
                 )

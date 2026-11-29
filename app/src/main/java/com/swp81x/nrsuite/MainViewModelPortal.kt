@@ -15,6 +15,7 @@ import com.swp81x.nrsuite.core.pcap.PcapWriter
 import com.swp81x.nrsuite.core.portal.HtmlTemplateStore
 import com.swp81x.nrsuite.core.portal.PortalHtmlRenderer
 import com.swp81x.nrsuite.core.portal.PortalSessionMetrics
+import com.swp81x.nrsuite.core.portal.portalVisitorFromJson
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.core.session.NrSession
 import com.swp81x.nrsuite.core.wpa.EvilTwinResult
@@ -142,6 +143,7 @@ internal fun MainViewModel.startPortalInternalImpl(
     mode: String,
     saveEvilTwinPcap: Boolean,
 ) {
+    remotePortalSessionActive = false
     val activeSession = session
     if (activeSession == null) {
         appendLog("Connect to a device before starting the portal.")
@@ -247,6 +249,18 @@ internal fun MainViewModel.startPortalInternalImpl(
                 "upload will stream from storage."
         )
 
+        htmlCompleteFlowImpl().value = false
+        val uploadOk = uploadPortalHtmlImpl(activeSession, renderedHtmlFile)
+        renderedHtmlFile.delete()
+        if (!uploadOk) {
+            val message = "Firmware rejected the HTML upload; portal was not started."
+            appendLog(message, level = LogLevel.ERROR)
+            _toastMessage.value = message
+            _portalMode.value = null
+            return@launch
+        }
+        appendLog("HTML upload confirmed before starting the AP.")
+
         val args = JSONObject().apply {
             put("ssid", cleanSsid)
             put("band", bandForWifiChannel(safeChannel).wireName)
@@ -272,6 +286,8 @@ internal fun MainViewModel.startPortalInternalImpl(
                 "capture_start_failed" ->
                     "The access point started, but packet capture could not start. " +
                         "Stop and retry, or check firmware heap/storage state."
+                "html_not_ready" ->
+                    "The HTML template was not ready on the firmware. Re-select it and try again."
                 else -> response?.optString("msg")?.takeIf { it.isNotBlank() } ?: "timeout"
             }
             renderedHtmlFile.delete()
@@ -295,7 +311,6 @@ internal fun MainViewModel.startPortalInternalImpl(
             )
         }
         updateForegroundService()
-        _portalHtmlSize.value = 0
         if (mode == "evil_twin") {
             _evilTwinHtmlUploading.value = false
             _evilTwinHtmlUploadProgress.value = 0
@@ -411,18 +426,6 @@ internal fun MainViewModel.startPortalInternalImpl(
                 }
             }
         }
-        htmlCompleteFlowImpl().value = false
-
-        val uploadOk = uploadPortalHtmlImpl(activeSession, renderedHtmlFile)
-        renderedHtmlFile.delete()
-        if (!uploadOk) {
-            val message = "Firmware rejected the HTML upload; portal was stopped."
-            appendLog(message, level = LogLevel.ERROR)
-            _toastMessage.value = message
-            stopPortalImpl()
-            return@launch
-        }
-
         startPortalStatusPollingImpl(activeSession)
         appendLog("Portal is running.")
         addHistory("portal", "Portal started: $cleanSsid", HistoryLevel.SUCCESS)
@@ -654,7 +657,11 @@ internal fun MainViewModel.verifyEvilTwinPasswordsImpl(forceReevaluate: Boolean 
         }
     }
     if (shouldStop) {
-        stopPortalImpl()
+        if (remotePortalSessionActive) {
+            stopRemotePortalImpl(RemotePortalFeature.EVIL_TWIN)
+        } else {
+            stopPortalImpl()
+        }
     }
 }
 
@@ -722,7 +729,7 @@ internal fun MainViewModel.finalizePortalCaptureImpl(export: Boolean = true): Fi
     }
 
     if (export) {
-        exportPcapToRootIfConfigured(capture)
+        exportPcapToRootIfConfigured(capture, subdirectory = "Handshakes")
     }
     return capture
 }
@@ -768,6 +775,64 @@ internal fun MainViewModel.stopPortalImpl() {
     }
 }
 
+private suspend fun MainViewModel.refreshPortalVisitorListImpl(activeSession: NrSession) {
+    val response = runCatching {
+        activeSession.sendCommand("PORTAL_VISITORS", timeoutMs = 4_000)
+    }.getOrNull() ?: return
+    if (!response.optBoolean("ok")) return
+    val array = response.optJSONArray("visitors") ?: return
+    val visitors = buildList {
+        for (index in 0 until array.length()) {
+            val item = array.optJSONObject(index) ?: continue
+            add(portalVisitorFromJson(item))
+        }
+    }
+    if (_portalMode.value == "evil_twin") {
+        _evilTwinVisitors.value = visitors
+    } else if (_portalMode.value == "portal") {
+        _portalVisitors.value = visitors
+    }
+}
+
+internal fun MainViewModel.kickPortalVisitorImpl(mac: String) {
+    if (mac.isBlank()) return
+    val activeSession = session
+    if (activeSession == null) {
+        _toastMessage.value = "Connect the device over USB to kick a visitor."
+        return
+    }
+    scope.launch {
+        val response = runCatching {
+            activeSession.sendCommand(
+                "PORTAL_VISITOR_KICK",
+                JSONObject().put("mac", mac),
+                timeoutMs = 5_000,
+            )
+        }.getOrNull()
+        if (response == null) {
+            _toastMessage.value = "Visitor kick timed out."
+            return@launch
+        }
+        val state = response.optString("state", "")
+        if (response.optBoolean("ok")) {
+            val message = when (state) {
+                "kicked" -> "Visitor disconnected."
+                "already_disconnected" -> "Visitor is already disconnected."
+                else -> "Visitor kick accepted."
+            }
+            _toastMessage.value = message
+        } else {
+            _toastMessage.value = when (state) {
+                "operator_protected" -> "The operator device cannot be kicked."
+                "invalid_mac" -> "Invalid visitor MAC address."
+                "deauth_failed" -> "Could not disconnect the visitor."
+                else -> "Visitor kick failed${state.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "."}"
+            }
+        }
+        refreshPortalVisitorListImpl(activeSession)
+    }
+}
+
 internal fun MainViewModel.startPortalStatusPollingImpl(activeSession: NrSession) {
     portalStatusJob?.cancel()
     portalStatusJob = scope.launch {
@@ -786,6 +851,7 @@ internal fun MainViewModel.startPortalStatusPollingImpl(activeSession: NrSession
                 )
                 htmlCompleteFlowImpl().value = response.optBoolean("html_complete", htmlCompleteFlowImpl().value)
             }
+            refreshPortalVisitorListImpl(activeSession)
         }
     }
 }

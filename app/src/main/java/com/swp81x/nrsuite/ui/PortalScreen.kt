@@ -117,6 +117,7 @@ fun PortalScreen(
     onDeleteHtmlTemplate: (String) -> Unit = {},
     onClearEventLog: () -> Unit,
     onClearVisitors: () -> Unit = {},
+    onKickVisitor: (String) -> Unit = {},
     onStart: (ssid: String, channel: Int, targetBssid: String) -> Unit,
     onStop: () -> Unit,
     allowedChannels: List<Int> = emptyList(),
@@ -131,6 +132,7 @@ fun PortalScreen(
     var channel by rememberSaveable { mutableStateOf(6) }
     var targetBssid by rememberSaveable { mutableStateOf("") }
     var confirmStart by rememberSaveable { mutableStateOf(false) }
+    var confirmStop by rememberSaveable { mutableStateOf(false) }
 
     val effectiveAllowedChannels = allowedChannels.ifEmpty { WIFI_AUTO_CHANNELS }
     LaunchedEffect(effectiveAllowedChannels) {
@@ -301,6 +303,7 @@ fun PortalScreen(
                 PortalVisitorsTab(
                     visitors = visitors,
                     onClearVisitors = onClearVisitors,
+                    onKickVisitor = onKickVisitor,
                     modifier = Modifier.weight(1f),
                     emptyText = "No portal visitors yet. Page views, form posts, MAC, IP, and User-Agent will appear here.",
                 )
@@ -327,7 +330,7 @@ fun PortalScreen(
             ModuleActionFab(
                 onClick = {
                     when {
-                        running -> onStop()
+                        running -> confirmStop = true
                         selectedHtmlName == null -> {
                             configExpanded = true
                             Toast.makeText(context, "Choose an HTML template or file first.", Toast.LENGTH_SHORT).show()
@@ -341,8 +344,8 @@ fun PortalScreen(
                 },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(20.dp),
-                enabled = !starting && !stopping,
+                    .padding(16.dp),
+                enabled = !starting && !stopping && (running || selectedHtmlName != null),
                 statusAction = if (running) NrStatusAction.STOP else NrStatusAction.START,
             ) {
                 if (starting || stopping) {
@@ -391,6 +394,25 @@ fun PortalScreen(
                 TextButton(onClick = { confirmStart = false }) {
                     Text("Cancel")
                 }
+            },
+        )
+    }
+
+    if (confirmStop) {
+        AlertDialog(
+            onDismissRequest = { confirmStop = false },
+            title = { Text("Stop captive portal?") },
+            text = { Text("This stops the portal AP, DNS, HTTP server, and radio capture.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmStop = false
+                        onStop()
+                    },
+                ) { Text("Stop") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmStop = false }) { Text("Cancel") }
             },
         )
     }
@@ -510,7 +532,7 @@ private fun ConfigZone(
 }
 
 @Composable
-private fun CapturedCredentialsZone(credentials: List<CapturedCredential>) {
+internal fun CapturedCredentialsZone(credentials: List<CapturedCredential>) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
 
@@ -652,7 +674,7 @@ private fun portalFieldLabel(raw: String): String =
         .ifBlank { "Field" }
 
 @Composable
-private fun ResultZone(
+internal fun ResultZone(
     connected: Boolean,
     running: Boolean,
     starting: Boolean = false,

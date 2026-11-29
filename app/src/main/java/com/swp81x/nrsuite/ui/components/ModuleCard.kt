@@ -53,6 +53,8 @@ data class ModuleCardSpec(
     val statusLabel: String? = null,
     val statusColor: Color? = null,
     val isRunning: Boolean = false,
+    val activityState: ModuleActivityState = ModuleActivityState.IDLE,
+    val activityLabel: String? = null,
 )
 
 @Composable
@@ -70,6 +72,11 @@ fun ModuleCard(
             "OUI DB required",
             "Unavailable",
         )
+    }
+    val effectiveActivity = if (module.isRunning) {
+        ModuleActivityState.ACTIVE
+    } else {
+        module.activityState
     }
 
     Card(
@@ -148,23 +155,39 @@ fun ModuleCard(
                 )
             }
 
-            if (module.isRunning) {
-                val transition = rememberInfiniteTransition(label = "module-running")
-                val alpha by transition.animateFloat(
-                    initialValue = 0.3f,
-                    targetValue = 1f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 800, easing = LinearEasing),
-                        repeatMode = RepeatMode.Reverse,
-                    ),
-                    label = "module-running-alpha",
-                )
+            if (effectiveActivity != ModuleActivityState.IDLE) {
+                val activityColor = moduleActivityColor(effectiveActivity)
+                val animatedAlpha = if (effectiveActivity == ModuleActivityState.ACTIVE) {
+                    val transition = rememberInfiniteTransition(label = "module-running")
+                    val alpha by transition.animateFloat(
+                        initialValue = 0.3f,
+                        targetValue = 1f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 800, easing = LinearEasing),
+                            repeatMode = RepeatMode.Reverse,
+                        ),
+                        label = "module-running-alpha",
+                    )
+                    alpha
+                } else {
+                    1f
+                }
                 Spacer(Modifier.width(10.dp))
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .background(StatusGreen.copy(alpha = alpha), CircleShape),
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .background(activityColor.copy(alpha = animatedAlpha), CircleShape),
+                    )
+                    module.activityLabel?.takeIf { it.isNotBlank() }?.let { label ->
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = activityColor,
+                        )
+                    }
+                }
             }
         }
     }

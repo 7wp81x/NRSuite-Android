@@ -1371,7 +1371,7 @@ private suspend fun MainViewModel.applyNrugochiChannelResults(
                 pcapPath = finalFile.absolutePath
                 attemptValid = true
                 handshakeCount++
-                exportPcapToRootIfConfigured(finalFile, force = true)
+                exportPcapToRootIfConfigured(finalFile, force = true, subdirectory = "NRuGochi")
                 recordAutoHandshakeCapture(bssid)
                 val captureEntry = CapturedHandshakeEntry(
                     bssid = bssid,
@@ -1443,7 +1443,7 @@ private suspend fun MainViewModel.applyNrugochiChannelResults(
             }.getOrDefault(false)
             if (saved) {
                 handshakeCount++
-                exportPcapToRootIfConfigured(finalFile, force = true)
+                exportPcapToRootIfConfigured(finalFile, force = true, subdirectory = "NRuGochi")
                 recordAutoHandshakeCapture(bssid)
                 val captureEntry = CapturedHandshakeEntry(
                     bssid = bssid,

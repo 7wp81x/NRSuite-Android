@@ -21,6 +21,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -84,6 +85,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SettingsInputAntenna
@@ -159,7 +161,10 @@ import com.swp81x.nrsuite.core.usb.UsbSerialDevice
 import com.swp81x.nrsuite.ui.components.ConnectionDiagnosticSummary
 import com.swp81x.nrsuite.ui.components.FirmwareUpdateInlineNotice
 import com.swp81x.nrsuite.ui.components.ModuleCard
+import com.swp81x.nrsuite.ui.components.ModuleActivityState
+import com.swp81x.nrsuite.ui.components.WebModeStatusCard
 import com.swp81x.nrsuite.ui.components.ModuleCardSpec
+import com.swp81x.nrsuite.ui.components.moduleActivityColor
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.StatusIndicator
 import com.swp81x.nrsuite.ui.theme.CategoryDetectionBlue
@@ -169,6 +174,7 @@ import com.swp81x.nrsuite.ui.theme.NrOnSurface
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrSurface
 import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
+import com.swp81x.nrsuite.ui.theme.RemoteStatusCyan
 import com.swp81x.nrsuite.ui.theme.categoryColor
 import com.swp81x.nrsuite.ui.theme.StatusAmber
 import com.swp81x.nrsuite.ui.theme.StatusGreen
@@ -191,18 +197,32 @@ internal fun ConnectionStatusIndicator(
     hasPendingPermissions: Boolean,
     onClick: (() -> Unit)? = null,
 ) {
-    val (label, color) = when (state) {
-        ConnectionState.Disconnected -> when {
-            hasPendingPermissions -> "Connect" to StatusAmber
-            hasDevices && hasPermission -> "Connect" to CategoryDetectionBlue
-            hasDevices -> "Unpaired" to CategoryDetectionBlue
-            else -> "Offline" to StatusNeutral
+    val remoteStatus = LocalRemoteStatus.current
+    val showRemote = state is ConnectionState.Disconnected &&
+        !hasDevices &&
+        remoteStatus.kind == RemoteStatusKind.READY
+    val (label, color) = if (showRemote) {
+        "Remote" to when (remoteStatus.kind) {
+            RemoteStatusKind.READY -> RemoteStatusCyan
+            RemoteStatusKind.CHECKING,
+            RemoteStatusKind.ATTENTION -> StatusAmber
+            RemoteStatusKind.HIDDEN -> StatusNeutral
         }
-        ConnectionState.Connecting -> "Connecting…" to StatusAmber
-        ConnectionState.Diagnosing -> "Diagnosing…" to StatusAmber
-        is ConnectionState.Connected -> (state.chip ?: "Online") to StatusGreen
-        is ConnectionState.Failed -> "Error" to StatusRed
+    } else {
+        when (state) {
+            ConnectionState.Disconnected -> when {
+                hasPendingPermissions -> "Connect" to StatusAmber
+                hasDevices && hasPermission -> "Connect" to CategoryDetectionBlue
+                hasDevices -> "Unpaired" to CategoryDetectionBlue
+                else -> "Offline" to StatusNeutral
+            }
+            ConnectionState.Connecting -> "Connecting…" to StatusAmber
+            ConnectionState.Diagnosing -> "Diagnosing…" to StatusAmber
+            is ConnectionState.Connected -> (state.chip ?: "Online") to StatusGreen
+            is ConnectionState.Failed -> "Error" to StatusRed
+        }
     }
+    val effectiveOnClick = if (showRemote) null else onClick
 
     Row(
         modifier = Modifier
@@ -212,17 +232,17 @@ internal fun ConnectionStatusIndicator(
                 shape = RoundedCornerShape(50),
             )
             .then(
-                if (onClick != null) {
-                    Modifier.clickable(onClick = onClick)
+                if (effectiveOnClick != null) {
+                    Modifier.clickable(onClick = effectiveOnClick)
                 } else {
                     Modifier
                 },
             )
-            .padding(start = 10.dp, end = if (onClick != null) 6.dp else 10.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 10.dp, end = if (effectiveOnClick != null) 6.dp else 10.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         StatusIndicator(label = label, color = color)
-        if (onClick != null) {
+        if (effectiveOnClick != null) {
             Icon(
                 imageVector = Icons.Default.ArrowDropDown,
                 contentDescription = "Switch active device",
@@ -505,7 +525,9 @@ internal fun HomeScreen(
                     name = "WiFi",
                     icon = Icons.Default.WifiFind,
                     iconTint = categoryColor("WiFi"),
-                    moduleIds = WIFI_ALL_MODULE_IDS,
+                    moduleIds = WIFI_ALL_MODULE_IDS +
+                        WIFI_REMOTE_TAB_MODULE_IDS +
+                        REMOTE_ATTACK_MODULE_IDS,
                     available = true,
                 ),
                 CategorySpec(
@@ -513,6 +535,13 @@ internal fun HomeScreen(
                     icon = Icons.Default.Bluetooth,
                     iconTint = categoryColor("BLE"),
                     moduleIds = listOf("ble_scanner", "ble_profile", "tracker_detector"),
+                    available = true,
+                ),
+                CategorySpec(
+                    name = "Networking",
+                    icon = Icons.Default.Router,
+                    iconTint = categoryColor("Networking"),
+                    moduleIds = listOf("client_mode_config") + CLIENT_MODE_FEATURE_MODULE_IDS,
                     available = true,
                 ),
                 CategorySpec(
@@ -588,12 +617,56 @@ internal fun HomeScreen(
                     statusLabel = "Unavailable",
                 ),
             )
+            val remoteStatus = LocalRemoteStatus.current
+            val categoriesWithActivity = categories.map { category ->
+                val (activityState, activityLabel) = categoryActivityFor(
+                    categoryName = category.name,
+                    moduleIds = category.moduleIds,
+                    modules = modules,
+                    remoteStatus = remoteStatus,
+                )
+                category.copy(
+                    activityState = activityState,
+                    activityLabel = activityLabel,
+                )
+            }
             CategoryGrid(
-                categories = categories,
+                categories = categoriesWithActivity,
                 onOpenCategory = onOpenCategory,
             )
         }
     }
+}
+
+private fun categoryActivityFor(
+    categoryName: String,
+    moduleIds: List<String>,
+    modules: List<ModuleCardSpec>,
+    remoteStatus: RemoteStatusUi,
+): Pair<ModuleActivityState, String?> {
+    if (categoryName == "Networking") {
+        if (remoteStatus.clientModeActive) {
+            return ModuleActivityState.ACTIVE to "Client"
+        }
+        return ModuleActivityState.IDLE to null
+    }
+    if (categoryName == "WiFi" && remoteStatus.kind == RemoteStatusKind.READY) {
+        return ModuleActivityState.BACKGROUND to "Remote"
+    }
+    val categoryModules = modules.filter { it.id in moduleIds }
+    if (categoryModules.any { it.activityState == ModuleActivityState.ERROR }) {
+        return ModuleActivityState.ERROR to "Error"
+    }
+    if (categoryModules.any { it.activityState == ModuleActivityState.ATTENTION }) {
+        return ModuleActivityState.ATTENTION to "Attention"
+    }
+    if (categoryModules.any { it.isRunning }) {
+        return ModuleActivityState.ACTIVE to "Active"
+    }
+    if (categoryModules.any { it.activityState == ModuleActivityState.BACKGROUND }) {
+        return ModuleActivityState.BACKGROUND to "Remote"
+    }
+    return ModuleActivityState.IDLE to null
 }
 
 @Composable
@@ -643,6 +716,7 @@ internal fun CategoryCard(
     } else {
         null
     }
+    val activityColor = moduleActivityColor(category.activityState)
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -667,11 +741,27 @@ internal fun CategoryCard(
                 fontWeight = FontWeight.SemiBold,
                 color = NrOnSurface,
             )
-            Text(
-                text = availabilityLabel ?: countLabel,
-                fontSize = 11.sp,
-                color = NrOnSurfaceVariant,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (category.activityState != ModuleActivityState.IDLE) {
+                    Spacer(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .background(activityColor, CircleShape),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                }
+                Text(
+                    text = availabilityLabel
+                        ?: category.activityLabel
+                        ?: countLabel,
+                    fontSize = 11.sp,
+                    color = if (category.activityState != ModuleActivityState.IDLE) {
+                        activityColor
+                    } else {
+                        NrOnSurfaceVariant
+                    },
+                )
+            }
         }
     }
 }
@@ -690,11 +780,91 @@ private fun ModuleInfoTag(label: String) {
 }
 
 @Composable
+private fun RemoteModePill(ready: Boolean) {
+    Row(
+        modifier = Modifier
+            .background(
+                color = RemoteStatusCyan.copy(alpha = 0.12f),
+                shape = RoundedCornerShape(50),
+            )
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Spacer(
+            modifier = Modifier
+                .size(6.dp)
+                .background(
+                    if (ready) RemoteStatusCyan else StatusNeutral,
+                    CircleShape,
+                ),
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = "Remote",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (ready) RemoteStatusCyan else NrOnSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ClientConnectionCard(status: RemoteStatusUi) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(0.5.dp, NrOutline),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .background(
+                            if (status.clientStaConnected) StatusGreen else StatusAmber,
+                            CircleShape,
+                        ),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Client Connection",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = if (status.clientStaConnected) "Connected" else "Connecting / disconnected",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (status.clientStaConnected) StatusGreen else StatusAmber,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "SSID: ${status.clientSsid.ifBlank { "—" }}",
+                style = MaterialTheme.typography.bodySmall,
+                color = NrOnSurfaceVariant,
+            )
+            Text(
+                text = "IP: ${status.clientIp.ifBlank { "—" }}",
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = NrOnSurfaceVariant,
+            )
+            Text(
+                text = "Control: USB only",
+                style = MaterialTheme.typography.bodySmall,
+                color = NrOnSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
 internal fun CategoryModulesScreen(
     modules: List<ModuleCardSpec>,
     onOpenModule: (String) -> Unit,
     modifier: Modifier = Modifier,
     showWifiFilters: Boolean = false,
+    remoteModules: List<ModuleCardSpec> = emptyList(),
     wifiGroupFilter: Int = 0,
     onWifiGroupFilterSelected: (Int) -> Unit = {},
     onOpenWifiConfig: () -> Unit = {},
@@ -719,18 +889,11 @@ internal fun CategoryModulesScreen(
     showSensorConfigAction: Boolean = false,
     onOpenSensorConfig: () -> Unit = {},
     configAccent: Color? = null,
+    usbWebModeActive: Boolean = false,
 ) {
-    val filtered = if (showWifiFilters) {
-        val ids = when (wifiGroupFilter) {
-            1 -> WIFI_ATTACK_MODULE_IDS
-            2 -> WIFI_DEFEND_MODULE_IDS
-            else -> WIFI_RECON_MODULE_IDS
-        }
-        ids.mapNotNull { id -> modules.firstOrNull { it.id == id } }
-    } else {
-        modules
-    }
+    val filtered = modules
     val effectiveAccent = configAccent ?: MaterialTheme.colorScheme.primary
+    val remoteUi = LocalRemoteStatus.current
     var showIrDatabaseRescanDialog by rememberSaveable { mutableStateOf(false) }
     var irDatabaseRescanPrompted by rememberSaveable { mutableStateOf(false) }
 
@@ -756,6 +919,25 @@ internal fun CategoryModulesScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (usbWebModeActive) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text(
+                        text = "Web Mode is active on the selected USB device. " +
+                            "Radio-dependent modules are unavailable until Web Mode is stopped.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusAmber,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+        }
         if (showWifiFilters) {
             item {
                 Row(
@@ -765,6 +947,9 @@ internal fun CategoryModulesScreen(
                 ) {
                     ModuleInfoTag("2.4 GHz")
                     ModuleInfoTag("5 GHz")
+                    if (remoteUi.remoteModeActive) {
+                        RemoteModePill(ready = remoteUi.kind == RemoteStatusKind.READY)
+                    }
                     Spacer(Modifier.weight(1f))
                     NrQuietButton(
                         text = "WiFi Config",
@@ -784,6 +969,7 @@ internal fun CategoryModulesScreen(
                         "Recon" to categoryColor("WiFi Recon"),
                         "Attack" to categoryColor("WiFi Attacks"),
                         "Defend" to categoryColor("WiFi Defense"),
+                        "Remote" to RemoteStatusCyan,
                     )
                     groups.forEachIndexed { index, (label, accent) ->
                         FilterChip(
@@ -863,19 +1049,83 @@ internal fun CategoryModulesScreen(
                 }
             }
         }
-        item {
-            Text(
-                text = "${filtered.size} modules",
-                style = MaterialTheme.typography.bodySmall,
-                color = NrOnSurfaceVariant,
-                modifier = Modifier.padding(bottom = 4.dp),
-            )
-        }
-        items(filtered, key = { it.id }, contentType = { "module" }) { module ->
-            ModuleCard(
-                module = module,
-                onClick = { if (module.available) onOpenModule(module.id) },
-            )
+        if (showWifiFilters && wifiGroupFilter == 3) {
+            item { WebModeStatusCard(status = remoteUi) }
+            item {
+                Text(
+                    text = "Remote mode",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = RemoteStatusCyan,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
+            items(filtered, key = { it.id }, contentType = { "module" }) { module ->
+                ModuleCard(
+                    module = module,
+                    onClick = { if (module.available) onOpenModule(module.id) },
+                )
+            }
+        } else {
+            if (!showWifiFilters && filtered.any { it.id == "client_mode_config" } &&
+                remoteUi.clientModeActive
+            ) {
+                item { ClientConnectionCard(status = remoteUi) }
+            }
+            if (filtered.isNotEmpty()) {
+                item {
+                    Text(
+                        text = if (showWifiFilters) {
+                            "USB modules (${filtered.size})"
+                        } else {
+                            "${filtered.size} modules"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NrOnSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
+                items(filtered, key = { it.id }, contentType = { "module" }) { module ->
+                    ModuleCard(
+                        module = module,
+                        onClick = { if (module.available) onOpenModule(module.id) },
+                    )
+                }
+            }
+            if (showWifiFilters && remoteModules.isNotEmpty()) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Remote modules (${remoteModules.size})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NrOnSurfaceVariant,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "REMOTE",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RemoteStatusCyan,
+                            modifier = Modifier
+                                .background(
+                                    RemoteStatusCyan.copy(alpha = 0.12f),
+                                    RoundedCornerShape(5.dp),
+                                )
+                                .padding(horizontal = 5.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                items(remoteModules, key = { it.id }, contentType = { "remote-module" }) { module ->
+                    ModuleCard(
+                        module = module,
+                        onClick = { if (module.available) onOpenModule(module.id) },
+                    )
+                }
+            }
         }
     }
 

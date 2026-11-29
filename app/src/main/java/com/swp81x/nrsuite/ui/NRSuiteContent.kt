@@ -362,6 +362,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     val ld2450 by viewModel.ld2450.collectAsState()
     val rfid by viewModel.rfid.collectAsState()
     val autoUpdateCheck by viewModel.autoUpdateCheck.collectAsState()
+    val remoteAutoOpenWifiSettings by viewModel.remoteAutoOpenWifiSettings.collectAsState()
     val excludeBetaReleases by viewModel.excludeBetaReleases.collectAsState()
     val appUpdate by viewModel.appUpdate.collectAsState()
     val appUpdateDownload by viewModel.appUpdateDownload.collectAsState()
@@ -539,6 +540,11 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     ) {
         modules.map { module ->
         val runsWithoutDevice = module.id == "ducky" ||
+            module.id == "remote_mode_config" ||
+            module.id == "client_mode_config" ||
+            module.id == "remote_handshake_capture" ||
+            module.id == "remote_portal" ||
+            module.id == "remote_evil_twin" ||
             module.id == "credential_manager" ||
             module.id == "wpa_cracker" ||
             module.id == "pcap22000" ||
@@ -552,8 +558,10 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             module.id == "ir_jammer"
         val requiresDevice = !runsWithoutDevice
         val featureKey = when (module.id) {
+            "remote_mode_config", "client_mode_config" -> "network_mode"
+            "remote_handshake_capture", "remote_portal", "remote_evil_twin" -> null
             "wifi" -> "wifi"
-            "sniff" -> "sniff"
+            "sniff", "handshake_capture_usb" -> "sniff"
             "beacon" -> "beacon"
             "deauth" -> "deauth"
             "deauth_detector" -> "deauth_detect"
@@ -588,17 +596,24 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             "ble_pin_bruteforce" -> connectedChip in setOf("ESP32-C3", "ESP32-S3", "ESP32")
             else -> true
         }
+        val blockedByWebMode = connected?.networkRunning == true &&
+            module.id in RADIO_CONFLICT_MODULE_IDS
         val featureSupported = when {
+            // Connectivity configuration remains reachable when a separate
+            // paired remote target exists, even if the attached USB firmware
+            // predates the network_mode feature.
+            module.id == "remote_mode_config" || module.id == "client_mode_config" -> true
             module.id == "badusb" -> badUsbCapableConnected
             module.id == "pin_bruteforce" -> pinBruteforceCapableConnected
             module.id == "ble_pin_bruteforce" -> blePinBruteforceCapableConnected
             deviceFeatures.isEmpty() || featureKey == null -> chipSupported
             else -> featureKey in deviceFeatures
         }
-        val supported = featureSupported
+        val supported = featureSupported && !blockedByWebMode
         val availabilityLabel = when {
             !module.available -> module.statusLabel ?: "Unavailable"
             !isDeviceConnected && requiresDevice -> "Device needed"
+            isDeviceConnected && blockedByWebMode -> "Web mode active"
             isDeviceConnected && !supported -> when {
                 connectedChip == "ESP32-S2" &&
                     module.id in setOf("portal", "evil_twin", "nrugochi") ->
@@ -611,6 +626,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
         val availabilityColor = when (availabilityLabel) {
             null -> null
             "Device needed" -> themePalette.statusNeutral
+            "Web mode active" -> themePalette.statusAmber
             "Unavailable" -> themePalette.statusNeutral.copy(alpha = 0.5f)
             "Not supported" -> themePalette.statusRed
             else -> themePalette.statusAmber
@@ -621,18 +637,25 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             // does not advertise the capability disables the card instead of
             // letting the user enter a screen that cannot work.
             available = module.available && (!isDeviceConnected || supported),
-            iconTint = categoryColor(module.category, themePalette.isLight),
+            iconTint = categoryColor(
+                moduleAccentCategory(module.id, module.category) ?: module.category,
+                themePalette.isLight,
+            ),
             statusLabel = availabilityLabel,
             statusColor = availabilityColor,
             isRunning = when (module.id) {
                 "wifi" -> scanning
-                "sniff" -> sniffing
+                "sniff", "handshake_capture_usb" -> sniffing
                 "beacon" -> beaconRunning
                 "deauth" -> deauthRunning
                 "deauth_detector" -> deauthDetectorRunning
                 "rogue_ap" -> rogueApRunning
                 "client_presence" -> clientPresenceRunning
                 "hidden_ap" -> hiddenApRunning
+                "remote_mode_config" ->
+                    connected?.networkRunning == true && connected.networkMode == "ap"
+                "client_mode_config" ->
+                    connected?.networkRunning == true && connected.networkMode == "sta"
                 "portal" -> portalRunning && portalMode == "portal"
                 "evil_twin" -> portalRunning && portalMode == "evil_twin"
                 "ble" -> bleSessionActive
@@ -1098,6 +1121,8 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
         when (module.statusLabel) {
             "Device needed" ->
                 "Connect your NRSuite ESP32 over USB-OTG to use ${module.title}."
+            "Web mode active" ->
+                "Web Mode owns the radio. Stop Web Mode to use ${module.title}."
             "Not supported" ->
                 "This board doesn't support ${module.title}."
             "Firmware required" ->
@@ -1335,6 +1360,8 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     ) { innerPadding ->
         val contentModifier = Modifier.padding(innerPadding)
 
+        CaptureOverwriteDialogHost(viewModel)
+
         if (showRootDirectoryDialog) {
             AlertDialog(
                 onDismissRequest = { showRootDirectoryDialog = false },
@@ -1548,7 +1575,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             "wifi_config" -> "WiFi"
             "rfid_config" -> "RFID"
             "sensor_config" -> "Sensors"
-            else -> activeModule?.category
+            else -> moduleAccentCategory(activeModuleId, activeModule?.category)
         }
         CategoryAccentTheme(screenAccentCategory) {
             ModuleScreenScaffold(
@@ -1557,6 +1584,43 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             ) {
             key(wifiDeviceRevision) {
             when {
+            activeModuleId == "remote_mode_config" -> {
+                NetworkModeRoute(
+                    viewModel = viewModel,
+                    mode = com.swp81x.nrsuite.core.network.NetworkModeSelection.ACCESS_POINT,
+                    modifier = Modifier,
+                )
+            }
+
+            activeModuleId == "client_mode_config" -> {
+                NetworkModeRoute(
+                    viewModel = viewModel,
+                    mode = com.swp81x.nrsuite.core.network.NetworkModeSelection.STATION,
+                    modifier = Modifier,
+                )
+            }
+
+            activeModuleId == "remote_handshake_capture" -> {
+                RemoteHandshakeCaptureScreen(
+                    modifier = Modifier,
+                    onOpenCracker = { activeModuleId = "wpa_cracker" },
+                    onOpenEvilTwin = { activeModuleId = "remote_evil_twin" },
+                )
+            }
+
+            activeModuleId == "remote_portal" -> {
+                RemotePortalDemoScreen(modifier = Modifier)
+            }
+
+            activeModuleId == "remote_evil_twin" -> {
+                RemoteEvilTwinDemoScreen(
+                    modifier = Modifier,
+                    onOpenHandshakeCapture = {
+                        activeModuleId = "remote_handshake_capture"
+                    },
+                )
+            }
+
             activeModuleId == "wifi_config" -> {
                 WifiConfigScreen(
                     connected = connected,
@@ -1574,6 +1638,8 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     ouiRules = ouiRules,
                     onAddOuiRule = viewModel::addOuiRule,
                     onDeleteOuiRule = viewModel::deleteOuiRule,
+                    remoteAutoOpenWifiSettings = remoteAutoOpenWifiSettings,
+                    onRemoteAutoOpenWifiSettingsChange = viewModel::setRemoteAutoOpenWifiSettings,
                     modifier = Modifier,
                 )
             }
@@ -1618,8 +1684,11 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 )
             }
 
-            activeModuleId == "sniff" -> {
-                SniffScreen(
+            activeModuleId == "sniff" ||
+                activeModuleId == "handshake_capture_usb" -> {
+                CaptureModulesRoute(
+                    activeModuleId = activeModuleId.orEmpty(),
+                    viewModel = viewModel,
                     connected = connectionState is ConnectionState.Connected,
                     sniffing = sniffing,
                     packetCount = sniffPacketCount,
@@ -1628,13 +1697,10 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     handshake = sniffHandshake,
                     scanning = scanning,
                     networks = networks,
-                    onScanWifi = viewModel::scanWifiForTargets,
-                    onStart = viewModel::startSniff,
-                    onStop = viewModel::stopSniff,
-                    showBandSelector = showWifiBandSelector,
-                    fiveGhzAvailable = wifi5Available,
-                    fiveGhzUnavailableMessage = wifi5UnavailableMessage,
                     allowedChannels = allowedWifiChannels,
+                    showBandSelector = showWifiBandSelector,
+                    wifi5Available = wifi5Available,
+                    wifi5UnavailableMessage = wifi5UnavailableMessage,
                     modifier = Modifier,
                 )
             }
@@ -2497,7 +2563,15 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
 
             selectedCategory != null && selectedTab == AppTab.HOME -> {
                 val categoryModules = when (selectedCategory) {
-                    "WiFi" -> liveModules.filter { it.id in WIFI_ALL_MODULE_IDS }
+                    "WiFi" -> {
+                        val ids = when (wifiGroupFilter) {
+                            1 -> WIFI_ATTACK_MODULE_IDS
+                            2 -> WIFI_DEFEND_MODULE_IDS
+                            3 -> WIFI_REMOTE_TAB_MODULE_IDS
+                            else -> WIFI_RECON_MODULE_IDS
+                        }
+                        ids.mapNotNull { id -> liveModules.firstOrNull { it.id == id } }
+                    }
                     "IR" -> liveModules.filter { it.id in IR_CATEGORY_MODULE_IDS }
                     else -> liveModules.filter { it.category == selectedCategory }
                 }
@@ -2508,6 +2582,17 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                         activeModuleId = moduleId
                     },
                     showWifiFilters = selectedCategory == "WiFi",
+                    remoteModules = if (selectedCategory == "WiFi") {
+                        val ids = when (wifiGroupFilter) {
+                            1 -> REMOTE_ATTACK_MODULE_IDS
+                            2 -> REMOTE_DEFEND_MODULE_IDS
+                            3 -> emptyList()
+                            else -> REMOTE_RECON_MODULE_IDS
+                        }
+                        ids.mapNotNull { id -> liveModules.firstOrNull { it.id == id } }
+                    } else {
+                        emptyList()
+                    },
                     wifiGroupFilter = wifiGroupFilter,
                     onWifiGroupFilterSelected = { wifiGroupFilter = it },
                     onOpenWifiConfig = { activeModuleId = "wifi_config" },
@@ -2542,6 +2627,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     onOpenRfidConfig = { activeModuleId = "rfid_config" },
                     showSensorConfigAction = selectedCategory == "Sensors",
                     onOpenSensorConfig = { activeModuleId = "sensor_config" },
+                    usbWebModeActive = connected?.networkRunning == true,
                     modifier = Modifier,
                 )
             }
