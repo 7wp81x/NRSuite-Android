@@ -538,6 +538,7 @@ internal fun MainViewModel.startDeauthImpl(
                     "interval=${safeInterval}ms)."
             )
             val args = JSONObject().apply {
+                if(_phoneMode.value) { nativeDeauthJobId=java.util.UUID.randomUUID().toString();put("native_job_id",nativeDeauthJobId) }
                 put("bssid", target.bssid)
                 put("client", cleanClient)
                 put("band", bandForWifiChannel(target.channel).wireName)
@@ -557,14 +558,14 @@ internal fun MainViewModel.startDeauthImpl(
                 val failed = response.optInt("failed_frames", 0)
                 _deauthSent.value = sent
                 _deauthFailed.value = failed
-                if (loopMode && response.optBoolean("active", true)) {
+                if ((loopMode || (_phoneMode.value && response.optBoolean("native_async"))) && response.optBoolean("active", true)) {
                     appendLog(
-                        "Deauth loop started. " +
+                        (if(_phoneMode.value && !loopMode) "Native deauth burst started. " else "Deauth loop started. ") +
                             (if (failed > 0) "$failed initial frame(s) failed." else "Initial frames sent: $sent.")
                     )
                     addHistory(
                         "deauth",
-                        "Deauth loop started on ${target.bssid} (until stopped)",
+                        if(_phoneMode.value && !loopMode) "Native deauth burst started on ${target.bssid}" else "Deauth loop started on ${target.bssid} (until stopped)",
                         HistoryLevel.SUCCESS,
                     )
                 } else {
@@ -786,7 +787,7 @@ private fun MainViewModel.startNativeDeauthMultiImpl(
                     "pps",
                     if (elapsed > 0) sent * 1000.0 / elapsed else 0.0,
                 )
-                if (loopMode && response.optBoolean("active", true)) {
+                if ((loopMode || (_phoneMode.value && response.optBoolean("native_async"))) && response.optBoolean("active", true)) {
                     appendLog(
                         "Firmware-native multi-target loop started " +
                             "(${targets.size} targets, $count frame(s)/target per cycle)."
@@ -864,6 +865,7 @@ internal fun MainViewModel.startBeaconImpl(ssids: List<String>, channel: Int, in
     scope.launch {
         appendLog("Starting beacon broadcast (${cleanSsids.size} SSID(s), channel $safeChannel)...")
         val args = JSONObject().apply {
+            if(_phoneMode.value) { nativeBeaconJobId=java.util.UUID.randomUUID().toString();put("native_job_id",nativeBeaconJobId) }
             put("ssids", cleanSsids.joinToString("\n"))
             put("band", bandForWifiChannel(safeChannel).wireName)
             put("channel", safeChannel)

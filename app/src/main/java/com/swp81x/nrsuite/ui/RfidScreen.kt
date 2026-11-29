@@ -69,6 +69,7 @@ fun RfidScreen(
     onClearHistory: () -> Unit,
     onLeave: () -> Unit,
     modifier: Modifier = Modifier,
+    phoneBackend: Boolean = false,
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -101,6 +102,7 @@ fun RfidScreen(
                 ModuleStatusCard(
                     icon = Icons.Default.Nfc,
                     title = when {
+                        phoneBackend -> if(state.scanning) "Phone NFC scanning" else if(state.connected) "Phone NFC ready" else "Enable phone NFC"
                         !connected -> "ESP32 disconnected"
                         !state.configured -> "PN532 not configured"
                         state.scanning -> "Scanning for NFC tags"
@@ -108,6 +110,7 @@ fun RfidScreen(
                         else -> "PN532 unavailable"
                     },
                     subtitle = when {
+                        phoneBackend -> state.statusMessage ?: "Android NFC reader. Tag UID and technology metadata, read only."
                         !connected -> "Connect an NRSuite ESP32 to use the PN532 reader."
                         !state.configured -> "Open RFID Config from the RFID category header and set SDA/SCL."
                         state.scanning -> "Present an authorized ISO14443A tag to the reader."
@@ -120,7 +123,7 @@ fun RfidScreen(
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = buildString {
-                                append("I2C")
+                                append(if(phoneBackend) "Android NFC · read only" else "I2C")
                                 state.sdaGpio?.let { append(" · SDA GPIO $it") }
                                 state.sclGpio?.let { append(" · SCL GPIO $it") }
                             },

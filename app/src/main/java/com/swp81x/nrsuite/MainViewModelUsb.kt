@@ -317,6 +317,7 @@ internal fun MainViewModel.switchActiveDeviceImpl(device: UsbDevice): Boolean {
         appendLog("Device is not ready to become active yet.", tag = "USB")
         return false
     }
+    useUsbHardware()
     stopActiveOperations()
     _primaryFingerprint.value = fingerprint
     _connectionState.value = state
@@ -329,6 +330,7 @@ internal fun MainViewModel.switchActiveDeviceImpl(device: UsbDevice): Boolean {
 }
 
 internal fun MainViewModel.connectImpl(device: UsbDevice) {
+    useUsbHardware()
     dismissUsbAttachPrompt(device.deviceId)
     if (!usbManager.hasPermission(device)) {
         appendLog("USB permission is required before connecting.")

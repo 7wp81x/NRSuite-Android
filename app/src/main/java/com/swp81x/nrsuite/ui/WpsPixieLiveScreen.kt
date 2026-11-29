@@ -186,6 +186,7 @@ fun WpsPixieLiveScreen(
                     expanded = configExpanded,
                     wpsOnly = state.wpsOnly,
                     targets = displayedTargets,
+                    totalFound = state.targets.size,
                     selected = selected,
                     candidatePin = state.candidatePin,
                     candidateSource = state.candidateSource,
@@ -310,6 +311,7 @@ private fun TargetConfigCard(
     expanded: Boolean,
     wpsOnly: Boolean,
     targets: List<NetworkTarget>,
+    totalFound: Int,
     selected: NetworkTarget?,
     candidatePin: String,
     candidateSource: WpsPinSource?,
@@ -490,6 +492,12 @@ private fun TargetConfigCard(
                     }
                 }
 
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Found $totalFound AP(s) · showing ${targets.size}" + if(wpsOnly) " eligible WPS target(s)" else " AP(s)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NrOnSurfaceVariant,
+                )
                 if (targets.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
                     LazyColumn(
@@ -521,10 +529,13 @@ private fun TargetConfigCard(
                 } else if (!scanning) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "No matching networks yet. Run a scan to populate this list.",
+                        text = if(totalFound>0 && wpsOnly) "APs were received, but none match the WPS-only filter." else "No networks received yet. Run a scan to populate this list.",
                         style = MaterialTheme.typography.bodySmall,
                         color = NrOnSurfaceVariant,
                     )
+                    if(totalFound>0 && wpsOnly) TextButton(onClick={onWpsOnlyChange(false)}) {
+                        Text("Show all discovered APs")
+                    }
                 }
             }
         }

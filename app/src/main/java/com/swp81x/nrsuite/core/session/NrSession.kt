@@ -534,6 +534,10 @@ class NrSession(
             protocolVersion = optionalInt(status, "proto"),
             protocolMinor = optionalInt(status, "proto_minor"),
             transport = status.optString("transport").takeIf { it.isNotBlank() },
+            nativeWifiAdapter = status.optString("wifi_adapter").takeIf { it.isNotBlank() && it != "null" },
+            nativeUnavailable = status.optJSONObject("native_unavailable")?.let { reasons ->
+                reasons.keys().asSequence().associateWith { reasons.optString(it) }
+            }.orEmpty(),
         )
     }
 

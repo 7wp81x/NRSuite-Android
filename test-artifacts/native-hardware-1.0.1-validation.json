@@ -1,0 +1,123 @@
+{
+  "status": "local build and final rooted-phone acceptance passed; draft PR scope includes pending USB Bluetooth",
+  "validated_client_date": "2026-11-29",
+  "upstream_tag": "v1.0.1",
+  "base_commit": "146b66d5b62df13cf8f3aa26fecdfd664b6ca5fe",
+  "upstream_release_url": "https://github.com/7wp81x/NRSuite-Android/releases/tag/v1.0.1",
+  "preview_package": "com.swp81x.nrsuite.nativepreview",
+  "preview_version": "1.0.1+native-preview",
+  "version_code": 17,
+  "apk_sha256": "527fa80f8a3379fa27827b39cbfdeb29bf305d6dbf9ce1774979e0b564b2bcdc",
+  "certificate_sha256": "b8651b4b8556d0f515d93be8009d345e33e7a8a24911824fd1c46c49d8b92a44",
+  "signed_payload_matches_current_build": true,
+  "build": {
+    "assemble_debug": true,
+    "assemble_android_test": true,
+    "unit_tests": {
+      "tests": 262,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "lint": {
+      "errors": 0,
+      "warnings": 130,
+      "hints": 18
+    },
+    "offline_helper_tests": {
+      "tests": 12,
+      "failed": 0
+    }
+  },
+  "physical_phone": {
+    "model": "OnePlus 6T / A6013",
+    "android": 15,
+    "kernel": "4.9.337+",
+    "device_tests": {
+      "tests": 11,
+      "failed": 0,
+      "skipped": 0
+    },
+    "passive_wps": {
+      "observed_ap_count": 48,
+      "found_model_count": 48,
+      "eligible_wps_count": 16,
+      "all_observed_rows_reached_found_model": true,
+      "active_wps_attempt_started": false
+    },
+    "native_bluetooth": {
+      "scan_started": true,
+      "advertisement_events": 99,
+      "scan_stopped": true,
+      "callbacks_stopped": true,
+      "gatt_or_hid_peer_input_tested": false
+    },
+    "manual_ui": {
+      "no_root_reader_reachable_without_root_session": true,
+      "returned_without_starting_root_mode": true,
+      "root_status_shows_current_build": true,
+      "same_release_update_banner_absent": true,
+      "pixie_found_ui": {
+        "received": 49,
+        "shown": 16,
+        "network_rows_rendered": true,
+        "active_wps_attempt_started": false
+      }
+    },
+    "preservation": {
+      "preview_uid_preserved": true,
+      "preview_first_install_time_preserved": true,
+      "installed_apk_matches_artifact": true,
+      "official_package_unchanged": true,
+      "wifi_enabled": true,
+      "driver_con_mode": 0,
+      "interfaces": [
+        {
+          "name": "p2p0",
+          "type": "P2P-device"
+        },
+        {
+          "name": "wlan0",
+          "type": "managed"
+        }
+      ],
+      "owned_helpers_remaining": {
+        "native-radio.py": 0,
+        "native-usb-hid.py": 0,
+        "native-usb-media.sh": 0,
+        "native-portal.py": 0,
+        "tcpdump": 0,
+        "reaver": 0,
+        "pixiewps": 0
+      }
+    }
+  },
+  "apk_inspection": {
+    "required_native_classes": 9,
+    "missing_classes": [],
+    "compose_methods": [
+      {
+        "name": "NRSuiteContent",
+        "registers": 349,
+        "incoming": 3,
+        "outgoing": 246
+      }
+    ],
+    "compose_outgoing_limit": 255
+  },
+  "protected_esp_source": {
+    "protected_esp_files_checked": 30,
+    "differences_from_v1_0_1": []
+  },
+  "usb_bluetooth": {
+    "dedicated_backend_implemented": false,
+    "hardware_acceptance": false
+  },
+  "limits": [
+    "No USB Wi-Fi adapter attached for this new port; November 8 adapter acceptance is historical",
+    "Dedicated external USB Bluetooth backend and adapter selection pending",
+    "No separate physically non-rooted or API24 device acceptance",
+    "No physical ESP/NFC/owned GATT or HID peer/USB gadget host acceptance in this port",
+    "No active WPS attempt or directed radio transmission tested"
+  ]
+}

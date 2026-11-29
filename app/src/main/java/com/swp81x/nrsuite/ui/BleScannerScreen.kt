@@ -70,6 +70,7 @@ import com.swp81x.nrsuite.ui.util.signalQualityColor
 
 @Composable
 fun BleScannerScreen(
+    phoneBackend: Boolean = false,
     connected: Boolean,
     running: Boolean,
     starting: Boolean,
@@ -104,6 +105,7 @@ fun BleScannerScreen(
             BleScannerStatusCard(
                 connected = connected,
                 running = running,
+                phoneBackend = phoneBackend,
                 active = active,
                 deviceCount = devices.size,
             )
@@ -113,6 +115,7 @@ fun BleScannerScreen(
             BleScannerConfigCard(
                 expanded = configExpanded,
                 running = running,
+                phoneBackend = phoneBackend,
                 active = active,
                 onToggle = { configExpanded = !configExpanded },
                 onActiveChange = onActiveChange,
@@ -172,7 +175,9 @@ fun BleScannerScreen(
             title = { Text("Start BLE scan?") },
             text = {
                 Text(
-                    if (active) {
+                    if (phoneBackend) {
+                        "Android manages BLE scanning policy. Firmware Active/Passive controls do not apply in phone mode."
+                    } else if (active) {
                         "Active mode sends BLE scan requests. Use only while testing " +
                             "devices and environments you are authorized to assess."
                     } else {
@@ -197,6 +202,7 @@ fun BleScannerScreen(
 
 @Composable
 private fun BleScannerStatusCard(
+    phoneBackend: Boolean,
     connected: Boolean,
     running: Boolean,
     active: Boolean,
@@ -249,6 +255,7 @@ private fun BleScannerStatusCard(
 
 @Composable
 private fun BleScannerConfigCard(
+    phoneBackend: Boolean,
     expanded: Boolean,
     running: Boolean,
     active: Boolean,
@@ -286,7 +293,7 @@ private fun BleScannerConfigCard(
                 }
             }
 
-            NrAnimatedVisibility(visible = expanded) {
+            NrAnimatedVisibility(visible = expanded && !phoneBackend) {
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     NrFilterChip(

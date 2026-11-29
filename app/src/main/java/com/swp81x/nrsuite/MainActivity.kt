@@ -21,6 +21,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        com.swp81x.nrsuite.core.hardware.NativeNfcReader.attach(this)
+    }
+    override fun onPause() {
+        com.swp81x.nrsuite.core.hardware.NativeNfcReader.detach(this)
+        super.onPause()
+    }
+
     private fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         if (ContextCompat.checkSelfPermission(

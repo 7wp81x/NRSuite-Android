@@ -64,6 +64,7 @@ private const val PWN_WORDLIST_MAX_BYTES = 5 * 1024 * 1024
 private val PWN_VERIFY_PARALLELISM = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
 
 internal class AutoHandshakeRuntime {
+    var nativeSession:NrSession?=null
     val uiState = MutableStateFlow(AutoHandshakeUiState())
     val sessions = MutableStateFlow<List<AutoHandshakeSession>>(emptyList())
     val feed = MutableStateFlow<List<AutoHandshakeFeedEntry>>(emptyList())
@@ -692,6 +693,7 @@ internal fun MainViewModel.startAutoHandshakeImpl(config: AutoHandshakeConfig) {
     if (!ensureRadioIdle("NRuGochi")) return
     stopLocalPortalImpl()
 
+    autoHandshake.nativeSession=if(_phoneMode.value) activeSession else null
     autoHandshake.stopRequested = false
     autoHandshake.stopInProgress = false
     autoHandshake.feed.value = emptyList()
@@ -732,6 +734,7 @@ internal fun MainViewModel.startAutoHandshakeImpl(config: AutoHandshakeConfig) {
 
 internal fun MainViewModel.stopAutoHandshakeImpl() {
     stopPwnVerificationQueueImpl()
+    val nativeStoppingSession=autoHandshake.nativeSession
     if (autoHandshake.stopInProgress) return
     if (autoHandshake.job == null && !autoHandshake.uiState.value.running) return
 
@@ -756,7 +759,8 @@ internal fun MainViewModel.stopAutoHandshakeImpl() {
         scope.launch {
             delay(6_000L)
             if (!autoHandshake.stopInProgress) return@launch
-            val activeSession = session
+            if(nativeStoppingSession!=null && autoHandshake.job!==activeJob) return@launch
+            val activeSession = nativeStoppingSession ?: session
             withContext(NonCancellable + Dispatchers.IO) {
                 stopAutoHandshakeRadio(activeSession)
             }
@@ -776,8 +780,8 @@ internal fun MainViewModel.stopAutoHandshakeImpl() {
         return
     }
 
-    // No active worker: perform a single cleanup pass here.
-    val activeSession = session
+    // No active worker: retain the originating phone session after a selector change.
+    val activeSession = nativeStoppingSession ?: session
     scope.launch {
         withContext(NonCancellable + Dispatchers.IO) {
             stopAutoHandshakeRadio(activeSession)
@@ -810,6 +814,7 @@ internal fun MainViewModel.resumeAutoHandshakeImpl(sessionId: String) {
         return
     }
 
+    autoHandshake.nativeSession=if(_phoneMode.value) activeSession else null
     autoHandshake.stopRequested = false
     autoHandshake.stopInProgress = false
     autoHandshake.feed.value = emptyList()

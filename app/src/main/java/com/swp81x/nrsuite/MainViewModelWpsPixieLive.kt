@@ -337,7 +337,7 @@ internal fun MainViewModel.startWpsPixieLiveAttemptImpl(
             candidatePin = pin,
             candidateSource = source,
             stage = "starting",
-            message = "Sending WPS attempt to firmware...",
+            message = if (_phoneMode.value) "Starting native Reaver/Pixiewps..." else "Sending WPS attempt to firmware...",
             error = null,
             locked = false,
             psk = null,
@@ -507,6 +507,17 @@ internal fun MainViewModel.handleWpsPixieLiveEventImpl(event: JSONObject) {
                 return
             }
             startAutomaticWpsPixieCrack(material)
+        }
+
+        "wps_pixie_native_result" -> {
+            val pin=event.optString("pin")
+            val psk=event.optString("psk")
+            val target=_wpsPixieLive.value.selectedTarget
+            _wpsPixieLive.update { it.copy(running=false,stage="complete",message=event.optString("message"),
+                recoveredPin=pin.takeIf { value -> value.isNotBlank() },candidatePin=pin.ifBlank { it.candidatePin },
+                candidateSource=WpsPinSource.PIXIE,psk=psk.takeIf { value -> value.isNotBlank() },error=null,retryCountdownSeconds=null) }
+            logWpsPixieLive("Native Reaver/Pixiewps finished. Results are available in the result panel.")
+            if(target!=null && psk.isNotBlank()) saveWpsPixieSuccessImpl(target,pin,psk)
         }
 
         "wps_pixie_psk" -> {
@@ -797,6 +808,7 @@ private fun MainViewModel.mainThreadMaterialWithAuthKey(
 
 private fun MainViewModel.armWpsPixiePrepareWatchdog(runId: String?) {
     if (runId.isNullOrBlank()) return
+    val nativeOwner=if(_phoneMode.value) phoneSession else null
     wpsPixiePrepareWatchdogJob?.cancel()
     wpsPixiePrepareWatchdogJob = scope.launch {
         delay(WPS_PIXIE_PREPARE_FALLBACK_TIMEOUT_MS)
@@ -821,7 +833,7 @@ private fun MainViewModel.armWpsPixiePrepareWatchdog(runId: String?) {
         }
         logWpsPixieLive("ERROR: $message")
         appendLog("WPS Pixie: $message", level = LogLevel.ERROR)
-        val activeSession = session
+        val activeSession = nativeOwner ?: session
         if (activeSession != null) {
             runCatching {
                 activeSession.sendCommand(
@@ -836,6 +848,7 @@ private fun MainViewModel.armWpsPixiePrepareWatchdog(runId: String?) {
 
 private fun MainViewModel.armWpsPixieM1Watchdog(runId: String?) {
     if (runId.isNullOrBlank()) return
+    val nativeOwner=if(_phoneMode.value) phoneSession else null
     wpsPixieM1WatchdogJob?.cancel()
     wpsPixieM1WatchdogJob = scope.launch {
         delay(WPS_PIXIE_M1_FALLBACK_TIMEOUT_MS)
@@ -860,7 +873,7 @@ private fun MainViewModel.armWpsPixieM1Watchdog(runId: String?) {
         }
         logWpsPixieLive("ERROR: $message")
         appendLog("WPS Pixie: $message", level = LogLevel.ERROR)
-        val activeSession = session
+        val activeSession = nativeOwner ?: session
         if (activeSession != null) {
             runCatching {
                 activeSession.sendCommand(
