@@ -22,7 +22,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Local protocol endpoint. No USB device or firmware is impersonated. */
-class NativePhoneTransport(private val context: Context, private val usbWifi:Boolean=false) : NrTransport {
+class NativePhoneTransport(private val context: Context, private val usbWifi:Boolean=false, private val usbBluetooth:Boolean=false) : NrTransport {
     private val decoder = FrameDecoder()
     private val incoming = LinkedBlockingQueue<ByteArray>(512)
     private val worker = Executors.newSingleThreadExecutor()
@@ -44,11 +44,12 @@ class NativePhoneTransport(private val context: Context, private val usbWifi:Boo
     private val passive=NativePassiveWifi(context,::root,::event,wifiAdapter)
     private var apAvailable=false
     private var monitorAvailable = false
-    private val gatt = NativeGatt(context, ::event)
+    private val gatt = if(usbBluetooth) null else NativeGatt(context, ::event)
     private val nfc=NativeNfcReader(context,::event)
-    private val hid=if(android.os.Build.VERSION.SDK_INT>=28) NativeBluetoothHid(context) else null
+    private val hid=if(!usbBluetooth && android.os.Build.VERSION.SDK_INT>=28) NativeBluetoothHid(context) else null
     private var hidAvailable=false
     private val nativeTools = NativeNetHunterTools(context, ::root, ::event,wifiAdapter)
+    private val externalBluetooth=NativeUsbBluetooth(context,::root,{ nativeTools.kaliRoot },::event)
     private val usbMedia=NativeUsbMedia(context,::root)
     private val usbHid=NativeUsbHid(context,::root,{ nativeTools.kaliRoot })
     private val portal=NativeApTools(context,::root,{ nativeTools.kaliRoot },::event,wifiAdapter)
@@ -138,6 +139,7 @@ class NativePhoneTransport(private val context: Context, private val usbWifi:Boo
                 wifiAdapterDescription=if(usbWifi) wifiAdapter.description() else null
                 wifiCapabilities=runCatching { wifiAdapter.capabilities() }.getOrDefault("")
                 nativeTools.probe()
+                if(usbBluetooth) externalBluetooth.probe()
                 transmit.probe()
                 portal.probe()
                 usbHid.probe()
@@ -155,7 +157,8 @@ class NativePhoneTransport(private val context: Context, private val usbWifi:Boo
                 features += listOf("wifi", "wifi_2ghz")
                 if (if(usbWifi) NativeWifiChannels.available(wifiCapabilities,"5g").isNotEmpty() else context.getSystemService(android.net.wifi.WifiManager::class.java)?.is5GHzBandSupported == true) features += "wifi_5ghz"
             }
-            if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) features += listOf("ble_scan", "ble_profile")
+            if(usbBluetooth) features += "ble_scan"
+            else if(context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) features += listOf("ble_scan", "ble_profile")
             if (monitorAvailable) features += listOf("sniff","client_detect","hidden_ap","deauth_detector","wps_attempt_detect")
             if (monitorAvailable && transmit.available) features += listOf("deauth","beacon","nrugochi")
             if(apAvailable && portal.available) features+=listOf("portal","portal_html_offset")
@@ -168,13 +171,16 @@ class NativePhoneTransport(private val context: Context, private val usbWifi:Boo
                 .put("device_id", "phone-local").put("transport", "phone_root")
                 .put("wifi_interface",wifiAdapter.name).put("wifi_source",if(usbWifi) "usb" else "internal")
                 .put("wifi_adapter",wifiAdapterDescription)
+                .put("bluetooth_source",if(usbBluetooth) "usb" else "android")
+                .put("bluetooth_adapter",if(usbBluetooth) externalBluetooth.description else null)
                 .put("proto", 1).put("proto_minor", 2).put("uptime", SystemClock.elapsedRealtime())
-                .put("features", JSONArray(features)).put("ble_scanning", callback != null).put("sniffing", capture.active)
+                .put("features", JSONArray(features)).put("ble_scanning", if(usbBluetooth) externalBluetooth.active else callback != null).put("sniffing", capture.active)
                 .put("native_unavailable", JSONObject().apply {
                     if(!apAvailable || !portal.available) put("portal",if(!apAvailable) "A native AP-capable Wi-Fi driver is required." else portal.unavailableReason)
                     put("evil_twin","The phone portal is available separately. Combined AP, monitor capture and injection needs a separately configured monitor adapter.")
                     if(!usbHid.available) { put("badusb",usbHid.unavailableReason);put("pin_bruteforce",usbHid.unavailableReason) }
-                    if(!hidAvailable) put("ble","Android Bluetooth HID profile is unavailable. Enable Bluetooth, grant Nearby devices, then reconnect Phone mode.")
+                    if(usbBluetooth) put("ble_profile","USB Bluetooth supports passive discovery. GATT profiling uses Phone Bluetooth.")
+                    if(!hidAvailable) put("ble",if(usbBluetooth) "USB Bluetooth supports passive discovery. HID uses Phone Bluetooth." else "Android Bluetooth HID profile is unavailable. Enable Bluetooth, grant Nearby devices, then reconnect Phone mode.")
                     if(!transmit.available || !monitorAvailable) {
                         val reason=if(!monitorAvailable) "Native transmission needs a monitor-capable Wi-Fi driver." else transmit.unavailableReason
                         put("deauth",reason);put("beacon",reason)
@@ -231,8 +237,8 @@ class NativePhoneTransport(private val context: Context, private val usbWifi:Boo
         "BLE_SCAN_START" -> startBle(cancelled)
         "BLE_SCAN_STOP" -> { stopBle(); ok() }
         "STOP_ALL" -> { stopTools(); ok() }
-        "BLE_PROFILE_START" -> { gatt.start(request.optJSONObject("args")?.optString("address") ?: "",cancelled); ok() }
-        "BLE_PROFILE_STOP" -> { gatt.stop(); ok() }
+        "BLE_PROFILE_START" -> if(usbBluetooth) error("USB Bluetooth supports passive discovery. Choose Phone Bluetooth for GATT profiling.") else { gatt!!.start(request.optJSONObject("args")?.optString("address") ?: "",cancelled); ok() }
+        "BLE_PROFILE_STOP" -> { gatt?.stop(); ok() }
         "START_SNIFF" -> {
             if (!monitorAvailable) error("Phone monitor driver and tcpdump are required")
             else {
@@ -317,7 +323,10 @@ class NativePhoneTransport(private val context: Context, private val usbWifi:Boo
         return ok().put("count", selected.size).put("cached", selected.any { it.ageSeconds > 6 })
     }
 
-    @Suppress("MissingPermission") @Synchronized private fun startBle(cancelled:()->Boolean): JSONObject {
+    private fun startBle(cancelled:()->Boolean):JSONObject =
+        if(usbBluetooth) externalBluetooth.start(cancelled) else startAndroidBle(cancelled)
+
+    @Suppress("MissingPermission") @Synchronized private fun startAndroidBle(cancelled:()->Boolean): JSONObject {
         check(!cancelled()) { "Native BLE scan start cancelled" }
         stopBle()
         val permission = if (android.os.Build.VERSION.SDK_INT >= 31) Manifest.permission.BLUETOOTH_SCAN else Manifest.permission.ACCESS_FINE_LOCATION
@@ -360,7 +369,9 @@ class NativePhoneTransport(private val context: Context, private val usbWifi:Boo
         return ok()
     }
 
-    @Suppress("MissingPermission") @Synchronized private fun stopBle() {
+    private fun stopBle() { if(usbBluetooth) externalBluetooth.stop() else stopAndroidBle() }
+
+    @Suppress("MissingPermission") @Synchronized private fun stopAndroidBle() {
         val listener = callback
         callback = null
         if (listener != null) runCatching { scanner?.stopScan(listener) }
@@ -368,7 +379,7 @@ class NativePhoneTransport(private val context: Context, private val usbWifi:Boo
     }
 
     private fun stopTools(close:Boolean=false) {
-        val stops=listOf<()->Unit>({ stopBle() },{ gatt.stop() },{ nfc.stop() },{ if(android.os.Build.VERSION.SDK_INT>=28) { if(close) hid?.close() else hid?.stop() };Unit },
+        val stops=listOf<()->Unit>({ stopBle() },{ gatt?.stop();Unit },{ nfc.stop() },{ if(android.os.Build.VERSION.SDK_INT>=28) { if(close) hid?.close() else hid?.stop() };Unit },
             { usbScanLease?.stop() },{ usbMedia.detach() },{ usbHid.stop() },{ nativeTools.close() },{ portal.stop() },{ transmit.close() },{ passive.stop() },{ capture.stop() })
         var failure:Throwable?=null
         for(stop in stops) runCatching { stop() }.onFailure { if(failure==null) failure=it }
@@ -379,7 +390,7 @@ class NativePhoneTransport(private val context: Context, private val usbWifi:Boo
         isOpen=false
         try { stopTools(close=true) }
         finally {
-            gatt.stop()
+            gatt?.stop()
             isOpen = false
             stopBle()
             process?.let { if(android.os.Build.VERSION.SDK_INT>=26) it.destroyForcibly() else it.destroy() }

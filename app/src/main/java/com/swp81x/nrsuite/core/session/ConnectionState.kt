@@ -91,6 +91,8 @@ sealed interface ConnectionState {
         val transport: String? = null,
         val nativeUnavailable: Map<String,String> = emptyMap(),
         val nativeWifiAdapter: String? = null,
+        val nativeBluetoothSource:String? = null,
+        val nativeBluetoothAdapter:String? = null,
     ) : ConnectionState
 
     data class Failed(

@@ -1350,18 +1350,18 @@ class MainViewModel(internal val app: Application) {
     private fun trackedSession(fingerprint: String): NrSession? =
         if (fingerprint == "phone-local") phoneSession else deviceSessions[fingerprint]?.session
 
-    fun usePhoneHardware(usbWifi:Boolean=false) {
+    fun usePhoneHardware(usbWifi:Boolean=false,usbBluetooth:Boolean=false) {
         if (phoneConnectJob?.isActive == true || phoneCloseJob?.isActive == true || _phoneMode.value) return
         if (!ensureRadioIdle("Switch hardware")) return
         _phoneMode.value = true
-        val local = NrSession(com.swp81x.nrsuite.core.hardware.NativePhoneTransport(app,usbWifi), scope,
+        val local = NrSession(com.swp81x.nrsuite.core.hardware.NativePhoneTransport(app,usbWifi,usbBluetooth), scope,
             deviceLabel = if(usbWifi) "USB Wi-Fi" else "Phone hardware")
         phoneSession = local
         observe("phone-local", local)
         phoneConnectJob = scope.launch {
             local.connect()
             if (local.state.value !is ConnectionState.Connected) {
-                _toastMessage.value = if(usbWifi) "USB Wi-Fi connection failed. Check OTG, driver/power and Magisk access; connect only one USB Wi-Fi adapter." else "Phone root access failed. Allow NRSuite in Magisk, then choose Phone again."
+                _toastMessage.value = if(usbBluetooth) "USB Bluetooth: "+((local.state.value as? ConnectionState.Failed)?.message ?: "Check the selected adapter, firmware and Magisk access.") else if(usbWifi) "USB Wi-Fi connection failed. Check OTG, driver/power and Magisk access; connect only one USB Wi-Fi adapter." else "Phone root access failed. Allow NRSuite in Magisk, then choose Phone again."
                 useUsbHardware()
             }
         }

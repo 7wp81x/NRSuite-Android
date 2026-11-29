@@ -71,6 +71,7 @@ import com.swp81x.nrsuite.ui.util.signalQualityColor
 @Composable
 fun BleScannerScreen(
     phoneBackend: Boolean = false,
+    usbBluetooth:Boolean = false,
     connected: Boolean,
     running: Boolean,
     starting: Boolean,
@@ -106,6 +107,7 @@ fun BleScannerScreen(
                 connected = connected,
                 running = running,
                 phoneBackend = phoneBackend,
+                usbBluetooth = usbBluetooth,
                 active = active,
                 deviceCount = devices.size,
             )
@@ -116,6 +118,7 @@ fun BleScannerScreen(
                 expanded = configExpanded,
                 running = running,
                 phoneBackend = phoneBackend,
+                usbBluetooth = usbBluetooth,
                 active = active,
                 onToggle = { configExpanded = !configExpanded },
                 onActiveChange = onActiveChange,
@@ -175,7 +178,9 @@ fun BleScannerScreen(
             title = { Text("Start BLE scan?") },
             text = {
                 Text(
-                    if (phoneBackend) {
+                    if(usbBluetooth) {
+                        "The selected USB adapter listens for BLE advertisements. No connections or input are sent. Scanning stops after five minutes."
+                    } else if (phoneBackend) {
                         "Android manages BLE scanning policy. Firmware Active/Passive controls do not apply in phone mode."
                     } else if (active) {
                         "Active mode sends BLE scan requests. Use only while testing " +
@@ -203,6 +208,7 @@ fun BleScannerScreen(
 @Composable
 private fun BleScannerStatusCard(
     phoneBackend: Boolean,
+    usbBluetooth:Boolean,
     connected: Boolean,
     running: Boolean,
     active: Boolean,
@@ -241,6 +247,7 @@ private fun BleScannerStatusCard(
                     Text(
                         text = when {
                             !connected -> ""
+                            running && usbBluetooth -> "USB passive scan · $deviceCount device(s)"
                             running -> "${if (active) "Active" else "Passive"} scan · $deviceCount device(s)"
                             else -> "BLE device discovery"
                         },
@@ -256,6 +263,7 @@ private fun BleScannerStatusCard(
 @Composable
 private fun BleScannerConfigCard(
     phoneBackend: Boolean,
+    usbBluetooth:Boolean,
     expanded: Boolean,
     running: Boolean,
     active: Boolean,
@@ -280,7 +288,7 @@ private fun BleScannerConfigCard(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "Scanner and BLE HID cannot run at the same time.",
+                        text = if(usbBluetooth) "Selected USB adapter · passive discovery · five-minute limit" else "Scanner and BLE HID cannot run at the same time.",
                         style = MaterialTheme.typography.bodySmall,
                         color = NrOnSurfaceVariant,
                     )

@@ -1,5 +1,5 @@
 {
-  "status": "local build and final rooted-phone acceptance passed; draft PR scope includes pending USB Bluetooth",
+  "status": "Final USB Bluetooth build and measured rooted-phone acceptance passed; remaining physical coverage is explicit",
   "validated_client_date": "2026-11-29",
   "upstream_tag": "v1.0.1",
   "base_commit": "146b66d5b62df13cf8f3aa26fecdfd664b6ca5fe",
@@ -7,26 +7,26 @@
   "preview_package": "com.swp81x.nrsuite.nativepreview",
   "preview_version": "1.0.1+native-preview",
   "version_code": 17,
-  "apk_sha256": "527fa80f8a3379fa27827b39cbfdeb29bf305d6dbf9ce1774979e0b564b2bcdc",
+  "apk_sha256": "27ed69910699bf09240ec09f4077aa27a263f00fda7119612cb8eb3ad5e8e633",
   "certificate_sha256": "b8651b4b8556d0f515d93be8009d345e33e7a8a24911824fd1c46c49d8b92a44",
   "signed_payload_matches_current_build": true,
   "build": {
     "assemble_debug": true,
     "assemble_android_test": true,
     "unit_tests": {
-      "tests": 262,
+      "tests": 266,
       "failures": 0,
       "errors": 0,
       "skipped": 0
+    },
+    "offline_helper_tests": {
+      "tests": 29,
+      "failed": 0
     },
     "lint": {
       "errors": 0,
       "warnings": 130,
       "hints": 18
-    },
-    "offline_helper_tests": {
-      "tests": 12,
-      "failed": 0
     }
   },
   "physical_phone": {
@@ -34,20 +34,21 @@
     "android": 15,
     "kernel": "4.9.337+",
     "device_tests": {
-      "tests": 11,
+      "tests": 14,
       "failed": 0,
-      "skipped": 0
+      "skipped": 0,
+      "count_basis": "Unique tests on this exact APK across USB and core regression runs"
     },
     "passive_wps": {
-      "observed_ap_count": 48,
-      "found_model_count": 48,
-      "eligible_wps_count": 16,
+      "observed_ap_count": 57,
+      "found_model_count": 57,
+      "eligible_wps_count": 23,
       "all_observed_rows_reached_found_model": true,
       "active_wps_attempt_started": false
     },
     "native_bluetooth": {
       "scan_started": true,
-      "advertisement_events": 99,
+      "advertisement_events": 112,
       "scan_stopped": true,
       "callbacks_stopped": true,
       "gatt_or_hid_peer_input_tested": false
@@ -58,8 +59,8 @@
       "root_status_shows_current_build": true,
       "same_release_update_banner_absent": true,
       "pixie_found_ui": {
-        "received": 49,
-        "shown": 16,
+        "received": 51,
+        "shown": 20,
         "network_rows_rendered": true,
         "active_wps_attempt_started": false
       }
@@ -69,7 +70,10 @@
       "preview_first_install_time_preserved": true,
       "installed_apk_matches_artifact": true,
       "official_package_unchanged": true,
+      "original_signer_retained": true,
+      "app_data_cleared_or_uninstalled": false,
       "wifi_enabled": true,
+      "android_bluetooth_enabled": true,
       "driver_con_mode": 0,
       "interfaces": [
         {
@@ -83,22 +87,41 @@
       ],
       "owned_helpers_remaining": {
         "native-radio.py": 0,
+        "native-usb-bluetooth.py": 0,
         "native-usb-hid.py": 0,
         "native-usb-media.sh": 0,
         "native-portal.py": 0,
         "tcpdump": 0,
         "reaver": 0,
         "pixiewps": 0
-      }
+      },
+      "screen_off_timeout_restored": true,
+      "stay_awake_setting_unchanged": true,
+      "wireless_debugging_restored_usb_only": true,
+      "usb_only_adb_property_verified_over_cable": true
+    },
+    "usb_bluetooth_visible_ui": {
+      "usb_choice_reachable": true,
+      "selected_adapter_displayed": true,
+      "visible_ble_devices": 19,
+      "visible_stop_returned_idle": true,
+      "same_release_banner_absent": true,
+      "app_death": {
+        "serial_reacquired_after_app_death": true,
+        "firmware": "4.1.1",
+        "advertising_frames_before_any_control": 0
+      },
+      "peer_input_or_injection_tested": false
     }
   },
   "apk_inspection": {
-    "required_native_classes": 9,
+    "required_native_classes": 12,
     "missing_classes": [],
+    "usb_bluetooth_helper_sha256": "15c68288f73955c187ec07e33946055be4e2e999e184dcbb35fee5d30626d804",
     "compose_methods": [
       {
         "name": "NRSuiteContent",
-        "registers": 349,
+        "registers": 348,
         "incoming": 3,
         "outgoing": 246
       }
@@ -110,14 +133,19 @@
     "differences_from_v1_0_1": []
   },
   "usb_bluetooth": {
-    "dedicated_backend_implemented": false,
-    "hardware_acceptance": false
+    "dedicated_backend_implemented": true,
+    "nordic_hardware_acceptance": true,
+    "generic_hci_hardware_acceptance": false,
+    "validation_report": "usb-bluetooth-1.0.1-validation.json"
   },
   "limits": [
-    "No USB Wi-Fi adapter attached for this new port; November 8 adapter acceptance is historical",
-    "Dedicated external USB Bluetooth backend and adapter selection pending",
-    "No separate physically non-rooted or API24 device acceptance",
-    "No physical ESP/NFC/owned GATT or HID peer/USB gadget host acceptance in this port",
-    "No active WPS attempt or directed radio transmission tested"
+    "Generic USB HCI protocol and ownership are covered by fixtures; no physical HCI dongle was attached",
+    "USB discovery supports passive legacy BLE advertisements; no Classic Bluetooth or extended/coded advertisements",
+    "No pairing, target connection, GATT writes, HID input, advertising or packet injection through this USB backend",
+    "Unknown serial, Nordic DFU and WHAD/ButteRFly firmware are not treated as Nordic Sniffer UART",
+    "Physical hot-unplug was not tested; removal and replacement rejection have synthetic coverage",
+    "No USB Wi-Fi adapter attached for this exact build; older AWUS036ACH acceptance is historical",
+    "No separate physical non-rooted/API24 phone, physical ESP/NFC tag, owned GATT/HID peer or configured gadget host acceptance",
+    "Active WPS attempts, directed Wi-Fi transmission and BLE packet injection were not tested"
   ]
 }

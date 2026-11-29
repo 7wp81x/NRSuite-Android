@@ -198,14 +198,20 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     val phoneMode by viewModel.phoneMode.collectAsState()
     var choosePhoneWifi by remember { mutableStateOf(false) }
     var selectedUsbWifi by rememberSaveable { mutableStateOf(false) }
+    var selectedUsbBluetooth by rememberSaveable { mutableStateOf(false) }
     val phonePermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        viewModel.usePhoneHardware(selectedUsbWifi)
+        viewModel.usePhoneHardware(selectedUsbWifi,selectedUsbBluetooth)
     }
     if(choosePhoneWifi) AlertDialog(
         onDismissRequest={choosePhoneWifi=false},
         title={Text("Choose Wi-Fi hardware")},
         text={Column {
             Text("Phone Wi-Fi and USB Wi-Fi use root. USB Wi-Fi needs an OTG adapter supported by your phone kernel. Phone readers use Android Wi-Fi, BLE and NFC without root.")
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Checkbox(checked=selectedUsbBluetooth,onCheckedChange={selectedUsbBluetooth=it})
+                Text("Use USB Bluetooth")
+            }
+            Text("USB Bluetooth scans passively with a supported adapter. Phone Bluetooth provides GATT and HID profiles.")
             for(usb in listOf(false,true)) TextButton(onClick={
                 selectedUsbWifi=usb;choosePhoneWifi=false
                 phonePermissions.launch(if(android.os.Build.VERSION.SDK_INT>=31) arrayOf(
@@ -2352,6 +2358,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             activeModuleId == "ble_scanner" -> {
                 BleScannerScreen(
                     phoneBackend = phoneMode,
+                    usbBluetooth = (connectionState as? ConnectionState.Connected)?.nativeBluetoothSource=="usb",
                     connected = connectionState is ConnectionState.Connected,
                     running = bleScannerScanRunning,
                     starting = bleScannerScanStarting,
@@ -2849,6 +2856,11 @@ private fun NRSuiteTopBar(
                     color=MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines=3,overflow=TextOverflow.Ellipsis)
             }
+        }
+        if(phoneMode) (connectionState as? ConnectionState.Connected)?.nativeBluetoothAdapter?.let { adapter ->
+            Text("Bluetooth adapter: $adapter",modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines=3,overflow=TextOverflow.Ellipsis)
         }
         HorizontalDivider(
             thickness = 1.dp,

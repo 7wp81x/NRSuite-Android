@@ -4,7 +4,9 @@
 
 ### Added
 
-- 2026-11-29: Exposed the existing Android Wi-Fi/BLE/NFC readers directly through a Phone readers (no root) choice and documented dedicated USB Bluetooth as pending PR scope.
+- 2026-11-29: Added independent USB Bluetooth selection, physical adapter identity pinning and passive BLE discovery through Linux HCI USER channels or Nordic Sniffer UART firmware 1915:522a. Added lifecycle/parser/ownership fixtures and opt-in physical acceptance; kept Nordic sniffer devices out of ESP connect/flash routes.
+
+- 2026-11-29: Exposed the existing Android Wi-Fi/BLE/NFC readers directly through a Phone readers (no root) choice.
 - 2026-11-28: Ported the existing root phone backend, native hardware routes, explicit Phone Wi-Fi/USB Wi-Fi selector, connected-adapter identity and owned-job cleanup to upstream NRSuite Android 1.0.1.
 - 2026-11-28: Added an unsigned preview build configuration and a signing helper that requires the original preview certificate before producing an in-place update APK.
 - 2026-11-28: Preserved native helper, unit and opt-in device acceptance tests and documented the new release port and its signing requirements.
@@ -42,7 +44,7 @@ See [the exact native and USB hardware changelog](docs/NATIVE-HARDWARE-CHANGELOG
 #### Behavior and ownership
 
 1. `Use phone` explicitly selects internal Phone Wi-Fi or external USB Wi-Fi. Supported existing tool screens use a local `NativePhoneTransport`; ESP sessions retain their USB transport.
-   The independent Phone readers choice opens Android Wi-Fi/BLE/NFC discovery without a root session. Dedicated external USB Bluetooth support is pending.
+   The independent Phone readers choice opens Android Wi-Fi/BLE/NFC discovery without a root session. USB Bluetooth separately selects passive discovery through a pinned USB HCI or Nordic Sniffer adapter.
 2. Root, driver modes, Kali tools, NFC/BLE and configured USB gadget capabilities are probed. Unsupported integrations and missing setup are reported individually.
 3. USB Wi-Fi selection is generic. One interface/physical radio is pinned per session, descriptors/VID:PID are displayed, and absent/replaced/multiple adapters fail instead of selecting the internal radio.
 4. Internal and USB capture jobs use their selected radio's modes/channels. USB jobs preserve the USB link state and do not toggle Android's internal Wi-Fi or Qualcomm con_mode.
@@ -56,6 +58,10 @@ See [the exact native and USB hardware changelog](docs/NATIVE-HARDWARE-CHANGELOG
 - The preview version uses `+native-preview` build metadata. The existing comparator therefore treats the same upstream release as current; a regression test preserves detection of later releases and real release candidates.
 - Phone-local status uses the actual app build version, removing the stale hardcoded 3.2.0-native status label from earlier previews.
 - The hardware chooser exposes Phone readers (no root) directly, without creating a root phone session or asking for superuser access.
+- An independent Use USB Bluetooth option routes existing BLE discovery through exclusive Linux HCI USER channels or Nordic Sniffer UART firmware 1915:522a. USB attachment identity is pinned and shown; GATT/HID do not fall back to Android while USB is selected.
+- Nordic Sniffer UART versions 1-3 and passive legacy advertisements are parsed with bounded SLIP framing. The known Nordic sniffer is excluded from high-level ESP connect/flash routing; protected ESP transports remain unchanged.
+- USB discovery stops on Stop, stdin EOF, owning app PID/start-time loss and a five-minute deadline. HCI uses an exclusive USER channel; Nordic serial restores termios, sends Go Idle and closes its exclusive port. No shared Bluetooth daemon is stopped or Android Bluetooth power changed.
+- USB GATT/HID, Bluetooth Classic, extended/coded advertisements and packet injection remain outside this backend. Repeated scan/Stop/reopen, hardware switching, helper supervision and visible scanner/app-death checks are recorded separately from protocol fixtures and unavailable hardware.
 - NRuGochi Stop retains upstream verification-queue cleanup and the native originating-session/watchdog guard.
 - API 24 compatibility replaces API-26-only process liveness, timed wait and stderr redirection calls. `NativeProcesses` uses bounded monotonic polling and drains stderr separately from binary capture stdout.
 - The blanket native-transport NewApi suppression was removed. Bluetooth HID remains explicitly guarded at API 28; forceful process destruction is guarded at API 26 with the older platform operation below that version.
@@ -68,7 +74,7 @@ See [the exact native and USB hardware changelog](docs/NATIVE-HARDWARE-CHANGELOG
 
 #### Exact file inventory
 
-There are 90 files in the runtime/review patch and 7 additional local build/review files. Full before/after SHA-256, Git blob IDs, modes and line counts are in the generated manifests. `A` means added to upstream; `M` means modified.
+There are 99 files in the runtime/review patch and 7 additional local build/review files. Full before/after SHA-256, Git blob IDs, modes and line counts are in the generated manifests. `A` means added to upstream; `M` means modified.
 
 | Status | Patch | File | Change |
 |---|---|---|---|
@@ -82,21 +88,23 @@ There are 90 files in the runtime/review patch and 7 additional local build/revi
 | A | Runtime | `app/src/androidTest/java/com/swp81x/nrsuite/NativeFilesAcceptanceTest.kt` | Opt-in Android document-provider navigation and persisted-grant checks. |
 | A | Runtime | `app/src/androidTest/java/com/swp81x/nrsuite/NativePhoneAcceptanceTest.kt` | Opt-in rooted phone native tool, discovery/capture and cleanup acceptance. |
 | A | Runtime | `app/src/androidTest/java/com/swp81x/nrsuite/NativePhoneUiAcceptanceTest.kt` | Actual phone selector, passive capture and return-to-ESP-mode acceptance. |
+| A | Runtime | `app/src/androidTest/java/com/swp81x/nrsuite/NativeUsbBluetoothAcceptanceTest.kt` | Opt-in missing-adapter failure, scan/Stop/reopen and hardware-switch USB Bluetooth acceptance. |
 | A | Runtime | `app/src/androidTest/java/com/swp81x/nrsuite/NativeUsbWifiAcceptanceTest.kt` | Opt-in selected USB radio discovery/capture and restoration checks. |
 | A | Runtime | `app/src/androidTest/java/com/swp81x/nrsuite/NativeUsbWifiUiAcceptanceTest.kt` | Opt-in actual USB Wi-Fi selector and reported-adapter display checks. |
 | A | Runtime | `app/src/debug/res/values/strings.xml` | Preview app-name resource. |
 | M | Runtime | `app/src/main/AndroidManifest.xml` | Optional hardware declarations, native permissions and NFC reader activity. |
 | A | Runtime | `app/src/main/assets/native-portal.py` | Owned local portal HTTP/form helper used by the native AP backend. |
 | A | Runtime | `app/src/main/assets/native-radio.py` | Validated packet construction and bounded native Wi-Fi transmit helper. |
+| A | Runtime | `app/src/main/assets/native-usb-bluetooth.py` | Exclusive HCI or Nordic Sniffer UART passive discovery with bounded parsing, owner/deadline checks and cleanup. |
 | A | Runtime | `app/src/main/assets/native-usb-hid.py` | Keyboard report helper with release/Stop/owner-lifetime handling. |
 | A | Runtime | `app/src/main/assets/native-usb-media.sh` | Owned read-only LUN supervisor preserving external media changes. |
 | M | Runtime | `app/src/main/java/com/swp81x/nrsuite/MainActivity.kt` | Attach/detach native NFC reader with foreground activity lifecycle. |
 | M | Runtime | `app/src/main/java/com/swp81x/nrsuite/MainViewModel.kt` | Explicit phone/USB backend selection, local session observation and owned-operation cleanup. |
 | M | Runtime | `app/src/main/java/com/swp81x/nrsuite/MainViewModelAutoHandshake.kt` | Bind native Stop/watchdogs to the originating session and preserve upstream verification cleanup. |
-| M | Runtime | `app/src/main/java/com/swp81x/nrsuite/MainViewModelBleScanner.kt` | Describe Android BLE scanning policy when using the phone backend. |
+| M | Runtime | `app/src/main/java/com/swp81x/nrsuite/MainViewModelBleScanner.kt` | Report built-in Android or passive USB BLE discovery according to the selected Bluetooth source. |
 | M | Runtime | `app/src/main/java/com/swp81x/nrsuite/MainViewModelPortal.kt` | Associate native portal completion with its originating native job. |
 | M | Runtime | `app/src/main/java/com/swp81x/nrsuite/MainViewModelRfid.kt` | Read Android NFC tag types/status without changing ESP RFID parsing. |
-| M | Runtime | `app/src/main/java/com/swp81x/nrsuite/MainViewModelUsb.kt` | Leave the native phone session before selecting or connecting an ESP USB device. |
+| M | Runtime | `app/src/main/java/com/swp81x/nrsuite/MainViewModelUsb.kt` | Leave native phone sessions before ESP selection/connect and exclude the known Nordic Sniffer from ESP attach/connect/flash routing. |
 | M | Runtime | `app/src/main/java/com/swp81x/nrsuite/MainViewModelWifi.kt` | Attach native-only job IDs and handle asynchronous native Wi-Fi completion. |
 | M | Runtime | `app/src/main/java/com/swp81x/nrsuite/MainViewModelWpsPixieLive.kt` | Handle native Reaver/Pixiewps results and keep delayed cleanup on its owner session. |
 | A | Runtime | `app/src/main/java/com/swp81x/nrsuite/PhoneHardwareActivity.kt` | Permission-aware foreground Android Wi-Fi/BLE/NFC reader activity. |
@@ -117,6 +125,7 @@ There are 90 files in the runtime/review patch and 7 additional local build/revi
 | A | Runtime | `app/src/main/java/com/swp81x/nrsuite/core/hardware/NativeProcesses.kt` | API-24-compatible process liveness/deadlines and stderr draining that preserves binary stdout. |
 | A | Runtime | `app/src/main/java/com/swp81x/nrsuite/core/hardware/NativeRadioLease.kt` | Nonce-owned radio supervisor, app-death cleanup and verified selected-radio restoration. |
 | A | Runtime | `app/src/main/java/com/swp81x/nrsuite/core/hardware/NativeToolCommands.kt` | Validated and quoted arguments for fixed native/Kali helper commands. |
+| A | Runtime | `app/src/main/java/com/swp81x/nrsuite/core/hardware/NativeUsbBluetooth.kt` | Independent USB HCI/Nordic selection, attachment identity, supervised BLE discovery and Stop/close lifecycle. |
 | A | Runtime | `app/src/main/java/com/swp81x/nrsuite/core/hardware/NativeUsbHid.kt` | Run bounded keyboard reports through an existing configured HID endpoint; release keys on Stop. |
 | A | Runtime | `app/src/main/java/com/swp81x/nrsuite/core/hardware/NativeUsbMedia.kt` | Attach a private read-only image to an existing empty USB mass-storage LUN and restore it on eject. |
 | A | Runtime | `app/src/main/java/com/swp81x/nrsuite/core/hardware/NativeUsbWifiIdentity.kt` | Bounded/sanitized USB descriptor, manufacturer, product and VID:PID display. |
@@ -136,6 +145,7 @@ There are 90 files in the runtime/review patch and 7 additional local build/revi
 | A | Runtime | `app/src/main/java/com/swp81x/nrsuite/ui/NativeFilesScreen.kt` | Android file-picker grants, folder navigation and operations on granted documents. |
 | A | Runtime | `app/src/main/java/com/swp81x/nrsuite/ui/NativeUsbHidScreen.kt` | Phone USB keyboard/script controls and configured-gadget prerequisite messages. |
 | M | Runtime | `app/src/main/java/com/swp81x/nrsuite/ui/RfidScreen.kt` | Android NFC labels and native capability presentation. |
+| M | Runtime | `app/src/main/java/com/swp81x/nrsuite/ui/TrackerDetectorScreen.kt` | Describe discovery without claiming active scanning when the selected USB source is passive. |
 | M | Runtime | `app/src/main/java/com/swp81x/nrsuite/ui/WpsPixieLiveScreen.kt` | Show received AP totals and filtered Found counts with an explicit show-all action. |
 | M | Runtime | `app/src/main/java/com/swp81x/nrsuite/ui/components/ModuleCard.kt` | Allow native availability/setup reasons to display on module cards. |
 | A | Runtime | `app/src/test/java/com/swp81x/nrsuite/core/hardware/NativeCommandCancellationTest.kt` | Unit regressions for NativeCommandCancellation. |
@@ -144,6 +154,7 @@ There are 90 files in the runtime/review patch and 7 additional local build/revi
 | A | Runtime | `app/src/test/java/com/swp81x/nrsuite/core/hardware/NativeMonitorFramesTest.kt` | Unit regressions for NativeMonitorFrames. |
 | A | Runtime | `app/src/test/java/com/swp81x/nrsuite/core/hardware/NativeProcessesTest.kt` | Unit regressions for NativeProcesses. |
 | A | Runtime | `app/src/test/java/com/swp81x/nrsuite/core/hardware/NativeToolCommandsTest.kt` | Unit regressions for NativeToolCommands. |
+| A | Runtime | `app/src/test/java/com/swp81x/nrsuite/core/hardware/NativeUsbBluetoothSelectionTest.kt` | Unit regressions for NativeUsbBluetoothSelection. |
 | A | Runtime | `app/src/test/java/com/swp81x/nrsuite/core/hardware/NativeUsbWifiIdentityTest.kt` | Unit regressions for NativeUsbWifiIdentity. |
 | A | Runtime | `app/src/test/java/com/swp81x/nrsuite/core/hardware/NativeWifiAdapterTest.kt` | Unit regressions for NativeWifiAdapter. |
 | A | Runtime | `app/src/test/java/com/swp81x/nrsuite/core/hardware/NativeWifiChannelsTest.kt` | Unit regressions for NativeWifiChannels. |
@@ -155,8 +166,9 @@ There are 90 files in the runtime/review patch and 7 additional local build/revi
 | A | Runtime | `docs/NATIVE-PHONE-MODE.md` | Native capability matrix, prerequisites and historical acceptance boundaries. |
 | A | Local | `docs/NATIVE-PORT-1.0.1.md` | Local build, original-key signing and release-port instructions. |
 | A | Local | `docs/PR-NATIVE-HARDWARE.md` | Reviewable PR title/body using the repository template and verified test limits. |
+| A | Runtime | `docs/USB-BLUETOOTH.md` | USB HCI/Nordic Sniffer protocols, selection, capability boundaries and ownership/cleanup. |
 | A | Runtime | `docs/USB-WIFI.md` | USB adapter detection, identity pinning, restoration and dated prior-device results. |
-| A | Local | `porting/inspect_apk.py` | Validate packaged native classes and Compose outgoing-register limit. |
+| A | Local | `porting/inspect_apk.py` | Validate packaged native classes, exact USB helper payload, absence of Python cache files and Compose outgoing-register limit. |
 | A | Local | `porting/package_patch.py` | Regenerate allowlisted patch bundles, file hashes and complete change inventory. |
 | A | Local | `porting/unsigned-preview.init.gradle` | Clear default debug signing before AGP creates variants. |
 | A | Local | `porting/verify_patch_replay.py` | Apply both bundles to pristine alternate Git indexes and compare every file hash/mode. |
@@ -165,8 +177,11 @@ There are 90 files in the runtime/review patch and 7 additional local build/revi
 | A | Runtime | `test-artifacts/native-hardware-chooser.png` | Installed preview hardware chooser, with no network or peer observations. |
 | A | Runtime | `test-artifacts/native-phone-readers.png` | Independent Android Wi-Fi/BLE/NFC reader reached through the no-root choice. |
 | A | Runtime | `test-artifacts/native-phone-root.png` | Installed phone-root home status, with no network or peer observations. |
+| A | Runtime | `test-artifacts/native-usb-bluetooth-status.png` | Connected USB Bluetooth adapter status with no discovered peer observations. |
+| A | Runtime | `test-artifacts/usb-bluetooth-1.0.1-validation.json` | Sanitized measured USB Bluetooth helper/app device coverage and limitations. |
 | A | Runtime | `tools/native-tests/test_native_portal.py` | Loopback portal-serving and configuration-injection regression fixtures. |
 | A | Runtime | `tools/native-tests/test_native_radio.py` | Offline native packet construction/validation fixtures. |
+| A | Runtime | `tools/native-tests/test_native_usb_bluetooth.py` | HCI/Nordic framing and metadata, physical identity, malformed input, ownership and cancellation fixtures. |
 | A | Runtime | `tools/native-tests/test_native_usb_hid.py` | Offline key-release, invalid-report and Stop fixtures. |
 | A | Runtime | `tools/native-tests/test_native_usb_media.py` | Offline owned-LUN restoration, replacement and owner-exit fixtures. |
 
@@ -182,7 +197,7 @@ The following is the current sanitized verification snapshot. Device counts, sig
 
 ```json
 {
-  "status": "local build and final rooted-phone acceptance passed; draft PR scope includes pending USB Bluetooth",
+  "status": "Final USB Bluetooth build and measured rooted-phone acceptance passed; remaining physical coverage is explicit",
   "validated_client_date": "2026-11-29",
   "upstream_tag": "v1.0.1",
   "base_commit": "146b66d5b62df13cf8f3aa26fecdfd664b6ca5fe",
@@ -190,26 +205,26 @@ The following is the current sanitized verification snapshot. Device counts, sig
   "preview_package": "com.swp81x.nrsuite.nativepreview",
   "preview_version": "1.0.1+native-preview",
   "version_code": 17,
-  "apk_sha256": "527fa80f8a3379fa27827b39cbfdeb29bf305d6dbf9ce1774979e0b564b2bcdc",
+  "apk_sha256": "27ed69910699bf09240ec09f4077aa27a263f00fda7119612cb8eb3ad5e8e633",
   "certificate_sha256": "b8651b4b8556d0f515d93be8009d345e33e7a8a24911824fd1c46c49d8b92a44",
   "signed_payload_matches_current_build": true,
   "build": {
     "assemble_debug": true,
     "assemble_android_test": true,
     "unit_tests": {
-      "tests": 262,
+      "tests": 266,
       "failures": 0,
       "errors": 0,
       "skipped": 0
+    },
+    "offline_helper_tests": {
+      "tests": 29,
+      "failed": 0
     },
     "lint": {
       "errors": 0,
       "warnings": 130,
       "hints": 18
-    },
-    "offline_helper_tests": {
-      "tests": 12,
-      "failed": 0
     }
   },
   "physical_phone": {
@@ -217,20 +232,21 @@ The following is the current sanitized verification snapshot. Device counts, sig
     "android": 15,
     "kernel": "4.9.337+",
     "device_tests": {
-      "tests": 11,
+      "tests": 14,
       "failed": 0,
-      "skipped": 0
+      "skipped": 0,
+      "count_basis": "Unique tests on this exact APK across USB and core regression runs"
     },
     "passive_wps": {
-      "observed_ap_count": 48,
-      "found_model_count": 48,
-      "eligible_wps_count": 16,
+      "observed_ap_count": 57,
+      "found_model_count": 57,
+      "eligible_wps_count": 23,
       "all_observed_rows_reached_found_model": true,
       "active_wps_attempt_started": false
     },
     "native_bluetooth": {
       "scan_started": true,
-      "advertisement_events": 99,
+      "advertisement_events": 112,
       "scan_stopped": true,
       "callbacks_stopped": true,
       "gatt_or_hid_peer_input_tested": false
@@ -241,8 +257,8 @@ The following is the current sanitized verification snapshot. Device counts, sig
       "root_status_shows_current_build": true,
       "same_release_update_banner_absent": true,
       "pixie_found_ui": {
-        "received": 49,
-        "shown": 16,
+        "received": 51,
+        "shown": 20,
         "network_rows_rendered": true,
         "active_wps_attempt_started": false
       }
@@ -252,7 +268,10 @@ The following is the current sanitized verification snapshot. Device counts, sig
       "preview_first_install_time_preserved": true,
       "installed_apk_matches_artifact": true,
       "official_package_unchanged": true,
+      "original_signer_retained": true,
+      "app_data_cleared_or_uninstalled": false,
       "wifi_enabled": true,
+      "android_bluetooth_enabled": true,
       "driver_con_mode": 0,
       "interfaces": [
         {
@@ -266,22 +285,41 @@ The following is the current sanitized verification snapshot. Device counts, sig
       ],
       "owned_helpers_remaining": {
         "native-radio.py": 0,
+        "native-usb-bluetooth.py": 0,
         "native-usb-hid.py": 0,
         "native-usb-media.sh": 0,
         "native-portal.py": 0,
         "tcpdump": 0,
         "reaver": 0,
         "pixiewps": 0
-      }
+      },
+      "screen_off_timeout_restored": true,
+      "stay_awake_setting_unchanged": true,
+      "wireless_debugging_restored_usb_only": true,
+      "usb_only_adb_property_verified_over_cable": true
+    },
+    "usb_bluetooth_visible_ui": {
+      "usb_choice_reachable": true,
+      "selected_adapter_displayed": true,
+      "visible_ble_devices": 19,
+      "visible_stop_returned_idle": true,
+      "same_release_banner_absent": true,
+      "app_death": {
+        "serial_reacquired_after_app_death": true,
+        "firmware": "4.1.1",
+        "advertising_frames_before_any_control": 0
+      },
+      "peer_input_or_injection_tested": false
     }
   },
   "apk_inspection": {
-    "required_native_classes": 9,
+    "required_native_classes": 12,
     "missing_classes": [],
+    "usb_bluetooth_helper_sha256": "15c68288f73955c187ec07e33946055be4e2e999e184dcbb35fee5d30626d804",
     "compose_methods": [
       {
         "name": "NRSuiteContent",
-        "registers": 349,
+        "registers": 348,
         "incoming": 3,
         "outgoing": 246
       }
@@ -293,15 +331,20 @@ The following is the current sanitized verification snapshot. Device counts, sig
     "differences_from_v1_0_1": []
   },
   "usb_bluetooth": {
-    "dedicated_backend_implemented": false,
-    "hardware_acceptance": false
+    "dedicated_backend_implemented": true,
+    "nordic_hardware_acceptance": true,
+    "generic_hci_hardware_acceptance": false,
+    "validation_report": "usb-bluetooth-1.0.1-validation.json"
   },
   "limits": [
-    "No USB Wi-Fi adapter attached for this new port; November 8 adapter acceptance is historical",
-    "Dedicated external USB Bluetooth backend and adapter selection pending",
-    "No separate physically non-rooted or API24 device acceptance",
-    "No physical ESP/NFC/owned GATT or HID peer/USB gadget host acceptance in this port",
-    "No active WPS attempt or directed radio transmission tested"
+    "Generic USB HCI protocol and ownership are covered by fixtures; no physical HCI dongle was attached",
+    "USB discovery supports passive legacy BLE advertisements; no Classic Bluetooth or extended/coded advertisements",
+    "No pairing, target connection, GATT writes, HID input, advertising or packet injection through this USB backend",
+    "Unknown serial, Nordic DFU and WHAD/ButteRFly firmware are not treated as Nordic Sniffer UART",
+    "Physical hot-unplug was not tested; removal and replacement rejection have synthetic coverage",
+    "No USB Wi-Fi adapter attached for this exact build; older AWUS036ACH acceptance is historical",
+    "No separate physical non-rooted/API24 phone, physical ESP/NFC tag, owned GATT/HID peer or configured gadget host acceptance",
+    "Active WPS attempts, directed Wi-Fi transmission and BLE packet injection were not tested"
   ]
 }
 ```
@@ -325,4 +368,4 @@ Preserve the existing preview package and original signing key for an in-place p
 
 The runtime patch includes code, tests, public guides and sanitized validation evidence. The full local patch adds the owner-specific signing and packaging helpers. Neither bundle includes exact chat transcripts, private application data, captures, keystores or passwords.
 
-The local PR draft follows the repository template. CONTRIBUTING.md asks for a develop-based feature branch, but the public remote publishes main as its default and had no develop head when checked. Main matched the pinned release commit during preparation. Use a feature branch targeting main and document the stale-template exception; recheck the remote base before publishing. Physical ESP, live USB adapter and other outstanding hardware coverage must be described accurately.
+The local PR draft follows the repository template. CONTRIBUTING.md asks for a develop-based feature branch, but the public remote publishes main as its default and had no develop head when checked. Main matched the pinned release commit during preparation. Use a feature branch targeting main and document the stale-template exception; recheck the remote base before publishing. Physical ESP, generic USB HCI, current-build USB Wi-Fi and other outstanding hardware coverage must be described accurately.

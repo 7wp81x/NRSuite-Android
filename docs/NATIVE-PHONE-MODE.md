@@ -4,7 +4,7 @@ This contribution ports the native phone backend to NRSuite Android 1.0.1. Choos
 
 Choose **Use phone > Phone readers (no root)** for Android Wi-Fi discovery, BLE advertisements and foreground NFC tag identifiers/technologies. This opens the independent Android reader screen without starting a root phone session. Android permission, Location, radio and scan-throttling rules apply on rooted and non-rooted phones. Advanced monitor/capture/WPS operations and the selected USB Wi-Fi backend still require root and their driver/tool prerequisites.
 
-Bluetooth currently uses Android's selected built-in adapter through BluetoothManager. There is no dedicated external USB Bluetooth adapter backend, enumeration or adapter selection. USB Bluetooth is pending in the draft PR scope and is not a verified capability of this contribution.
+The Use USB Bluetooth choice selects passive BLE discovery through a USB HCI adapter or a Nordic Sniffer USB serial dongle. The physical attachment is pinned and the reported adapter is displayed; Android Bluetooth remains separate. GATT and Classic HID use Phone Bluetooth and do not fall back to that adapter when USB discovery is selected. See [USB Bluetooth](USB-BLUETOOTH.md) for firmware support, cleanup and validation boundaries.
 
 The phone session uses `NativePhoneTransport`. USB devices continue to use the existing ESP transports, frame codec and command builders. A phone command never falls back to an ESP device. Native-only controllers use the originating phone session for asynchronous cleanup.
 
@@ -50,7 +50,7 @@ The native keyboard uses a US layout. Supported script commands are STRING, STRI
 
 ## Current validation
 
-The 1.0.1 discovery build passed 262 unit tests and 11 physical OnePlus 6T instrumentation tests. Passive Pixie discovery delivered 48 observed APs into the Found model, including 16 eligible WPS targets. Native BLE scanning produced advertisements and stopped its callbacks. The final installed preview also passed direct no-root entry and current root-status checks. A separate visible Pixie scan rendered 49 APs and 16 eligible targets. See [the sanitized report](../test-artifacts/native-hardware-1.0.1-validation.json) for the exact APK and verification boundaries.
+The 1.0.1 USB Bluetooth build passes 266 unit tests and 29 offline helper tests, with zero lint errors. Real OnePlus 6T and Nordic Sniffer 1915:522a acceptance covers repeated passive USB scans, Stop/reopen, hardware switching and app-death cleanup. The visible USB scanner showed 19 BLE entries. Built-in Bluetooth scan/Stop and session-isolation regressions also passed on this APK. See [the overall sanitized report](../test-artifacts/native-hardware-1.0.1-validation.json) and [USB Bluetooth report](../test-artifacts/usb-bluetooth-1.0.1-validation.json) for exact APK hashes, current Pixie Found coverage and remaining checks. Historical UI and adapter results are identified separately.
 
 ## Historical validation, 3.2.0 preview
 

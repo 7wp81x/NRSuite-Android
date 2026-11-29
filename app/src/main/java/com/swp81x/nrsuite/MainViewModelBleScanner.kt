@@ -57,7 +57,7 @@ internal fun MainViewModel.startBleScanImpl(active: Boolean, owner: BleScanOwner
             _bleScanRunning.value = true
             _bleScanStopping.value = false
             updateForegroundService()
-            appendLog(if (_phoneMode.value) "Phone BLE discovery started using Android scan policy." else "BLE scan started from ${owner.label} (${if (active) "active" else "passive"} mode).")
+            appendLog(if(response.optString("source")=="usb") "USB Bluetooth passive discovery started. Scans stop after five minutes." else if (_phoneMode.value) "Phone BLE discovery started using Android scan policy." else "BLE scan started from ${owner.label} (${if (active) "active" else "passive"} mode).")
             addHistory(owner.moduleId, "BLE scan started", HistoryLevel.SUCCESS)
         } else {
             _bleScanRunning.value = false

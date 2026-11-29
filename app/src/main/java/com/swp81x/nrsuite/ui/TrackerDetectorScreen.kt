@@ -140,7 +140,7 @@ fun TrackerDetectorScreen(
             title = { Text("Start tracker detection?") },
             text = {
                 Text(
-                    "This starts an active BLE scan and watches for Find My / AirTag-style " +
+                    "This starts BLE discovery and watches for Find My / AirTag-style " +
                         "advertisement payloads. Use only where authorized."
                 )
             },
