@@ -82,6 +82,7 @@ fun BleScannerScreen(
     onStart: () -> Unit,
     onStop: () -> Unit,
     onClear: () -> Unit,
+    onInjection: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var configExpanded by remember { mutableStateOf(true) }
@@ -113,6 +114,13 @@ fun BleScannerScreen(
             )
 
             Spacer(Modifier.height(10.dp))
+
+            if (usbBluetooth) {
+                OutlinedButton(onClick = onInjection, enabled = !running && !starting && !stopping) {
+                    Text("BLE packet injection")
+                }
+                Spacer(Modifier.height(10.dp))
+            }
 
             BleScannerConfigCard(
                 expanded = configExpanded,

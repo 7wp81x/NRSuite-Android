@@ -74,13 +74,22 @@ class NativePhoneTransport(private val context: Context, private val usbWifi:Boo
         decoder.feed(data).filter { it.type == FrameType.COMMAND }.forEach { frame ->
             val request = JSONObject(frame.payloadAsString)
             val command=request.optString("cmd")
-            val stale=cancellation.ticket(command)
-            val executor=if(cancellation.onStop(command)) stopWorker else worker
+            val injectionOwner=if(command in setOf("BLE_INJECT_START","BLE_INJECT_STOP")) {
+                val args=request.optJSONObject("args") ?: JSONObject().also { request.put("args",it) }
+                if(command=="BLE_INJECT_START" && !args.has("native_job_id")) args.put("native_job_id",java.util.UUID.randomUUID().toString())
+                args.optString("native_job_id").takeIf { it.isNotBlank() }
+            } else null
+            val stale=cancellation.ticket(command,injectionOwner)
+            val executor=if(cancellation.onStop(command,injectionOwner)) stopWorker else worker
             executor.execute {
                 val response = try {
                     if(cancellation.isStart(command) && stale()) error("Native start cancelled by a later Stop") else dispatch(request,stale)
                 }
-                catch (e: Exception) { error(e.message ?: e.javaClass.simpleName) }
+                catch (e: Exception) {
+                    error(e.message ?: e.javaClass.simpleName).also {
+                        if(command=="BLE_INJECT_START") it.put("cleanup_confirmed",!externalBluetooth.injectionCleanupPending)
+                    }
+                }
                 emit(FrameType.RESPONSE, frame.id, response)
             }
         }
@@ -157,7 +166,11 @@ class NativePhoneTransport(private val context: Context, private val usbWifi:Boo
                 features += listOf("wifi", "wifi_2ghz")
                 if (if(usbWifi) NativeWifiChannels.available(wifiCapabilities,"5g").isNotEmpty() else context.getSystemService(android.net.wifi.WifiManager::class.java)?.is5GHzBandSupported == true) features += "wifi_5ghz"
             }
-            if(usbBluetooth) features += "ble_scan"
+            if(usbBluetooth) {
+                if(externalBluetooth.canScan) features += "ble_scan"
+                if(externalBluetooth.canInject) features += "ble_inject"
+                if(externalBluetooth.canInjectConnection) features += "ble_inject_connection"
+            }
             else if(context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) features += listOf("ble_scan", "ble_profile")
             if (monitorAvailable) features += listOf("sniff","client_detect","hidden_ap","deauth_detector","wps_attempt_detect")
             if (monitorAvailable && transmit.available) features += listOf("deauth","beacon","nrugochi")
@@ -174,12 +187,14 @@ class NativePhoneTransport(private val context: Context, private val usbWifi:Boo
                 .put("bluetooth_source",if(usbBluetooth) "usb" else "android")
                 .put("bluetooth_adapter",if(usbBluetooth) externalBluetooth.description else null)
                 .put("proto", 1).put("proto_minor", 2).put("uptime", SystemClock.elapsedRealtime())
-                .put("features", JSONArray(features)).put("ble_scanning", if(usbBluetooth) externalBluetooth.active else callback != null).put("sniffing", capture.active)
+                .put("features", JSONArray(features)).put("ble_scanning", if(usbBluetooth) externalBluetooth.scanning else callback != null)
+                .put("ble_injecting",usbBluetooth && externalBluetooth.injecting).put("sniffing", capture.active)
                 .put("native_unavailable", JSONObject().apply {
                     if(!apAvailable || !portal.available) put("portal",if(!apAvailable) "A native AP-capable Wi-Fi driver is required." else portal.unavailableReason)
                     put("evil_twin","The phone portal is available separately. Combined AP, monitor capture and injection needs a separately configured monitor adapter.")
                     if(!usbHid.available) { put("badusb",usbHid.unavailableReason);put("pin_bruteforce",usbHid.unavailableReason) }
                     if(usbBluetooth) put("ble_profile","USB Bluetooth supports passive discovery. GATT profiling uses Phone Bluetooth.")
+                    if(!usbBluetooth || !externalBluetooth.canInject) put("ble_inject",externalBluetooth.injectionUnavailable)
                     if(!hidAvailable) put("ble",if(usbBluetooth) "USB Bluetooth supports passive discovery. HID uses Phone Bluetooth." else "Android Bluetooth HID profile is unavailable. Enable Bluetooth, grant Nearby devices, then reconnect Phone mode.")
                     if(!transmit.available || !monitorAvailable) {
                         val reason=if(!monitorAvailable) "Native transmission needs a monitor-capable Wi-Fi driver." else transmit.unavailableReason
@@ -236,6 +251,15 @@ class NativePhoneTransport(private val context: Context, private val usbWifi:Boo
         "BEACON_STATUS" -> transmit.beaconStatus()
         "BLE_SCAN_START" -> startBle(cancelled)
         "BLE_SCAN_STOP" -> { stopBle(); ok() }
+        "BLE_INJECT_START" -> {
+            check(usbBluetooth) { "Select USB Bluetooth with WHAD/ButteRFly firmware for packet injection" }
+            externalBluetooth.inject(request.optJSONObject("args") ?: JSONObject(),cancelled)
+        }
+        "BLE_INJECT_STOP" -> {
+            check(usbBluetooth) { "USB Bluetooth packet injection is not selected" }
+            externalBluetooth.stopInjection(request.optJSONObject("args")?.optString("native_job_id")?.takeIf { it.isNotBlank() })
+            ok()
+        }
         "STOP_ALL" -> { stopTools(); ok() }
         "BLE_PROFILE_START" -> if(usbBluetooth) error("USB Bluetooth supports passive discovery. Choose Phone Bluetooth for GATT profiling.") else { gatt!!.start(request.optJSONObject("args")?.optString("address") ?: "",cancelled); ok() }
         "BLE_PROFILE_STOP" -> { gatt?.stop(); ok() }

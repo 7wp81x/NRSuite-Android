@@ -1342,6 +1342,11 @@ class MainViewModel(internal val app: Application) {
         scope.launch { local.sendCommand("PHONE_USB_STOP",timeoutMs=6000) }
     }
     internal val _phoneMode = MutableStateFlow(false)
+    internal val _bleInjection = MutableStateFlow(BleInjectionState())
+    val bleInjection = _bleInjection.asStateFlow()
+    internal var bleInjectionJobId: String? = null
+    fun startBleInjection(request: com.swp81x.nrsuite.core.hardware.NativeBleInjectionRequest) = this.startBleInjectionImpl(request)
+    fun stopBleInjection() = this.stopBleInjectionImpl()
     val phoneMode = _phoneMode.asStateFlow()
     internal var phoneSession: NrSession? = null
     internal var phoneObservers: List<Job> = emptyList()
@@ -2180,6 +2185,8 @@ class MainViewModel(internal val app: Application) {
     ) = this.startFirmwareFlashImpl(targetChip, skipReset, eraseBeforeFlash)
 
     internal fun stopActiveOperations() {
+        bleInjectionJobId = null
+        _bleInjection.value = BleInjectionState()
         portalPcapJob?.cancel()
         portalPcapJob = null
         finalizePortalCaptureImpl(export = true)
@@ -2683,6 +2690,7 @@ class MainViewModel(internal val app: Application) {
     fun resetNrugochiStats() = this.resetNrugochiStatsImpl()
 
     internal fun activeRadioLabel(includeBle: Boolean = true): String? {
+        if (includeBle && _bleInjection.value.busy) return "BLE packet injection"
         // BLE HID PIN Bruteforce is hidden/experimental. Do not let stale
         // persisted state from the hidden module block unrelated Wi-Fi
         // modules. Its SDK/state is retained for future reuse only.
@@ -2740,6 +2748,7 @@ class MainViewModel(internal val app: Application) {
     internal fun updateForegroundService() {
         val context = app
         val activeText = when {
+            _bleInjection.value.busy -> "BLE packet injection active"
             _firmwareFlashing.value ->
                 "Firmware flash active · ${_firmwareFlashProgress.value.coerceIn(0, 100)}%"
             autoHandshake.uiState.value.running &&
@@ -3206,6 +3215,7 @@ class MainViewModel(internal val app: Application) {
                             updateForegroundService()
                         }
                         "ble_device" -> this@MainViewModel.recordBleDeviceEvent(event)
+                        "ble_inject_progress", "ble_inject_stopped" -> if(fingerprint=="phone-local") this@MainViewModel.recordBleInjectionEvent(event)
                         "ble_profile" -> this@MainViewModel.recordBleProfileEvent(event)
                         "ble_service" -> this@MainViewModel.recordBleServiceEvent(event)
                         "ble_characteristic" -> this@MainViewModel.recordBleCharacteristicEvent(event)

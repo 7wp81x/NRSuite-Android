@@ -1165,6 +1165,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     val activeTitle = when {
         irRemoteDetailVisible -> "IR Remote Details"
         activeModuleId == "wifi_config" -> "WiFi config"
+        activeModuleId == "native_ble_injection" -> "BLE packet injection"
         activeModuleId == "firmware" -> "Flasher"
         activeModuleId == "wpa_cracker" -> "WPA Cracker"
         activeModuleId == "pcap22000" -> "PCAP to .hs22000"
@@ -2355,6 +2356,10 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 )
             }
 
+            activeModuleId == "native_ble_injection" -> {
+                NativeBleInjectionScreen(viewModel)
+            }
+
             activeModuleId == "ble_scanner" -> {
                 BleScannerScreen(
                     phoneBackend = phoneMode,
@@ -2369,6 +2374,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     onStart = { viewModel.startBleScan(bleScanActive, BleScanOwner.SCANNER) },
                     onStop = { viewModel.stopBleScan(BleScanOwner.SCANNER) },
                     onClear = viewModel::clearBleScan,
+                    onInjection = { activeModuleId = "native_ble_injection" },
                     modifier = Modifier,
                 )
             }

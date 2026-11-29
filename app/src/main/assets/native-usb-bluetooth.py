@@ -1,4 +1,4 @@
-"""Owned passive USB BLE discovery through Linux HCI or Nordic Sniffer UART."""
+"""Owned USB BLE discovery and capability-gated WHAD packet injection."""
 import base64
 import ctypes
 import errno
@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import select
+import signal
 import socket
 import stat
 import struct
@@ -94,18 +95,20 @@ def nordic_controllers(sysfs=Path("/sys/class/tty"), devices=Path("/sys/devices"
                     continue
                 vendor = (ancestor / "idVendor").read_text().strip().lower()
                 product = (ancestor / "idProduct").read_text().strip().lower()
-                # This identifies the observed Nordic Sniffer firmware, not every nRF52 board.
-                if (vendor, product) != ("1915", "522a"):
-                    break
                 description = clean((ancestor / "product").read_text(errors="replace"))
-                if "sniffer" not in description.lower():
+                if (vendor, product) == ("1915", "522a") and "sniffer" in description.lower():
+                    backend = "nordic_sniffer"
+                elif ((vendor, product) == ("c0ff", "eeee") and description == "ButteRFly dongle"
+                      and (ancestor / "manufacturer").read_text().strip() == "WHAD"):
+                    backend = "whad"
+                else:
                     break
                 bus = int((ancestor / "busnum").read_text())
                 address = int((ancestor / "devnum").read_text())
                 identity = [entry.name, str(node), node.stat().st_ino, str(ancestor),
                             ancestor.stat().st_ino, vendor, product, bus, address]
                 token = hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
-                rows.append({"backend": "nordic_sniffer", "interface": entry.name, "token": token,
+                rows.append({"backend": backend, "interface": entry.name, "token": token,
                              "vendor": vendor, "product": product,
                              "description": f"{description} · {vendor}:{product} · {entry.name}"})
                 break
@@ -120,7 +123,7 @@ def controllers():
 
 def select_controller(rows):
     if not rows:
-        raise RuntimeError("No supported USB Bluetooth adapter found. Connect a kernel HCI adapter or Nordic Sniffer 1915:522a.")
+        raise RuntimeError("No supported USB Bluetooth adapter found. Connect USB HCI, Nordic Sniffer or WHAD ButteRFly firmware.")
     if len(rows) != 1:
         raise RuntimeError("Multiple USB Bluetooth controllers found. Leave only the intended adapter connected.")
     return rows[0]
@@ -365,6 +368,423 @@ class Nordic:
             os.close(self.fd)
 
 
+WHAD_BLE = 0x03000000
+
+
+def pb_varint(value):
+    if not isinstance(value, int) or not 0 <= value < 1 << 64:
+        raise ValueError("Invalid WHAD integer")
+    result = bytearray()
+    while value > 127:
+        result.append((value & 127) | 128)
+        value >>= 7
+    return bytes(result) + bytes((value,))
+
+
+def pb_read_varint(data, offset):
+    value = 0
+    for index in range(10):
+        if offset >= len(data):
+            raise ValueError("Truncated WHAD integer")
+        byte = data[offset]
+        offset += 1
+        if index == 9 and byte > 1:
+            raise ValueError("Oversized WHAD integer")
+        value |= (byte & 127) << (index * 7)
+        if not byte & 128:
+            return value, offset
+    raise ValueError("Invalid WHAD integer")
+
+
+def pb_int(field, value):
+    return pb_varint(field << 3) + pb_varint(value)
+
+
+def pb_bytes(field, value):
+    return pb_varint((field << 3) | 2) + pb_varint(len(value)) + value
+
+
+def pb_fields(data):
+    if len(data) > 4096:
+        raise ValueError("WHAD message exceeds its bound")
+    result = {}
+    offset = count = 0
+    while offset < len(data):
+        tag, offset = pb_read_varint(data, offset)
+        field, wire = tag >> 3, tag & 7
+        count += 1
+        if not field or count > 128:
+            raise ValueError("Invalid WHAD fields")
+        if wire == 0:
+            value, offset = pb_read_varint(data, offset)
+        elif wire in (1, 2, 5):
+            if wire == 2:
+                size, offset = pb_read_varint(data, offset)
+            else:
+                size = 8 if wire == 1 else 4
+            if size > 4096 or offset + size > len(data):
+                raise ValueError("Truncated WHAD field")
+            value = data[offset:offset + size]
+            offset += size
+        else:
+            raise ValueError("Unsupported WHAD wire type")
+        result.setdefault(field, []).append(value)
+    return result
+
+
+def pb_value(fields, field, default=0):
+    values = fields.get(field, [])
+    if len(values) > 1:
+        raise ValueError("Duplicate WHAD scalar")
+    value = values[0] if values else default
+    if not isinstance(value, type(default)):
+        raise ValueError("Unexpected WHAD field type")
+    return value
+
+
+def whad_message(domain, kind, payload=b""):
+    return pb_bytes(domain, pb_bytes(kind, payload))
+
+
+def whad_decode(packet):
+    outer = pb_fields(packet)
+    if len(outer) != 1:
+        raise ValueError("Invalid WHAD envelope")
+    domain = next(iter(outer))
+    inner = pb_fields(pb_value(outer, domain, b""))
+    if len(inner) != 1:
+        raise ValueError("Invalid WHAD message envelope")
+    kind = next(iter(inner))
+    return domain, kind, pb_value(inner, kind, b"")
+
+
+class WhadFrames:
+    def __init__(self):
+        self.buffer = bytearray()
+
+    def feed(self, data):
+        self.buffer.extend(data)
+        if len(self.buffer) > 8192:
+            self.buffer = self.buffer[-8192:]
+        result = []
+        while len(self.buffer) >= 4:
+            if self.buffer[:2] != b"\xac\xbe":
+                del self.buffer[0]
+                continue
+            size = int.from_bytes(self.buffer[2:4], "little")
+            if not 1 <= size <= 4096:
+                del self.buffer[0]
+                continue
+            if len(self.buffer) < size + 4:
+                break
+            result.append(bytes(self.buffer[4:size + 4]))
+            del self.buffer[:size + 4]
+        return result
+
+
+class Whad(Nordic):
+    """Small WHAD v1 UART client. No reset, speed change or firmware update command."""
+    def __init__(self, interface):
+        super().__init__(interface)
+        self.decoder = WhadFrames()
+        self.pending = []
+        self.guard = lambda: None
+        self.radio_owned = False
+        self.cleanup_confirmed = True
+        try:
+            self.speed(115200)
+            settings = termios.tcgetattr(self.fd)
+            settings[2] &= ~termios.CRTSCTS
+            termios.tcsetattr(self.fd, termios.TCSANOW, settings)
+            termios.tcflush(self.fd, termios.TCIFLUSH)
+        except BaseException:
+            self.close()
+            raise
+
+    def send_message(self, domain, kind, payload=b"", cancelled=lambda: False):
+        self.guard()
+        if cancelled():
+            raise Stopped()
+        message = whad_message(domain, kind, payload)
+        pending = b"\xac\xbe" + struct.pack("<H", len(message)) + message
+        deadline = time.monotonic() + 1
+        while pending:
+            if cancelled():
+                raise Stopped()
+            if time.monotonic() >= deadline:
+                raise RuntimeError("WHAD USB write timed out")
+            if select.select([], [self.fd], [], 0.1)[1]:
+                try:
+                    pending = pending[os.write(self.fd, pending):]
+                except BlockingIOError:
+                    pass
+
+    def messages(self):
+        result = []
+        for packet in self.read(0.1):
+            try:
+                result.append(whad_decode(packet))
+            except ValueError:
+                continue
+        return result
+
+    def query(self, domain, kind, payload=b"", expected=(1, 2), cancelled=lambda: False, timeout=1.5):
+        self.send_message(domain, kind, payload, cancelled)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self.guard()
+            if cancelled():
+                raise Stopped()
+            answer = None
+            for message in self.messages():
+                if message[:2] == expected and answer is None:
+                    answer = message[2]
+                elif message[0] == 1:
+                    fields = pb_fields(message[2])
+                    code = pb_value(fields, 1) if message[1] == 2 else None
+                    if code not in (None, 0):
+                        raise RuntimeError(f"WHAD rejected command {domain}:{kind}, status {code}")
+                elif message[0] == 3 and message[1] in (27, 30, 31, 32):
+                    self.pending.append(message)
+                    self.pending = self.pending[-64:]
+            if answer is not None:
+                return answer
+        raise RuntimeError(f"WHAD command {domain}:{kind} timed out")
+
+    def command(self, kind, payload=b"", cancelled=lambda: False):
+        response = self.query(3, kind, payload, cancelled=cancelled)
+        code = pb_value(pb_fields(response), 1)
+        if code:
+            raise RuntimeError(f"WHAD rejected BLE command {kind}, status {code}")
+
+    def capabilities(self, cancelled=lambda: False):
+        info = pb_fields(self.query(2, 3, pb_int(1, 0x0100), (2, 4), cancelled))
+        if pb_value(info, 1) != 1 or pb_value(info, 3) > 0x0100:
+            raise RuntimeError("Unsupported WHAD device or protocol version")
+        domains = []
+        for value in info.get(10, []):
+            if isinstance(value, int):
+                domains.append(value)
+            else:
+                offset = 0
+                while offset < len(value):
+                    item, offset = pb_read_varint(value, offset)
+                    domains.append(item)
+        capability = next((v & 0xffffff for v in domains if v & 0xff000000 == WHAD_BLE), 0)
+        if not capability:
+            raise RuntimeError("WHAD firmware does not expose Bluetooth LE")
+        response = pb_fields(self.query(2, 5, pb_int(1, WHAD_BLE), (2, 6), cancelled))
+        if pb_value(response, 1) != WHAD_BLE:
+            raise RuntimeError("WHAD returned a different radio domain")
+        commands = pb_value(response, 2)
+        common = (1 << 18) | (1 << 19)
+        inject = bool(capability & 4 and not capability & 128 and commands & (common | (1 << 14)) == common | (1 << 14))
+        return {"ok": True, "firmware": ".".join(str(pb_value(info, field)) for field in (7, 8, 9)),
+                "can_scan": bool(capability & 2 and commands & (common | 2) == common | 2),
+                "can_inject": inject, "can_inject_connection": inject and bool(commands & (1 << 7))}
+
+    def stop_owned(self):
+        self.cleanup_confirmed = False
+        self.command(19)
+        self.cleanup_confirmed = True
+
+    def close(self):
+        if self.fd < 0:
+            return
+        try:
+            if self.radio_owned:
+                self.stop_owned()
+        finally:
+            if self.original is not None:
+                try:
+                    termios.tcsetattr(self.fd, termios.TCSANOW, self.original)
+                except OSError:
+                    pass
+            os.close(self.fd)
+            self.fd = -1
+
+
+def injection_request(request):
+    mode = request.get("mode", "advertising")
+    if mode not in ("advertising", "peripheral", "central"):
+        raise ValueError("Choose advertising or a selected connection direction")
+    text = re.sub(r"\s", "", str(request.get("pdu", "")))
+    if not re.fullmatch(r"[0-9a-fA-F]{4,78}", text) or len(text) % 2:
+        raise ValueError("Supply a complete legacy BLE PDU as hexadecimal bytes")
+    pdu = bytes.fromhex(text)
+    if pdu[1] != len(pdu) - 2:
+        raise ValueError("The PDU length byte must match its payload")
+    count, interval = request.get("count", 1), request.get("interval_ms", 1000)
+    if type(count) is not int or type(interval) is not int or not 1 <= count <= 20 or not 100 <= interval <= 1000:
+        raise ValueError("Injection is limited to 1-20 packets, spaced 100-1000 ms apart")
+    result = {"mode": mode, "pdu": pdu, "count": count, "interval_ms": interval}
+    if mode == "advertising":
+        channel = request.get("channel", 37)
+        if type(channel) is not int or channel not in (37, 38, 39):
+            raise ValueError("Legacy advertisements use channel 37, 38 or 39")
+        kind = pdu[0] & 15
+        if kind not in (0, 1, 2, 4, 6) or not 6 <= pdu[1] <= 37 or kind == 1 and pdu[1] != 12:
+            raise ValueError("Supply a legacy advertising PDU with its advertiser address")
+        result.update(channel=channel, access_address=0x8e89bed6, direction=0)
+    else:
+        if len(pdu) > 29 or pdu[0] & 3 == 0 or pdu[0] & 0xe0:
+            raise ValueError("Connection injection accepts a legacy data/control PDU up to 27 payload bytes")
+        for field, length in (("access_address", 8), ("crc_init", 6), ("channel_map", 10)):
+            value = str(request.get(field, ""))
+            if not re.fullmatch(r"[0-9a-fA-F]{" + str(length) + "}", value):
+                raise ValueError("Supply the selected test connection's " + field.replace("_", " "))
+            result[field] = int(value, 16)
+        if result["access_address"] in (0, 0xffffffff, 0x8e89bed6):
+            raise ValueError("Supply a data connection access address")
+        channel_map = result["channel_map"]
+        if channel_map >> 37 or bin(channel_map).count("1") < 2:
+            raise ValueError("The channel map must contain at least two of the 37 data channels")
+        hop, interval_units = request.get("hop_increment"), request.get("hop_interval")
+        if type(hop) is not int or type(interval_units) is not int or not 5 <= hop <= 16 or not 6 <= interval_units <= 3200:
+            raise ValueError("Connection hop increment is 5-16; interval is 6-3200 units of 1.25 ms")
+        result.update(hop_increment=hop, hop_interval=interval_units,
+                      direction=3 if mode == "peripheral" else 4, channel=0)
+    return result
+
+
+def whad_wait(serial, kind, access_address, cancelled, timeout):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        serial.guard()
+        if cancelled():
+            raise Stopped()
+        messages = serial.pending
+        serial.pending = []
+        messages += serial.messages()
+        for domain, actual, payload in messages:
+            if domain != 3:
+                continue
+            fields = pb_fields(payload)
+            if actual == 32 and pb_value(fields, 1) == access_address:
+                raise RuntimeError("The selected BLE connection lost synchronization")
+            address_field = 1 if actual == 27 else 2
+            if actual == kind and pb_value(fields, address_field) == access_address:
+                return fields
+    raise RuntimeError("WHAD synchronization or injection report timed out")
+
+
+def parse_whad_advertising(payload):
+    fields = pb_fields(payload)
+    if pb_value(fields, 2) not in (37, 38, 39) or pb_value(fields, 7) != 0x8e89bed6:
+        return []
+    if 6 in fields and not pb_value(fields, 6):
+        return []
+    pdu = pb_value(fields, 8, b"")
+    if len(pdu) < 8 or pdu[1] != len(pdu) - 2 or pdu[0] & 15 not in (0, 1, 2, 4, 6) or pdu[1] > 37:
+        return []
+    kind = pdu[0] & 15
+    if kind == 1 and pdu[1] != 12:
+        return []
+    rssi = pb_value(fields, 3, 0) & 0xffffffff
+    if rssi & 0x80000000:
+        rssi -= 1 << 32
+    return [{"type": "ble_device", "address": ":".join(f"{b:02X}" for b in pdu[2:8][::-1]),
+             "address_type": (pdu[0] >> 6) & 1, "connectable": kind in (0, 1), "rssi": max(-127, min(20, rssi)),
+             **advertising_data(b"" if kind == 1 else pdu[8:])}]
+
+
+def whad_operation(selected, operation, cancelled, emit, request=None, serial_factory=Whad,
+                   discover=None, lock_directory=Path("/tmp")):
+    if selected.get("backend") != "whad":
+        raise ValueError("BLE injection requires WHAD/ButteRFly firmware. Nordic Sniffer firmware is passive only.")
+    request = injection_request(request or {}) if operation == "inject" else None
+    discover = discover or controllers
+    lock = acquire_lock(selected["interface"], lock_directory)
+    serial = None
+    cleanup = True
+    try:
+        verify_controller(selected, discover)
+        if cancelled():
+            raise Stopped()
+        serial = serial_factory(selected["interface"])
+        serial.guard = lambda: verify_controller(selected, discover)
+        serial.guard()
+        capability = serial.capabilities(cancelled)
+        if operation == "capabilities":
+            return capability
+        if operation == "inject" and (not capability["can_inject"] or request["mode"] != "advertising" and not capability["can_inject_connection"]):
+            raise RuntimeError("The selected WHAD firmware does not advertise the required BLE injection commands")
+        if operation == "scan" and not capability["can_scan"]:
+            raise RuntimeError("The selected WHAD firmware does not advertise passive BLE scanning")
+        serial.radio_owned = True
+        serial.command(19, cancelled=cancelled)
+        serial.pending = []
+        if operation == "stop":
+            return {"ok": True, "cleanup_confirmed": True}
+        if operation == "scan":
+            serial.command(2, pb_int(2, 37) + pb_bytes(3, b"\xff" * 6), cancelled)
+            serial.command(18, cancelled=cancelled)
+            emit({"type": "usb_bluetooth_ready", "firmware": capability["firmware"]})
+            last = {}
+            while not cancelled():
+                serial.guard()
+                messages = serial.pending
+                serial.pending = []
+                messages += serial.messages()
+                for domain, kind, payload in messages:
+                    if (domain, kind) != (3, 30):
+                        continue
+                    for row in parse_whad_advertising(payload):
+                        key = (row["address"], row["address_type"])
+                        now = time.monotonic()
+                        if now - last.get(key, -1) < 1:
+                            continue
+                        if len(last) >= 1024 and key not in last:
+                            last.clear()
+                        last[key] = now
+                        emit(row)
+            return
+        if request["mode"] != "advertising":
+            payload = (pb_int(1, request["access_address"]) + pb_int(2, request["crc_init"])
+                       + pb_bytes(3, request["channel_map"].to_bytes(5, "little"))
+                       + pb_int(4, request["hop_interval"]) + pb_int(5, request["hop_increment"]))
+            serial.command(7, payload, cancelled)
+            serial.command(18, cancelled=cancelled)
+            emit({"type": "ble_inject_progress", "status": "synchronizing", "accepted": 0, "confirmed": 0})
+            whad_wait(serial, 27, request["access_address"], cancelled, 8)
+        emit({"type": "usb_bluetooth_ready", "mode": "inject", "firmware": capability["firmware"]})
+        accepted = confirmed = 0
+        for index in range(request["count"]):
+            if cancelled():
+                raise Stopped()
+            payload = (pb_int(1, request["direction"]) + pb_int(2, request["channel"])
+                       + pb_int(3, request["access_address"]) + pb_bytes(4, request["pdu"]))
+            serial.command(14, payload, cancelled)
+            accepted += 1
+            if request["mode"] != "advertising":
+                result = whad_wait(serial, 31, request["access_address"], cancelled, 3)
+                if pb_value(result, 1):
+                    confirmed += 1
+            emit({"type": "ble_inject_progress", "status": "running", "accepted": accepted, "confirmed": confirmed,
+                  "requested": request["count"], "over_air_delivery_verified": False})
+            if index + 1 < request["count"]:
+                until = time.monotonic() + request["interval_ms"] / 1000
+                while time.monotonic() < until:
+                    if cancelled():
+                        raise Stopped()
+                    time.sleep(0.02)
+    finally:
+        armed = serial is not None and serial.radio_owned
+        try:
+            if serial is not None:
+                try:
+                    serial.close()
+                except BaseException:
+                    cleanup = False
+                    raise
+        finally:
+            os.close(lock)
+            if operation == "inject":
+                emit({"type": "ble_inject_stopped", "cleanup_confirmed": cleanup,
+                      "msg": ("WHAD Stop acknowledged; serial released." if armed else "No injection was armed; serial released.")
+                      if cleanup else "WHAD Stop was not confirmed. Keep the adapter attached and retry Stop."})
+
+
 def passive_nordic(selected, cancelled, emit, serial_factory=Nordic, discover=None, lock_directory=Path("/tmp")):
     discover = discover or controllers
     lock = acquire_lock(selected["interface"], lock_directory)
@@ -483,47 +903,101 @@ def passive_scan(selected, cancelled, emit, hci_factory=Hci, discover=None, lock
             os.close(lock)
 
 
+def wait_for_injection_arm(cancelled):
+    """A spawned helper cannot transmit until its owner publishes and arms that run."""
+    data = b""
+    until = time.monotonic() + 5
+    while time.monotonic() < until:
+        if cancelled():
+            raise Stopped()
+        if select.select([sys.stdin], [], [], 0.1)[0]:
+            chunk = os.read(sys.stdin.fileno(), 32)
+            if not chunk:
+                raise Stopped()
+            data += chunk
+            if data == b"arm\n":
+                return
+            if b"\n" in data or len(data) > 16:
+                raise Stopped()
+    raise RuntimeError("BLE injection was not armed by its owning app")
+
+
 def main():
+    job_id = None
     def emit(value):
+        if job_id is not None:
+            value = {**value, "native_job_id": job_id}
         print(json.dumps(value, separators=(",", ":")), flush=True)
     if len(sys.argv) == 2 and sys.argv[1] == "inventory":
         emit({"ok": True, "controllers": controllers()})
         return
-    if len(sys.argv) != 3 or sys.argv[1] != "scan" or len(sys.argv[2]) > 8192:
-        raise ValueError("Expected USB Bluetooth inventory or scan configuration")
+    if len(sys.argv) != 3 or sys.argv[1] not in ("scan", "inject", "capabilities", "stop") or len(sys.argv[2]) > 8192:
+        raise ValueError("Expected USB Bluetooth operation and configuration")
+    operation = sys.argv[1]
     config = json.loads(base64.b64decode(sys.argv[2], validate=True))
+    if operation == "inject":
+        job_id = str(config.get("native_job_id", ""))
+        if not re.fullmatch(r"[0-9a-fA-F-]{36}", job_id):
+            raise ValueError("Invalid BLE injection owner")
     selected = config["controller"]
     if not re.fullmatch(r"(?:hci|ttyACM)[0-9]{1,5}", selected["interface"]) or not re.fullmatch(r"[0-9a-f]{64}", selected["token"]):
         raise ValueError("Invalid USB Bluetooth identity")
     if selected["backend"] == "hci":
         if selected["index"] != int(selected["interface"][3:]) or not 0 <= selected["index"] <= 65534:
             raise ValueError("Invalid USB Bluetooth index")
-    elif selected["backend"] != "nordic_sniffer" or not re.fullmatch(r"ttyACM[0-9]{1,5}", selected["interface"]):
+    elif selected["backend"] not in ("nordic_sniffer", "whad") or not re.fullmatch(r"ttyACM[0-9]{1,5}", selected["interface"]):
         raise ValueError("Unsupported USB Bluetooth firmware")
+    if operation in ("capabilities", "stop"):
+        result = whad_operation(selected, operation, lambda: False, emit)
+        emit(result)
+        return
+    if operation == "inject" and selected["backend"] != "whad":
+        raise ValueError("BLE injection requires WHAD/ButteRFly firmware. Nordic Sniffer firmware is passive only.")
     pid, start = int(config["pid"]), str(config["start"])
     if pid <= 1 or not re.fullmatch(r"[0-9]{1,24}", start):
         raise ValueError("Invalid USB Bluetooth owner")
     duration = int(config.get("duration_seconds", 300))
-    if not 1 <= duration <= 300:
-        raise ValueError("USB Bluetooth scans are limited to five minutes")
+    maximum = 30 if operation == "inject" else 300
+    if not 1 <= duration <= maximum:
+        raise ValueError(f"USB Bluetooth operation is limited to {maximum} seconds")
     deadline = time.monotonic() + duration
+    stopping = False
+    def interrupted(signum, frame):
+        nonlocal stopping
+        stopping = True
+    for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(signum, interrupted)
     def cancelled():
+        nonlocal stopping
         if time.monotonic() >= deadline or not owner_alive(pid, start):
-            return True
-        if select.select([sys.stdin], [], [], 0)[0]:
+            stopping = True
+        if not stopping and select.select([sys.stdin], [], [], 0)[0]:
             # Stop or EOF closes the owned session, including loss of the app's pipe.
             os.read(sys.stdin.fileno(), 4096)
-            return True
-        return False
+            stopping = True
+        return stopping
+    operation_started = False
     try:
-        if selected["backend"] == "hci":
+        if operation == "inject":
+            wait_for_injection_arm(lambda: stopping or time.monotonic() >= deadline or not owner_alive(pid, start))
+            if cancelled():
+                raise Stopped()
+            injection_request(config.get("request", {}))
+        if selected["backend"] == "whad":
+            operation_started = True
+            whad_operation(selected, operation, cancelled, emit, config.get("request"))
+        elif selected["backend"] == "hci":
             passive_scan(selected, cancelled, emit)
         else:
             passive_nordic(selected, cancelled, emit)
     except Stopped:
         pass
     finally:
-        emit({"type": "ble_scan_stopped", "msg": "USB Bluetooth scan stopped; the exclusive controller handle was closed."})
+        if operation == "inject" and not operation_started:
+            emit({"type": "ble_inject_stopped", "cleanup_confirmed": True,
+                  "msg": "No injection was armed; no radio control was sent."})
+        if operation == "scan":
+            emit({"type": "ble_scan_stopped", "msg": "USB Bluetooth scan stopped; the exclusive controller handle was closed."})
 
 
 if __name__ == "__main__":

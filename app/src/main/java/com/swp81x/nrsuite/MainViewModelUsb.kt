@@ -18,7 +18,7 @@ import org.json.JSONObject
 
 internal fun MainViewModel.refreshDevicesImpl() {
     val found = UsbSerialDeviceCatalog.list(usbManager).filterNot {
-        NativeUsbBluetoothSelection.isNordicSniffer(it.device.vendorId,it.device.productId)
+        NativeUsbBluetoothSelection.isDedicatedBluetooth(it.device.vendorId,it.device.productId)
     }
     _devices.value = found
     reconcileFirmwareFlashDeviceStateWithAttachedDevices()
@@ -121,9 +121,9 @@ private fun MainViewModel.reconcileFirmwareFlashDeviceStateWithAttachedDevices()
 }
 
 internal fun MainViewModel.onUsbDeviceAttachedImpl(device: UsbDevice?) {
-    if(device!=null && NativeUsbBluetoothSelection.isNordicSniffer(device.vendorId,device.productId)) {
+    if(device!=null && NativeUsbBluetoothSelection.isDedicatedBluetooth(device.vendorId,device.productId)) {
         refreshDevices()
-        appendLog("Nordic BLE sniffer attached. Choose Use phone and enable USB Bluetooth.",level=LogLevel.USB)
+        appendLog("USB BLE adapter attached. Choose Use phone and enable USB Bluetooth.",level=LogLevel.USB)
         return
     }
     if (deviceSessions.isEmpty() && _connectionState.value is ConnectionState.Failed) {
@@ -338,8 +338,8 @@ internal fun MainViewModel.switchActiveDeviceImpl(device: UsbDevice): Boolean {
 }
 
 internal fun MainViewModel.connectImpl(device: UsbDevice) {
-    if(NativeUsbBluetoothSelection.isNordicSniffer(device.vendorId,device.productId)) {
-        _toastMessage.value="This is a Nordic BLE sniffer. Choose Use phone and enable USB Bluetooth."
+    if(NativeUsbBluetoothSelection.isDedicatedBluetooth(device.vendorId,device.productId)) {
+        _toastMessage.value="This is a dedicated USB BLE adapter. Choose Use phone and enable USB Bluetooth."
         return
     }
     useUsbHardware()

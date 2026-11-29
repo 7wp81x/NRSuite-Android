@@ -630,4 +630,4 @@ NRSuite is a tool for security research and authorized red-team operations, inte
 
 ## Native phone and USB Wi-Fi preview
 
-The optional native preview adds root phone hardware, USB Wi-Fi and passive USB BLE backends alongside ESP operation. See the [capability and prerequisites guide](docs/NATIVE-PHONE-MODE.md), [USB Wi-Fi guide](docs/USB-WIFI.md), [USB Bluetooth guide](docs/USB-BLUETOOTH.md), and [exact source changelog and patch instructions](docs/NATIVE-HARDWARE-CHANGELOG.md).
+The optional native preview adds root phone hardware, USB Wi-Fi and passive USB BLE backends alongside ESP operation. See the [capability and prerequisites guide](docs/NATIVE-PHONE-MODE.md), [USB Wi-Fi guide](docs/USB-WIFI.md), [USB Bluetooth guide](docs/USB-BLUETOOTH.md) and [BLE packet injection](docs/BLE-INJECTION.md), and [exact source changelog and patch instructions](docs/NATIVE-HARDWARE-CHANGELOG.md).
