@@ -195,6 +195,45 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     val usbAttachPrompts by viewModel.usbAttachPrompts.collectAsState()
     val firmwareOnboardingDismissed by viewModel.firmwareOnboardingDismissed.collectAsState()
     val connectionState by viewModel.connectionState.collectAsState()
+    val phoneMode by viewModel.phoneMode.collectAsState()
+    var choosePhoneWifi by remember { mutableStateOf(false) }
+    var selectedUsbWifi by rememberSaveable { mutableStateOf(false) }
+    var selectedUsbBluetooth by rememberSaveable { mutableStateOf(false) }
+    val phonePermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        viewModel.usePhoneHardware(selectedUsbWifi,selectedUsbBluetooth)
+    }
+    if(choosePhoneWifi) AlertDialog(
+        onDismissRequest={choosePhoneWifi=false},
+        title={Text("Choose Wi-Fi hardware")},
+        text={Column {
+            Text("Phone Wi-Fi and USB Wi-Fi use root. USB Wi-Fi needs an OTG adapter supported by your phone kernel. Phone readers use Android Wi-Fi, BLE and NFC without root.")
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Checkbox(checked=selectedUsbBluetooth,onCheckedChange={selectedUsbBluetooth=it})
+                Text("Use USB Bluetooth")
+            }
+            Text("USB Bluetooth scans passively with a supported adapter. Phone Bluetooth provides GATT and HID profiles.")
+            for(usb in listOf(false,true)) TextButton(onClick={
+                selectedUsbWifi=usb;choosePhoneWifi=false
+                phonePermissions.launch(if(android.os.Build.VERSION.SDK_INT>=31) arrayOf(
+                    android.Manifest.permission.BLUETOOTH_SCAN,android.Manifest.permission.BLUETOOTH_CONNECT,android.Manifest.permission.BLUETOOTH_ADVERTISE,
+                    android.Manifest.permission.ACCESS_FINE_LOCATION,android.Manifest.permission.ACCESS_COARSE_LOCATION)
+                    else arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION,android.Manifest.permission.ACCESS_COARSE_LOCATION))
+            }) { Text(if(usb) "USB Wi-Fi" else "Phone Wi-Fi") }
+            TextButton(onClick={
+                choosePhoneWifi=false
+                context.startActivity(Intent(context,com.swp81x.nrsuite.PhoneHardwareActivity::class.java))
+            }) { Text("Phone readers (no root)") }
+        }},
+        confirmButton={},dismissButton={TextButton(onClick={choosePhoneWifi=false}) {Text("Cancel")}}
+    )
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) viewModel.stopPhoneReaders()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val terminalState by viewModel.terminalState.collectAsState()
     val terminalSessions by viewModel.terminalSessions.collectAsState()
     val terminalSettings by viewModel.terminalSettings.collectAsState()
@@ -508,6 +547,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     }
     val themePalette = NrTheme.colors
     val liveModules = remember(
+        phoneMode,
         themePalette,
         connectionState,
         deviceConnectionStates,
@@ -589,6 +629,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             else -> true
         }
         val featureSupported = when {
+            phoneMode && requiresDevice -> com.swp81x.nrsuite.core.hardware.NativeModulePolicy.supports(module.id, deviceFeatures)
             module.id == "badusb" -> badUsbCapableConnected
             module.id == "pin_bruteforce" -> pinBruteforceCapableConnected
             module.id == "ble_pin_bruteforce" -> blePinBruteforceCapableConnected
@@ -600,6 +641,12 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             !module.available -> module.statusLabel ?: "Unavailable"
             !isDeviceConnected && requiresDevice -> "Device needed"
             isDeviceConnected && !supported -> when {
+                phoneMode -> when {
+                    module.id=="evil_twin" -> "Phone integration pending"
+                    connected.nativeUnavailable.containsKey(module.id) -> "NetHunter setup needed"
+                    module.id == "ld2450" -> "External sensor needed"
+                    else -> "Phone integration pending"
+                }
                 connectedChip == "ESP32-S2" &&
                     module.id in setOf("portal", "evil_twin", "nrugochi") ->
                     "Not supported on ESP32-S2"
@@ -616,6 +663,8 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             else -> themePalette.statusAmber
         }
         module.copy(
+            description=if(phoneMode && !supported) connected?.nativeUnavailable?.get(module.id) ?: module.description else if(phoneMode && module.id=="ble") "Android Bluetooth Classic HID keyboard and mouse." else if(phoneMode && module.id=="storage") "Browse folders granted by Android." else module.description,
+            title=if(phoneMode && module.id=="storage") "Phone files" else if(phoneMode && module.id=="ble") "Bluetooth HID" else module.title,
             // Keep cards tappable while no device is attached so the user can
             // see the connection requirement. Once connected, a firmware that
             // does not advertise the capability disables the card instead of
@@ -1067,7 +1116,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             (connected != null && "ir_tx" in deviceFeatures && connected.irTxGpio != null)
     }
     val moduleUnavailableMessage = if (activeModuleId == "ir") {
-        val hasEsp32 = connected != null
+        val hasEsp32 = connected != null && !phoneMode
         val hasEsp32IrTx = "ir_tx" in deviceFeatures
         val esp32IrTxReady = hasEsp32 && hasEsp32IrTx && connected?.irTxGpio != null
         when (irTransmitBackend) {
@@ -1096,10 +1145,13 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
         }
     } else activeModule?.let { module ->
         when (module.statusLabel) {
+            "NetHunter setup needed" -> connected?.nativeUnavailable?.get(module.id) ?: "Check NetHunter tool setup."
+            "Phone integration pending" -> "${module.title} still needs a native phone integration. This does not mean your phone lacks the hardware."
+            "External sensor needed" -> "LD2450 requires its external radar sensor; the phone does not contain that sensor."
             "Device needed" ->
                 "Connect your NRSuite ESP32 over USB-OTG to use ${module.title}."
             "Not supported" ->
-                "This board doesn't support ${module.title}."
+                if (phoneMode) "${module.title} has no phone backend for the available hardware and drivers. Use an ESP32 for this tool." else "This board doesn't support ${module.title}."
             "Firmware required" ->
                 "Update the firmware to use ${module.title} on this board."
             "OUI DB required" ->
@@ -1113,6 +1165,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     val activeTitle = when {
         irRemoteDetailVisible -> "IR Remote Details"
         activeModuleId == "wifi_config" -> "WiFi config"
+        activeModuleId == "native_ble_injection" -> "BLE packet injection"
         activeModuleId == "firmware" -> "Flasher"
         activeModuleId == "wpa_cracker" -> "WPA Cracker"
         activeModuleId == "pcap22000" -> "PCAP to .hs22000"
@@ -1279,6 +1332,13 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 } else {
                     null
                 },
+                phoneMode = phoneMode,
+                usbWifi = selectedUsbWifi,
+                onPhoneHardware = {
+                    if (phoneMode) viewModel.useUsbHardware()
+                    else choosePhoneWifi=true
+                },
+                onPhoneReaders = { context.startActivity(Intent(context, com.swp81x.nrsuite.PhoneHardwareActivity::class.java)) },
                 showCatalogAction = activeModuleId == null && selectedCategory == null,
                 onOpenCatalog = { activeModuleId = "module_catalog" },
                 onOpenSettings = { activeModuleId = "settings" },
@@ -2082,6 +2142,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 )
             }
 
+            activeModuleId == "storage" && phoneMode -> NativeFilesScreen(viewModel)
             activeModuleId == "storage" -> {
                 StorageScreen(
                     connected = connectionState is ConnectionState.Connected,
@@ -2097,6 +2158,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 )
             }
 
+            activeModuleId in setOf("badusb","pin_bruteforce") && phoneMode -> NativeUsbHidScreen(viewModel,pinMode=activeModuleId=="pin_bruteforce")
             activeModuleId == "pin_bruteforce" -> {
                 PinBruteforceScreen(
                     connected = isDeviceConnected,
@@ -2199,6 +2261,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 RfidScreen(
                     connected = isDeviceConnected,
                     state = rfid,
+                    phoneBackend = phoneMode,
                     onStart = viewModel::startRfidScan,
                     onStop = { viewModel.stopRfidScan() },
                     onRefresh = viewModel::refreshRfidStatus,
@@ -2293,8 +2356,14 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 )
             }
 
+            activeModuleId == "native_ble_injection" -> {
+                NativeBleInjectionScreen(viewModel)
+            }
+
             activeModuleId == "ble_scanner" -> {
                 BleScannerScreen(
+                    phoneBackend = phoneMode,
+                    usbBluetooth = (connectionState as? ConnectionState.Connected)?.nativeBluetoothSource=="usb",
                     connected = connectionState is ConnectionState.Connected,
                     running = bleScannerScanRunning,
                     starting = bleScannerScanStarting,
@@ -2305,12 +2374,14 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     onStart = { viewModel.startBleScan(bleScanActive, BleScanOwner.SCANNER) },
                     onStop = { viewModel.stopBleScan(BleScanOwner.SCANNER) },
                     onClear = viewModel::clearBleScan,
+                    onInjection = { activeModuleId = "native_ble_injection" },
                     modifier = Modifier,
                 )
             }
 
             activeModuleId == "ble" -> {
                 BleScreen(
+                    phoneBackend = phoneMode,
                     connected = connectionState is ConnectionState.Connected,
                     advertising = bleAdvertising,
                     sessionActive = bleSessionActive,
@@ -2512,7 +2583,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     showWifiFilters = selectedCategory == "WiFi",
                     wifiGroupFilter = wifiGroupFilter,
                     onWifiGroupFilterSelected = { wifiGroupFilter = it },
-                    onOpenWifiConfig = { activeModuleId = "wifi_config" },
+                    onOpenWifiConfig = { if(phoneMode) context.startActivity(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)) else activeModuleId = "wifi_config" },
                     showIrInfo = selectedCategory == "IR",
                     configAccent = when (selectedCategory) {
                         "WiFi" -> categoryColor("WiFi")
@@ -2537,12 +2608,12 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     onCancelIrDatabaseOperation = viewModel::cancelIrDatabaseOperation,
                     onRescanIrLibrary = viewModel::refreshIrLibrary,
                     onOpenIrConfig = { activeModuleId = "ir_config" },
-                    showRfidInfo = selectedCategory == "RFID",
+                    showRfidInfo = selectedCategory == "RFID" && !phoneMode,
                     rfidInterfaceLabel = "I2C",
                     rfidSdaLabel = rfid.sdaGpio?.let { "SDA GPIO $it" } ?: "SDA --",
                     rfidSclLabel = rfid.sclGpio?.let { "SCL GPIO $it" } ?: "SCL --",
                     onOpenRfidConfig = { activeModuleId = "rfid_config" },
-                    showSensorConfigAction = selectedCategory == "Sensors",
+                    showSensorConfigAction = selectedCategory == "Sensors" && !phoneMode,
                     onOpenSensorConfig = { activeModuleId = "sensor_config" },
                     modifier = Modifier,
                 )
@@ -2720,6 +2791,10 @@ private fun NRSuiteTopBar(
     hasPendingPermissions: Boolean,
     showConnectionStatus: Boolean,
     onConnectionClick: (() -> Unit)?,
+    phoneMode: Boolean,
+    usbWifi: Boolean,
+    onPhoneHardware: () -> Unit,
+    onPhoneReaders: () -> Unit,
     showCatalogAction: Boolean,
     onOpenCatalog: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -2746,6 +2821,8 @@ private fun NRSuiteTopBar(
                 }
             },
             actions = {
+                TextButton(onClick = onPhoneHardware) { Text(if (phoneMode && usbWifi) "USB Wi-Fi" else if(phoneMode) "Phone · root" else "Use phone") }
+                if (phoneMode) TextButton(onClick = onPhoneReaders) { Text("NFC") }
                 if (showConnectionStatus) {
                     ConnectionStatusIndicator(
                         state = connectionState,
@@ -2777,6 +2854,20 @@ private fun NRSuiteTopBar(
                 scrolledContainerColor = MaterialTheme.colorScheme.background,
             ),
         )
+        if(phoneMode && usbWifi) {
+            (connectionState as? ConnectionState.Connected)?.nativeWifiAdapter?.let { adapter ->
+                Text("Connected adapter: $adapter",
+                    modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),
+                    style=MaterialTheme.typography.bodySmall,
+                    color=MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines=3,overflow=TextOverflow.Ellipsis)
+            }
+        }
+        if(phoneMode) (connectionState as? ConnectionState.Connected)?.nativeBluetoothAdapter?.let { adapter ->
+            Text("Bluetooth adapter: $adapter",modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines=3,overflow=TextOverflow.Ellipsis)
+        }
         HorizontalDivider(
             thickness = 1.dp,
             color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),

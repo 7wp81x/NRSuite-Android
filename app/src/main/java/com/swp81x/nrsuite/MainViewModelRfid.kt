@@ -282,7 +282,7 @@ internal fun MainViewModel.handleRfidTagEvent(event: JSONObject) {
         uid = uid,
         atqa = event.optString("atqa", "").uppercase(),
         sak = event.optString("sak", "").uppercase(),
-        type = event.optString("type", "ISO14443A"),
+        type = if(_phoneMode.value) event.optString("tag_type", "NFC") else event.optString("type", "ISO14443A"),
         observedAtMs = now,
         firmwareTimestampMs = event.optLong("timestamp_ms").takeIf { it > 0L },
         readOnly = event.optBoolean("read_only", true),
@@ -342,6 +342,7 @@ private fun MainViewModel.applyRfidStatus(json: JSONObject) {
     val hasScl = json.has("scl_gpio") && !json.isNull("scl_gpio")
     val hasFirmwareVersion = json.has("firmware_version") && !json.isNull("firmware_version")
     val statusMessage = when {
+        _phoneMode.value && json.optString("interface")=="android_nfc" -> message
         configSaved && !connected && message.isNotBlank() -> message
         connected && json.optBoolean("scanning", _rfid.value.scanning) ->
             "Scanning for ISO14443A tags."

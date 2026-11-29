@@ -1,0 +1,172 @@
+{
+  "status": "USB Nordic passive discovery and owned cleanup passed on the final APK",
+  "validated_client_date": "2026-11-29",
+  "upstream_tag": "v1.0.1",
+  "base_commit": "146b66d5b62df13cf8f3aa26fecdfd664b6ca5fe",
+  "preview_package": "com.swp81x.nrsuite.nativepreview",
+  "apk_sha256": "27ed69910699bf09240ec09f4077aa27a263f00fda7119612cb8eb3ad5e8e633",
+  "helper_sha256": "15c68288f73955c187ec07e33946055be4e2e999e184dcbb35fee5d30626d804",
+  "physical_phone": {
+    "model": "OnePlus 6T / A6013",
+    "android": 15,
+    "kernel": "4.9.337+"
+  },
+  "physical_adapter": {
+    "usb_id": "1915:522a",
+    "manufacturer": "ZEPHYR",
+    "product": "nRF Sniffer for Bluetooth LE",
+    "interface": "ttyACM0",
+    "firmware": "4.1.1",
+    "firmware_replaced": false,
+    "exact_chip_model_proven": false
+  },
+  "implemented_interfaces": [
+    "USB-backed Linux HCI USER channel",
+    "Nordic Sniffer UART protocol versions 1-3 over CDC ACM"
+  ],
+  "build": {
+    "assemble_debug": true,
+    "assemble_android_test": true,
+    "unit_tests": {
+      "tests": 266,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "offline_helper_tests": {
+      "tests": 29,
+      "failed": 0
+    },
+    "lint": {
+      "errors": 0,
+      "warnings": 130,
+      "hints": 18
+    }
+  },
+  "device_tests": {
+    "unique_tests_passed_on_this_apk": 14,
+    "usb_adapter_tests": 2,
+    "core_regressions": 12,
+    "failed": 0,
+    "skipped": 0,
+    "cold_absence_tested": true,
+    "wifi_capture_and_selector_ui_tested": true,
+    "passive_wps_found_model_tested": true
+  },
+  "direct_exact_helper": {
+    "backend": "nordic_sniffer",
+    "advertisement_events": 76,
+    "unique_advertisers": 14,
+    "firmware": "4.1.1",
+    "error": null
+  },
+  "helper_supervision_cases": [
+    {
+      "mode": "stop",
+      "advertisement_events": 24,
+      "firmware": "4.1.1",
+      "error": null,
+      "stopped_event": true,
+      "stop_elapsed_seconds": 0.164,
+      "unique_advertisers": 15,
+      "exit_code": 0
+    },
+    {
+      "mode": "eof",
+      "advertisement_events": 22,
+      "firmware": "4.1.1",
+      "error": null,
+      "stopped_event": true,
+      "stop_elapsed_seconds": 0.214,
+      "unique_advertisers": 12,
+      "exit_code": 0
+    },
+    {
+      "mode": "owner_loss",
+      "advertisement_events": 24,
+      "firmware": "4.1.1",
+      "error": null,
+      "stopped_event": true,
+      "stop_elapsed_seconds": 0.299,
+      "unique_advertisers": 15,
+      "exit_code": 0
+    }
+  ],
+  "app_scan_stop_reopen": {
+    "cycles": 3,
+    "advertisement_events_per_cycle": [
+      13,
+      4,
+      5
+    ],
+    "callbacks_stopped": true,
+    "android_bluetooth_state_preserved": true,
+    "wifi_state_preserved": true,
+    "no_gatt_fallback": true,
+    "injection_or_peer_input_tested": false
+  },
+  "hardware_switch_reconnect_and_scan_passed": true,
+  "visible_ui_and_app_death": {
+    "usb_choice_reachable": true,
+    "selected_adapter_displayed": true,
+    "visible_ble_devices": 19,
+    "visible_stop_returned_idle": true,
+    "same_release_banner_absent": true,
+    "app_death": {
+      "serial_reacquired_after_app_death": true,
+      "firmware": "4.1.1",
+      "advertising_frames_before_any_control": 0
+    },
+    "peer_input_or_injection_tested": false
+  },
+  "physical_hot_unplug_tested": false,
+  "generic_usb_hci_physical_acceptance": false,
+  "other_firmware_protocols_supported": false,
+  "injection_implemented": false,
+  "injection_tested": false,
+  "gatt_or_hid_over_usb_implemented": false,
+  "limits": [
+    "Generic USB HCI protocol and ownership are covered by fixtures; no physical HCI dongle was attached",
+    "USB discovery supports passive legacy BLE advertisements; no Classic Bluetooth or extended/coded advertisements",
+    "No pairing, target connection, GATT writes, HID input, advertising or packet injection through this USB backend",
+    "Unknown serial, Nordic DFU and WHAD/ButteRFly firmware are not treated as Nordic Sniffer UART",
+    "Physical hot-unplug was not tested; removal and replacement rejection have synthetic coverage",
+    "No USB Wi-Fi adapter attached for this exact build; older AWUS036ACH acceptance is historical",
+    "No separate physical non-rooted/API24 phone, physical ESP/NFC tag, owned GATT/HID peer or configured gadget host acceptance"
+  ],
+  "preservation_and_test_setting_cleanup": {
+    "preview_uid_preserved": true,
+    "preview_first_install_time_preserved": true,
+    "installed_apk_matches_artifact": true,
+    "official_package_unchanged": true,
+    "original_signer_retained": true,
+    "app_data_cleared_or_uninstalled": false,
+    "wifi_enabled": true,
+    "android_bluetooth_enabled": true,
+    "driver_con_mode": 0,
+    "interfaces": [
+      {
+        "name": "p2p0",
+        "type": "P2P-device"
+      },
+      {
+        "name": "wlan0",
+        "type": "managed"
+      }
+    ],
+    "owned_helpers_remaining": {
+      "native-radio.py": 0,
+      "native-usb-bluetooth.py": 0,
+      "native-usb-hid.py": 0,
+      "native-usb-media.sh": 0,
+      "native-portal.py": 0,
+      "tcpdump": 0,
+      "reaver": 0,
+      "pixiewps": 0
+    },
+    "screen_off_timeout_restored": true,
+    "stay_awake_setting_unchanged": true,
+    "wireless_debugging_restored_usb_only": true,
+    "usb_only_adb_property_verified_over_cable": true
+  }
+}

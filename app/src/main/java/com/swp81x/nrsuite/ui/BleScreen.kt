@@ -1,5 +1,6 @@
 package com.swp81x.nrsuite.ui
 
+import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -105,6 +106,7 @@ fun BleScreen(
     onMouseScroll: (Int) -> Unit,
     onMouseButton: (String, Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    phoneBackend: Boolean = false,
 ) {
     var advertiseName by rememberSaveable { mutableStateOf("NRSuite Keyboard") }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -127,6 +129,12 @@ fun BleScreen(
                 .fillMaxSize()
                 .padding(12.dp),
         ) {
+            if(phoneBackend) {
+                Text("Phone mode uses Android Bluetooth Classic HID, with a US keyboard layout. Pair from your host. Keep this screen open.",style=MaterialTheme.typography.bodySmall)
+                androidx.compose.material3.TextButton(onClick={
+                    context.startActivity(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).putExtra(android.bluetooth.BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION,120))
+                }) { Text("Make phone discoverable") }
+            }
             RoundedTabRow(
                 selectedIndex = selectedTab,
                 tabs = listOf("Payload", "Realtime HID"),

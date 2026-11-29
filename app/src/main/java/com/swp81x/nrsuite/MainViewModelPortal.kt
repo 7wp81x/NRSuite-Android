@@ -270,6 +270,7 @@ internal fun MainViewModel.startPortalInternalImpl(
         }
 
         val args = JSONObject().apply {
+            if(_phoneMode.value) { nativePortalJobId=java.util.UUID.randomUUID().toString();put("native_job_id",nativePortalJobId) }
             put("ssid", cleanSsid)
             put("band", bandForWifiChannel(safeChannel).wireName)
             put("channel", safeChannel)

@@ -65,6 +65,9 @@ fun ModuleCard(
     val attentionLabel = statusLabel?.takeIf {
         it in setOf(
             "Firmware required",
+            "Phone integration pending",
+            "NetHunter setup needed",
+            "External sensor needed",
             "Not supported",
             "Not supported on ESP32-S2",
             "OUI DB required",

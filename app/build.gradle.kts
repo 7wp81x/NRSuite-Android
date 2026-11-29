@@ -89,6 +89,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (providers.gradleProperty("nrsuite.nativePreview").orNull == "true") {
+                applicationIdSuffix = ".nativepreview"
+                versionNameSuffix = "+native-preview"
+                manifestPlaceholders["appLabel"] = "NRSuite Phone"
+            }
+        }
         release {
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")

@@ -1,0 +1,81 @@
+{
+  "status": "Android build, protocol emulation and physical Sniffer refusal passed; signing, current-build phone acceptance and over-air injection pending",
+  "validated_client_date": "2026-11-29",
+  "upstream_tag": "v1.0.1",
+  "base_commit": "146b66d5b62df13cf8f3aa26fecdfd664b6ca5fe",
+  "preview_package": "com.swp81x.nrsuite.nativepreview",
+  "preview_version": "1.0.1+native-preview",
+  "version_code": 17,
+  "apk_sha256": "74e115358e2ae0831195cd1e91ad621bcef20505df1e6ed0894e9be369748cb0",
+  "apk_kind": "unsigned",
+  "certificate_sha256": null,
+  "signed": false,
+  "installed": false,
+  "build": {
+    "assemble_debug": true,
+    "assemble_android_test": true,
+    "unit_tests": {
+      "tests": 274,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "offline_helper_tests": {
+      "tests": 48,
+      "failed": 0,
+      "injection_cases": 19,
+      "radio_used": false
+    },
+    "lint": {
+      "errors": 0,
+      "warnings": 130,
+      "hints": 18
+    }
+  },
+  "apk_inspection": {
+    "required_native_classes": 16,
+    "missing_classes": [],
+    "usb_bluetooth_helper_sha256": "c0ab62d6656ddcfa807c717b961e4d8bbe46746465bd74026d49d6d393a4151e",
+    "compose_methods": [
+      {
+        "name": "NRSuiteContent",
+        "registers": 348,
+        "incoming": 3,
+        "outgoing": 246
+      }
+    ],
+    "compose_outgoing_limit": 255
+  },
+  "protected_esp_source": {
+    "protected_esp_files_checked": 30,
+    "differences_from_v1_0_1": [],
+    "comparison_basis": "Git canonical blob bytes after path-specific normalization"
+  },
+  "ble_injection_report": "ble-injection-1.0.1-validation.json",
+  "current_build_physical_phone_tests": 0,
+  "current_build_rf_injection_tests": 0,
+  "previous_passive_acceptance": {
+    "source_commit": "98736683ff1a4c6e41c5fd2f54691457a8c931fb",
+    "apk_sha256": "27ed69910699bf09240ec09f4077aa27a263f00fda7119612cb8eb3ad5e8e633",
+    "device_tests": 14,
+    "applies_to_current_injection_apk": false,
+    "report_url": "https://github.com/mrmcgrain/NRSuite-Android/blob/98736683ff1a4c6e41c5fd2f54691457a8c931fb/test-artifacts/native-hardware-1.0.1-validation.json"
+  },
+  "preservation_this_follow_up": {
+    "phone_install_or_app_data_mutation": false,
+    "dongle_firmware_write": false,
+    "existing_signed_preview_and_rollback_bundle_retained": true
+  },
+  "limits": [
+    "WHAD firmware must expose BLE Inject, raw PDU, Start and Stop capabilities; connection modes additionally require active-connection sniffing",
+    "Nordic Sniffer firmware stays passive; no firmware upgrade or automatic Android/HCI/ESP fallback",
+    "Firmware command acknowledgements and connection Injected reports are not receiver-side delivery proof",
+    "Legacy BLE 1M only; explicit connection parameters required, no parameter recovery, encrypted-session decryption or extended/coded PDUs",
+    "No physical WHAD boot, raw injection, connection injection or receiver acceptance has been performed",
+    "XIAO candidate is separate local firmware, compiled and geometry checked only; fresh backup, owner-authorized replacement and boot/USB/radio checks remain pending",
+    "No current-build phone installation/acceptance until original signing key and intended OnePlus are available",
+    "Generic USB HCI and physical hot-unplug remain without physical acceptance",
+    "No current-build USB Wi-Fi, separate non-rooted/API24 phone, ESP/NFC tag, owned GATT/HID peer or configured USB gadget host acceptance",
+    "Prior passive phone, Found UI and USB Sniffer checks apply only to the identified earlier APK"
+  ]
+}

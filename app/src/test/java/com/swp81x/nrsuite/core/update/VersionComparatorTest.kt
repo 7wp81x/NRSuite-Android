@@ -6,6 +6,13 @@ import org.junit.Test
 
 class VersionComparatorTest {
     @Test
+    fun nativePreviewMetadataKeepsTheSameReleaseCurrentAndAllowsLaterUpdates() {
+        assertFalse(VersionComparator.isNewer("v1.0.1", "1.0.1+native-preview"))
+        assertTrue(VersionComparator.isNewer("v1.0.2", "1.0.1+native-preview"))
+        assertTrue(VersionComparator.isNewer("v1.0.1", "1.0.1-rc.1+native-preview"))
+    }
+
+    @Test
     fun newerPatchVersionDetected() {
         assertTrue(VersionComparator.isNewer("1.0.1", "1.0.0"))
     }

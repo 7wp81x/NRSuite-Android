@@ -1,0 +1,174 @@
+{
+  "status": "Android build, protocol emulation and physical Sniffer refusal passed; signing, current-build phone acceptance and over-air injection pending",
+  "validated_client_date": "2026-11-29",
+  "upstream_tag": "v1.0.1",
+  "base_commit": "146b66d5b62df13cf8f3aa26fecdfd664b6ca5fe",
+  "preview_package": "com.swp81x.nrsuite.nativepreview",
+  "preview_version": "1.0.1+native-preview",
+  "version_code": 17,
+  "apk": {
+    "kind": "unsigned preview, not installable over the signed preview",
+    "filename": "NRSuite-Phone-1.0.1-BLE-Injection-preview-unsigned.apk",
+    "sha256": "74e115358e2ae0831195cd1e91ad621bcef20505df1e6ed0894e9be369748cb0",
+    "bytes": 31245630
+  },
+  "build": {
+    "assemble_debug": true,
+    "assemble_android_test": true,
+    "unit_tests": {
+      "tests": 274,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "offline_helper_tests": {
+      "tests": 48,
+      "failed": 0,
+      "injection_cases": 19,
+      "radio_used": false
+    },
+    "lint": {
+      "errors": 0,
+      "warnings": 130,
+      "hints": 18
+    }
+  },
+  "apk_inspection": {
+    "required_native_classes": 16,
+    "missing_classes": [],
+    "usb_bluetooth_helper_sha256": "c0ab62d6656ddcfa807c717b961e4d8bbe46746465bd74026d49d6d393a4151e",
+    "compose_methods": [
+      {
+        "name": "NRSuiteContent",
+        "registers": 348,
+        "incoming": 3,
+        "outgoing": 246
+      }
+    ],
+    "compose_outgoing_limit": 255
+  },
+  "protected_esp_source": {
+    "protected_esp_files_checked": 30,
+    "differences_from_v1_0_1": [],
+    "comparison_basis": "Git canonical blob bytes after path-specific normalization"
+  },
+  "protocol_interoperability": {
+    "official_schema_commit": "c9244c7b1a3e59c1c34f8f5b69463a1a7a8af730",
+    "protoc_accepts_our_send_raw_request": true,
+    "our_decoder_accepts_protoc_success_reply": true,
+    "radio_used": false
+  },
+  "physical_firmware_gate": {
+    "actual_usb_interface": "Nordic Sniffer 1915:522a",
+    "injection_rejected_before_serial_open": true,
+    "error": "BLE injection requires WHAD/ButteRFly firmware. Nordic Sniffer firmware is passive only.",
+    "firmware_changed": false,
+    "radio_transmission_tested": false
+  },
+  "dongle": {
+    "board": "Seeed XIAO nRF52840 Plus",
+    "identity_matches_previously_verified_board": true,
+    "current_observed_interface": "Nordic Sniffer 1915:522a",
+    "last_physically_queried_firmware": "4.1.1",
+    "version_observation": "Prior passive acceptance; this follow-up checked current USB identity and pre-serial injection refusal",
+    "firmware_changed": false
+  },
+  "xiao_firmware_candidate": {
+    "status": "compiled, geometry checked, NOT flashed or boot verified",
+    "target": "Seeed XIAO nRF52840 Plus",
+    "application_origin": "0x1000",
+    "reserved_region_start": "0xe0000",
+    "last_hex_byte": "0x2ff9f",
+    "last_uf2_byte": "0x2ffff",
+    "vector_stack_pointer": "0x20040000",
+    "vector_reset_handler": "0x17ed",
+    "hex_checksums_valid": true,
+    "hex_matches_bin": true,
+    "uf2_matches_bin": true,
+    "uf2_family": "0xada52840",
+    "uf2_blocks": 752,
+    "targets_mbr": false,
+    "targets_reserved_bootloader_region": false,
+    "targets_uicr": false,
+    "flash_performed": false,
+    "hardware_boot_proven": false,
+    "over_air_injection_verified": false,
+    "files": {
+      "butterfly-xiao-nrf52840-plus-unverified.hex": {
+        "bytes": 541303,
+        "sha256": "793824855bbfd9517ebc85c7708ebbb998d3ab84d07a0db79cf97d3bf851008e"
+      },
+      "butterfly-xiao-nrf52840-plus-unverified.bin": {
+        "bytes": 192416,
+        "sha256": "6db611a79fb69f8b2616edc2727aab70fb2b65a427ede7add1bd04bd7ca4c1bd"
+      },
+      "butterfly-xiao-nrf52840-plus-unverified.elf": {
+        "bytes": 6831760,
+        "sha256": "2f78f938c6f2e76581a875509d9015697a74d4b7ede2091d1a10d1aefe201e71"
+      },
+      "butterfly-xiao-nrf52840-plus-unverified.uf2": {
+        "bytes": 385024,
+        "sha256": "5e3b61e42862e4ef5eb7cdc861c5d28991fe7845548d2c04594d73091ada17a4"
+      }
+    },
+    "source": {
+      "butterfly_commit": "f0998af11500933245f64e1b0539a17e5e28ed47",
+      "whad_lib_commit": "db0949fe25e06e338a82dc42cbc56802714c3fde",
+      "nanopb_commit": "ae4959ec848503796f63319a7f3ae345b41f354a",
+      "seeed_variant_commit": "667f05fdaafd01a05d8027d7dbbf1f4e0b137047",
+      "target": "BOARD_XIAO_PLUS",
+      "application_origin": "0x1000",
+      "application_limit_exclusive": "0xe0000",
+      "gpio_led_rgb": [
+        26,
+        30,
+        6
+      ],
+      "lf_clock": "internal RC with SDK calibration",
+      "flash_performed": false,
+      "hardware_boot_proven": false,
+      "patch_sha256": "4d53c92944a40fe2f7848483882c772495f0e3f41beff8f1843525e974c81ea4",
+      "build_command": [
+        "make",
+        "PLATFORM=BOARD_XIAO_PLUS",
+        "SDK_ROOT=<NRF5_SDK_17_1_0>",
+        "GNU_INSTALL_ROOT=<ARM_GNU_12_3_REL1>/bin/",
+        "GNU_VERSION=12.3.1",
+        "nrf52840_xxaa"
+      ]
+    },
+    "binary_in_android_patch": false,
+    "fresh_bootloader_readback_available": false
+  },
+  "current_build_device_acceptance": {
+    "run": false,
+    "new_negative_android_tests_compiled": 2,
+    "new_negative_android_tests_run": 0,
+    "reason": "OnePlus absent from ADB; original signing-key volume unmounted",
+    "over_air_transmission_tested": false,
+    "receiver_delivery_verified": false
+  },
+  "signing": {
+    "signed": false,
+    "expected_original_certificate_sha256": "b8651b4b8556d0f515d93be8009d345e33e7a8a24911824fd1c46c49d8b92a44",
+    "new_key_generated": false,
+    "installed": false,
+    "app_data_cleared_or_uninstalled": false
+  },
+  "previous_passive_acceptance": {
+    "source_commit": "98736683ff1a4c6e41c5fd2f54691457a8c931fb",
+    "apk_sha256": "27ed69910699bf09240ec09f4077aa27a263f00fda7119612cb8eb3ad5e8e633",
+    "device_tests": 14,
+    "applies_to_current_injection_apk": false,
+    "report_url": "https://github.com/mrmcgrain/NRSuite-Android/blob/98736683ff1a4c6e41c5fd2f54691457a8c931fb/test-artifacts/native-hardware-1.0.1-validation.json"
+  },
+  "limits": [
+    "WHAD firmware must expose BLE Inject, raw PDU, Start and Stop capabilities; connection modes additionally require active-connection sniffing",
+    "Nordic Sniffer firmware stays passive; no firmware upgrade or automatic Android/HCI/ESP fallback",
+    "Firmware command acknowledgements and connection Injected reports are not receiver-side delivery proof",
+    "Legacy BLE 1M only; explicit connection parameters required, no parameter recovery, encrypted-session decryption or extended/coded PDUs",
+    "No physical WHAD boot, raw injection, connection injection or receiver acceptance has been performed",
+    "XIAO candidate is separate local firmware, compiled and geometry checked only; fresh backup, owner-authorized replacement and boot/USB/radio checks remain pending",
+    "No current-build phone installation/acceptance until original signing key and intended OnePlus are available"
+  ]
+}

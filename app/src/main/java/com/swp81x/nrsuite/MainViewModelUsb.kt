@@ -5,6 +5,7 @@ import com.swp81x.nrsuite.core.flasher.FirmwareFlashDevicePhase
 import com.swp81x.nrsuite.core.log.LogLevel
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.core.session.NrSession
+import com.swp81x.nrsuite.core.hardware.NativeUsbBluetoothSelection
 import com.swp81x.nrsuite.core.usb.UsbSerialDeviceCatalog
 import com.swp81x.nrsuite.core.usb.UsbSerialTransport
 import com.swp81x.nrsuite.core.usb.buildDeviceFingerprintKey
@@ -16,7 +17,9 @@ import org.json.JSONObject
 // USB discovery, permission handling, connection lifecycle, and per-device sessions.
 
 internal fun MainViewModel.refreshDevicesImpl() {
-    val found = UsbSerialDeviceCatalog.list(usbManager)
+    val found = UsbSerialDeviceCatalog.list(usbManager).filterNot {
+        NativeUsbBluetoothSelection.isDedicatedBluetooth(it.device.vendorId,it.device.productId)
+    }
     _devices.value = found
     reconcileFirmwareFlashDeviceStateWithAttachedDevices()
 
@@ -118,6 +121,11 @@ private fun MainViewModel.reconcileFirmwareFlashDeviceStateWithAttachedDevices()
 }
 
 internal fun MainViewModel.onUsbDeviceAttachedImpl(device: UsbDevice?) {
+    if(device!=null && NativeUsbBluetoothSelection.isDedicatedBluetooth(device.vendorId,device.productId)) {
+        refreshDevices()
+        appendLog("USB BLE adapter attached. Choose Use phone and enable USB Bluetooth.",level=LogLevel.USB)
+        return
+    }
     if (deviceSessions.isEmpty() && _connectionState.value is ConnectionState.Failed) {
         _connectionState.value = ConnectionState.Disconnected
     }
@@ -317,6 +325,7 @@ internal fun MainViewModel.switchActiveDeviceImpl(device: UsbDevice): Boolean {
         appendLog("Device is not ready to become active yet.", tag = "USB")
         return false
     }
+    useUsbHardware()
     stopActiveOperations()
     _primaryFingerprint.value = fingerprint
     _connectionState.value = state
@@ -329,6 +338,11 @@ internal fun MainViewModel.switchActiveDeviceImpl(device: UsbDevice): Boolean {
 }
 
 internal fun MainViewModel.connectImpl(device: UsbDevice) {
+    if(NativeUsbBluetoothSelection.isDedicatedBluetooth(device.vendorId,device.productId)) {
+        _toastMessage.value="This is a dedicated USB BLE adapter. Choose Use phone and enable USB Bluetooth."
+        return
+    }
+    useUsbHardware()
     dismissUsbAttachPrompt(device.deviceId)
     if (!usbManager.hasPermission(device)) {
         appendLog("USB permission is required before connecting.")

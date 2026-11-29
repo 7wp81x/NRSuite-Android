@@ -801,6 +801,9 @@ class MainViewModel(internal val app: Application) {
     internal var beaconStatusJob: Job? = null
     internal var wpsTargetScanJob: Job? = null
     internal var deauthMultiJob: Job? = null
+    internal var nativeDeauthJobId=""
+    internal var nativeBeaconJobId=""
+    internal var nativePortalJobId=""
     internal var deauthNativeMultiActive = false
 
     internal val _deauthRunning = MutableStateFlow(false)
@@ -1301,7 +1304,7 @@ class MainViewModel(internal val app: Application) {
     internal val idleDeviceSessions = linkedMapOf<String, DeviceSession>()
 
     internal val activeDeviceFingerprint: String?
-        get() = _primaryFingerprint.value
+        get() = if (_phoneMode.value) "phone-local" else _primaryFingerprint.value
             ?.takeIf { deviceSessions.containsKey(it) }
             ?: deviceSessions.keys.firstOrNull()
 
@@ -1314,7 +1317,96 @@ class MainViewModel(internal val app: Application) {
      * sessions remain available through [deviceSessions].
      */
     internal val session: NrSession?
-        get() = activeDeviceFingerprint?.let { deviceSessions[it]?.session }
+        get() = if (_phoneMode.value) phoneSession else activeDeviceFingerprint?.let { deviceSessions[it]?.session }
+
+    private val _phoneUsbRunning=MutableStateFlow(false)
+    val phoneUsbRunning=_phoneUsbRunning.asStateFlow()
+    fun runPhoneUsbScript(script:String) {
+        val local=phoneSession ?: return
+        if(!_phoneMode.value || _phoneUsbRunning.value) return
+        _phoneUsbRunning.value=true
+        scope.launch {
+            try {
+                val result=local.sendCommand("PHONE_USB_RUN",JSONObject().put("script",script),timeoutMs=15000)
+                if(phoneSession===local) _toastMessage.value=if(result?.optBoolean("ok")==true) "Native USB keyboard run finished" else result?.optString("msg") ?: "Native USB keyboard request timed out"
+            } catch(e:Exception) { if(phoneSession===local) _toastMessage.value=e.message ?: "Native USB keyboard request failed" }
+            finally { if(phoneSession===local) _phoneUsbRunning.value=false }
+        }
+    }
+    fun stopPhoneMedia() {
+        val local=phoneSession ?: return
+        scope.launch { local.sendCommand("PHONE_MSC_DETACH",timeoutMs=8000) }
+    }
+    fun stopPhoneUsbScript() {
+        val local=phoneSession ?: return
+        scope.launch { local.sendCommand("PHONE_USB_STOP",timeoutMs=6000) }
+    }
+    internal val _phoneMode = MutableStateFlow(false)
+    internal val _bleInjection = MutableStateFlow(BleInjectionState())
+    val bleInjection = _bleInjection.asStateFlow()
+    internal var bleInjectionJobId: String? = null
+    fun startBleInjection(request: com.swp81x.nrsuite.core.hardware.NativeBleInjectionRequest) = this.startBleInjectionImpl(request)
+    fun stopBleInjection() = this.stopBleInjectionImpl()
+    val phoneMode = _phoneMode.asStateFlow()
+    internal var phoneSession: NrSession? = null
+    internal var phoneObservers: List<Job> = emptyList()
+    private var phoneConnectJob: Job? = null
+    private var phoneCloseJob: Job? = null
+    private fun trackedSession(fingerprint: String): NrSession? =
+        if (fingerprint == "phone-local") phoneSession else deviceSessions[fingerprint]?.session
+
+    fun usePhoneHardware(usbWifi:Boolean=false,usbBluetooth:Boolean=false) {
+        if (phoneConnectJob?.isActive == true || phoneCloseJob?.isActive == true || _phoneMode.value) return
+        if (!ensureRadioIdle("Switch hardware")) return
+        _phoneMode.value = true
+        val local = NrSession(com.swp81x.nrsuite.core.hardware.NativePhoneTransport(app,usbWifi,usbBluetooth), scope,
+            deviceLabel = if(usbWifi) "USB Wi-Fi" else "Phone hardware")
+        phoneSession = local
+        observe("phone-local", local)
+        phoneConnectJob = scope.launch {
+            local.connect()
+            if (local.state.value !is ConnectionState.Connected) {
+                _toastMessage.value = if(usbBluetooth) "USB Bluetooth: "+((local.state.value as? ConnectionState.Failed)?.message ?: "Check the selected adapter, firmware and Magisk access.") else if(usbWifi) "USB Wi-Fi connection failed. Check OTG, driver/power and Magisk access; connect only one USB Wi-Fi adapter." else "Phone root access failed. Allow NRSuite in Magisk, then choose Phone again."
+                useUsbHardware()
+            }
+        }
+    }
+
+    fun useUsbHardware() {
+        if (!_phoneMode.value) return
+        val stopping = stopPhoneOperations()
+        phoneConnectJob?.cancel()
+        val previous = phoneSession
+        phoneSession = null
+        phoneObservers.forEach { it.cancel() }
+        phoneObservers = emptyList()
+        _phoneMode.value = false
+        _deviceConnectionStates.update { it - "phone-local" }
+        _connectionState.value = session?.state?.value ?: ConnectionState.Disconnected
+        phoneCloseJob = scope.launch {
+            stopping?.join()
+            previous?.disconnect()
+        }
+    }
+
+    private fun stopPhoneOperations(): Job? {
+        val local=phoneSession
+        wpsTargetScanJob?.cancel();wpsTargetScanJob=null
+        wpsPixiePrepareWatchdogJob?.cancel();wpsPixiePrepareWatchdogJob=null
+        wpsPixieM1WatchdogJob?.cancel();wpsPixieM1WatchdogJob=null
+        wpsPixieLiveJob?.cancel();wpsPixieLiveJob=null
+        _wpsPixieLive.update { it.copy(scanning=false,running=false,stage=if(it.running) "stopped" else it.stage,message=if(it.running) "Phone hardware stopped" else it.message,retryCountdownSeconds=null) }
+        if(autoHandshake.nativeSession===local && local!=null) {
+            autoHandshake.stopRequested=true
+            autoHandshake.job?.cancel()
+        }
+        stopActiveOperations()
+        // Finish the owned Stop before closing its transport; never resolve the current selector here.
+        return local?.let { owner -> scope.launch { runCatching { owner.sendCommand("STOP_ALL",timeoutMs=8000) } } }
+    }
+    fun stopPhoneReaders() {
+        if(_phoneMode.value) stopPhoneOperations()
+    }
 
     internal var pcapWriter: PcapWriter? = null
     internal var pcapJob: Job? = null
@@ -2093,6 +2185,8 @@ class MainViewModel(internal val app: Application) {
     ) = this.startFirmwareFlashImpl(targetChip, skipReset, eraseBeforeFlash)
 
     internal fun stopActiveOperations() {
+        bleInjectionJobId = null
+        _bleInjection.value = BleInjectionState()
         portalPcapJob?.cancel()
         portalPcapJob = null
         finalizePortalCaptureImpl(export = true)
@@ -2118,6 +2212,7 @@ class MainViewModel(internal val app: Application) {
             it.copy(running = false, starting = false, scanningTargets = false)
         }
 
+        _phoneUsbRunning.value=false
         _scanning.value = false
         _beaconRunning.value = false
         _portalRunning.value = false
@@ -2595,6 +2690,7 @@ class MainViewModel(internal val app: Application) {
     fun resetNrugochiStats() = this.resetNrugochiStatsImpl()
 
     internal fun activeRadioLabel(includeBle: Boolean = true): String? {
+        if (includeBle && _bleInjection.value.busy) return "BLE packet injection"
         // BLE HID PIN Bruteforce is hidden/experimental. Do not let stale
         // persisted state from the hidden module block unrelated Wi-Fi
         // modules. Its SDK/state is retained for future reuse only.
@@ -2652,6 +2748,7 @@ class MainViewModel(internal val app: Application) {
     internal fun updateForegroundService() {
         val context = app
         val activeText = when {
+            _bleInjection.value.busy -> "BLE packet injection active"
             _firmwareFlashing.value ->
                 "Firmware flash active · ${_firmwareFlashProgress.value.coerceIn(0, 100)}%"
             autoHandshake.uiState.value.running &&
@@ -2765,6 +2862,7 @@ class MainViewModel(internal val app: Application) {
 
 
     fun disconnect() {
+        if (_phoneMode.value) { useUsbHardware(); return }
         val fingerprint = activeDeviceFingerprint ?: run {
             stopActiveOperations()
             _connectionState.value = ConnectionState.Disconnected
@@ -2783,7 +2881,7 @@ class MainViewModel(internal val app: Application) {
                     // A replaced session's observer may still be cancelling.
                     // Never let a stale session overwrite its replacement.
                     val tracked = deviceSessions[fingerprint]
-                    if (tracked?.session !== session) return@collect
+                    if (trackedSession(fingerprint) !== session) return@collect
 
                     _deviceConnectionStates.update { it + (fingerprint to state) }
                     if (fingerprint == activeDeviceFingerprint) {
@@ -2844,7 +2942,7 @@ class MainViewModel(internal val app: Application) {
                 while (isActive) {
                     delay(5_000)
                     val tracked = deviceSessions[fingerprint]
-                    if (tracked?.session !== session) break
+                    if (trackedSession(fingerprint) !== session) break
                     if (session.state.value !is ConnectionState.Connected) continue
                     // Scan result transfer must not compete with periodic
                     // telemetry traffic on the UART bridge.
@@ -2854,7 +2952,7 @@ class MainViewModel(internal val app: Application) {
             },
             scope.launch {
                 session.events.collect { event ->
-                    if (deviceSessions[fingerprint]?.session !== session) return@collect
+                    if (trackedSession(fingerprint) !== session) return@collect
                     if (fingerprint != activeDeviceFingerprint) return@collect
                     _events.update { (it + event).takeLast(100) }
                     when (event.optString("type")) {
@@ -2868,6 +2966,7 @@ class MainViewModel(internal val app: Application) {
                             this@MainViewModel.handleMeshEventImpl(event)
                         }
 
+                        "wps_pixie_native_result" -> if(fingerprint=="phone-local") { this@MainViewModel.handleWpsPixieLiveEventImpl(event) }
                         "wps_pixie_progress",
                         "wps_pixie_wrong_pin",
                         "wps_pixie_psk",
@@ -2877,7 +2976,7 @@ class MainViewModel(internal val app: Application) {
 
                         "wps_lock_ap" -> {
                             wpsLockEventsReceived.incrementAndGet()
-                            this@MainViewModel.handleWpsLockApEventImpl(event)
+                            this@MainViewModel.handleWpsLockApEventImpl(event, allowNonWps = fingerprint == "phone-local" && wifiScanDestination == WifiScanDestination.WPS)
                         }
 
                         "wps_attempt_session" -> {
@@ -3042,13 +3141,31 @@ class MainViewModel(internal val app: Application) {
                             )
                             updateForegroundService()
                         }
+                        "native_portal_stopped" -> if(fingerprint=="phone-local" && event.optString("native_job_id")==nativePortalJobId) {
+                            _portalRunning.value=false;portalStatusJob?.cancel();updateForegroundService();appendLog(event.optString("msg"))
+                        }
+                        "native_passive_stopped" -> if(fingerprint=="phone-local") {
+                            when(event.optString("tool")) {
+                                "client" -> { _clientPresenceRunning.value=false;_probeMonitorRunning.value=false }
+                                "hidden" -> _hiddenApRunning.value=false
+                                "detector" -> _deauthDetectorRunning.value=false
+                                "wps" -> _wpsAttemptDetector.update { it.copy(running=false,starting=false) }
+                            }
+                            updateForegroundService();appendLog(event.optString("msg"))
+                        }
+                        "native_beacon_stopped" -> if(fingerprint=="phone-local" && event.optString("native_job_id")==nativeBeaconJobId) {
+                            _beaconRunning.value=false; beaconStatusJob?.cancel();updateForegroundService()
+                            appendLog(event.optString("msg"))
+                        }
                         "deauth_stats" -> {
+                            if(fingerprint=="phone-local" && event.optString("native_job_id")!=nativeDeauthJobId) return@collect
                             val sent = event.optInt("sent_frames", _deauthSent.value)
                             val failed = event.optInt("failed_frames", _deauthFailed.value)
                             val elapsedMs = event.optLong("elapsed_ms", _deauthElapsedMs.value)
                             val pps = event.optDouble("pps", _deauthPps.value)
                             val status = event.optString("status", "finished")
                             val mode = event.optString("mode", "")
+                            if(fingerprint=="phone-local" && status=="error") appendLog(event.optString("msg"),level=LogLevel.ERROR)
                             val eventChannel = event.optInt("channel", _deauthChannel.value)
                             _deauthSent.value = sent
                             _deauthFailed.value = failed
@@ -3088,7 +3205,17 @@ class MainViewModel(internal val app: Application) {
                             }
                             this@MainViewModel.recordProbeMonitorEvent(event)
                         }
+                        "phone_capture_stopped" -> if(fingerprint=="phone-local") { appendLog(event.optString("msg")); stopSniff() }
+                        "ble_scan_stopped" -> if(fingerprint=="phone-local") {
+                            _bleScanRunning.value = false
+                            _bleScanStarting.value = false
+                            _bleScanStopping.value = false
+                            _bleScanOwner.value = null
+                            appendLog(event.optString("msg", "Phone BLE scan stopped"))
+                            updateForegroundService()
+                        }
                         "ble_device" -> this@MainViewModel.recordBleDeviceEvent(event)
+                        "ble_inject_progress", "ble_inject_stopped" -> if(fingerprint=="phone-local") this@MainViewModel.recordBleInjectionEvent(event)
                         "ble_profile" -> this@MainViewModel.recordBleProfileEvent(event)
                         "ble_service" -> this@MainViewModel.recordBleServiceEvent(event)
                         "ble_characteristic" -> this@MainViewModel.recordBleCharacteristicEvent(event)
@@ -3135,7 +3262,8 @@ class MainViewModel(internal val app: Application) {
             },
         )
 
-        deviceSessions[fingerprint]?.observers = observers
+        if (fingerprint == "phone-local") phoneObservers = observers
+        else deviceSessions[fingerprint]?.observers = observers
         _deviceConnectionStates.update { it + (fingerprint to session.state.value) }
         if (fingerprint == activeDeviceFingerprint) {
             _connectionState.value = session.state.value
@@ -3273,6 +3401,7 @@ class MainViewModel(internal val app: Application) {
     }
 
     internal fun disconnectInternal() {
+        useUsbHardware()
         stopActiveOperations()
         (deviceSessions.keys + idleDeviceSessions.keys).toList().forEach { fingerprint ->
             disconnectSession(fingerprint, stopOperations = false)
