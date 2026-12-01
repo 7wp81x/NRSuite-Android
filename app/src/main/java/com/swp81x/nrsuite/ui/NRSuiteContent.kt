@@ -138,6 +138,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.swp81x.nrsuite.MainViewModel
+import com.swp81x.nrsuite.RemotePortalFeature
 import com.swp81x.nrsuite.deviceFingerprintImpl
 import com.swp81x.nrsuite.NrSuiteApplication
 import com.swp81x.nrsuite.core.oui.OuiDatabaseStatus
@@ -331,6 +332,10 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     val hiddenApDeauthEnabled by viewModel.hiddenApDeauthEnabled.collectAsState()
     val portalRunning by viewModel.portalRunning.collectAsState()
     val portalMode by viewModel.portalMode.collectAsState()
+    val remotePortalStatus by viewModel.remotePortalStatus.collectAsState()
+    val remotePortalActiveFeature by viewModel.remotePortalActiveFeature.collectAsState()
+    val remoteHandshakeCapture by viewModel.remoteHandshakeCapture.collectAsState()
+    val remoteHandshakeCaptureBusy by viewModel.remoteHandshakeCaptureBusy.collectAsState()
     val portalHtmlSize by viewModel.portalHtmlSize.collectAsState()
     val portalHtmlComplete by viewModel.portalHtmlComplete.collectAsState()
     val portalHtmlUploading by viewModel.portalHtmlUploading.collectAsState()
@@ -523,6 +528,10 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
         autoHandshakeState.running,
         portalRunning,
         portalMode,
+        remotePortalStatus.running,
+        remotePortalActiveFeature,
+        remoteHandshakeCapture.captureActive,
+        remoteHandshakeCaptureBusy,
         bleAdvertising,
         bleSessionActive,
         bleScanRunning,
@@ -658,6 +667,14 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     connected?.networkRunning == true && connected.networkMode == "sta"
                 "portal" -> portalRunning && portalMode == "portal"
                 "evil_twin" -> portalRunning && portalMode == "evil_twin"
+                "remote_handshake_capture" ->
+                    remoteHandshakeCapture.captureActive || remoteHandshakeCaptureBusy
+                "remote_portal" ->
+                    remotePortalStatus.running &&
+                        remotePortalActiveFeature == RemotePortalFeature.CAPTIVE_PORTAL
+                "remote_evil_twin" ->
+                    remotePortalStatus.running &&
+                        remotePortalActiveFeature == RemotePortalFeature.EVIL_TWIN
                 "ble" -> bleSessionActive
                 "ble_pin_bruteforce" -> blePinBruteforce.running
                 "ble_scanner" -> bleScannerScanRunning || bleScannerScanStarting
@@ -2569,7 +2586,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                         val ids = when (wifiGroupFilter) {
                             1 -> WIFI_ATTACK_MODULE_IDS
                             2 -> WIFI_DEFEND_MODULE_IDS
-                            3 -> WIFI_REMOTE_TAB_MODULE_IDS
+                            3 -> emptyList()
                             else -> WIFI_RECON_MODULE_IDS
                         }
                         ids.mapNotNull { id -> liveModules.firstOrNull { it.id == id } }
@@ -2598,6 +2615,11 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     wifiGroupFilter = wifiGroupFilter,
                     onWifiGroupFilterSelected = { wifiGroupFilter = it },
                     onOpenWifiConfig = { activeModuleId = "wifi_config" },
+                    remoteWorkspace = if (selectedCategory == "WiFi" && wifiGroupFilter == 3) {
+                        { RemoteModeWorkspaceScreen(viewModel = viewModel) }
+                    } else {
+                        null
+                    },
                     showIrInfo = selectedCategory == "IR",
                     configAccent = when (selectedCategory) {
                         "WiFi" -> categoryColor("WiFi")

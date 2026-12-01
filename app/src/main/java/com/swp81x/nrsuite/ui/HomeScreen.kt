@@ -890,6 +890,7 @@ internal fun CategoryModulesScreen(
     onOpenSensorConfig: () -> Unit = {},
     configAccent: Color? = null,
     usbWebModeActive: Boolean = false,
+    remoteWorkspace: (@Composable () -> Unit)? = null,
 ) {
     val filtered = modules
     val effectiveAccent = configAccent ?: MaterialTheme.colorScheme.primary
@@ -1050,20 +1051,24 @@ internal fun CategoryModulesScreen(
             }
         }
         if (showWifiFilters && wifiGroupFilter == 3) {
-            item { WebModeStatusCard(status = remoteUi) }
-            item {
-                Text(
-                    text = "Remote mode",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = RemoteStatusCyan,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
-            }
-            items(filtered, key = { it.id }, contentType = { "module" }) { module ->
-                ModuleCard(
-                    module = module,
-                    onClick = { if (module.available) onOpenModule(module.id) },
-                )
+            if (remoteWorkspace != null) {
+                item { remoteWorkspace() }
+            } else {
+                item { WebModeStatusCard(status = remoteUi) }
+                item {
+                    Text(
+                        text = "Remote mode",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RemoteStatusCyan,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
+                items(filtered, key = { it.id }, contentType = { "module" }) { module ->
+                    ModuleCard(
+                        module = module,
+                        onClick = { if (module.available) onOpenModule(module.id) },
+                    )
+                }
             }
         } else {
             if (!showWifiFilters && filtered.any { it.id == "client_mode_config" } &&

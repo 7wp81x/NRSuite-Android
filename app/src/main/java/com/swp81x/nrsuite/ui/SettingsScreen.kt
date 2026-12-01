@@ -968,9 +968,11 @@ internal fun SettingsScreen(
                         title = { Text("Flash firmware?") },
                         text = {
                             Text(
-                                "This will write the selected firmware on " +
-                                    "${selectedFlashTarget?.displayName ?: "the device"} " +
-                                    "and reboot it. Do not unplug during the process.",
+                                "This is a full merged-image flash. It writes from offset 0x0 and " +
+                                    "will reset the firmware's NVS-backed Remote Mode Wi-Fi settings " +
+                                    "and API pairing.\n\n" +
+                                    "After reboot, reconnect over USB and re-pair the Remote API key. " +
+                                    "Do not unplug during the process.",
                                 color = NrOnSurfaceVariant,
                             )
                         },

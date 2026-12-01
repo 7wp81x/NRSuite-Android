@@ -129,6 +129,7 @@ import androidx.core.content.ContextCompat
 import com.swp81x.nrsuite.MainViewModel
 import com.swp81x.nrsuite.autoCheckNetworkTargetsImpl
 import com.swp81x.nrsuite.manualCheckNetworkTargetsImpl
+import com.swp81x.nrsuite.rebootRemoteDeviceImpl
 import com.swp81x.nrsuite.checkNetworkApiImpl
 import com.swp81x.nrsuite.selectNetworkTargetImpl
 import com.swp81x.nrsuite.stopNetworkModeImpl
@@ -174,7 +175,7 @@ internal val WIFI_DEFEND_MODULE_IDS =
 internal val WIFI_ALL_MODULE_IDS =
     WIFI_RECON_MODULE_IDS + WIFI_ATTACK_MODULE_IDS + WIFI_DEFEND_MODULE_IDS
 
-internal val WIFI_REMOTE_TAB_MODULE_IDS = listOf("remote_mode_config")
+internal val WIFI_REMOTE_TAB_MODULE_IDS = listOf<String>()
 internal val REMOTE_RECON_MODULE_IDS = listOf("remote_handshake_capture")
 internal val REMOTE_ATTACK_MODULE_IDS = listOf("remote_portal", "remote_evil_twin")
 internal val REMOTE_DEFEND_MODULE_IDS = listOf<String>()
@@ -214,16 +215,6 @@ internal data class CategorySpec(
 )
 
 internal val modules = listOf(
-
-    ModuleCardSpec(
-        id = "remote_mode_config",
-        title = "Remote Mode Config",
-        description = "Configure the management AP and persistent Remote API.",
-        icon = Icons.Default.Settings,
-        category = "WiFi",
-        radio = "2.4GHz",
-        available = true,
-    ),
 
     ModuleCardSpec(
         id = "client_mode_config",
@@ -694,6 +685,7 @@ fun NRSuiteApp() {
     val networkAutoChecking by viewModel.networkAutoChecking.collectAsState()
     val networkManualChecking by viewModel.networkManualChecking.collectAsState()
     val networkLastSuccessAtMs by viewModel.networkLastSuccessAtMs.collectAsState()
+    val remoteDeviceRebooting by viewModel.remoteDeviceRebooting.collectAsState()
     val networkProfiles by viewModel.networkProfiles.collectAsState()
     val activeNetworkDeviceId by viewModel.activeNetworkDeviceId.collectAsState()
     val activeNetworkProfile by viewModel.networkModeProfile.collectAsState()
@@ -746,9 +738,12 @@ fun NRSuiteApp() {
         canCheck = networkProfiles.isNotEmpty() && !networkManualChecking,
         canStopUsb = usbWebModeActive,
         canStopRemote = remoteRecentlyReady,
+        rebooting = remoteDeviceRebooting,
+        canRebootRemote = remoteRecentlyReady,
         onCheck = { viewModel.manualCheckNetworkTargetsImpl() },
         onStopUsb = { viewModel.stopNetworkModeImpl() },
         onStopRemote = { viewModel.stopRemoteWebModeImpl() },
+        onRebootRemote = { viewModel.rebootRemoteDeviceImpl() },
     )
     var showStartup by rememberSaveable { mutableStateOf(true) }
     LaunchedEffect(Unit) {

@@ -22,6 +22,7 @@ import com.swp81x.nrsuite.saveNetworkProfileImpl
 import com.swp81x.nrsuite.selectNetworkModeImpl
 import com.swp81x.nrsuite.startNetworkModeImpl
 import com.swp81x.nrsuite.stopNetworkModeImpl
+import com.swp81x.nrsuite.ui.theme.CategoryAccentTheme
 import com.swp81x.nrsuite.ui.util.copyWithToast
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -31,6 +32,7 @@ internal fun NetworkModeRoute(
     viewModel: MainViewModel,
     mode: NetworkModeSelection,
     modifier: Modifier = Modifier,
+    embedded: Boolean = false,
 ) {
     val connectionState by viewModel.connectionState.collectAsState()
     val connected = connectionState is ConnectionState.Connected
@@ -93,5 +95,21 @@ internal fun NetworkModeRoute(
             }
         },
         modifier = modifier,
+        embedded = embedded,
     )
+}
+
+@Composable
+internal fun RemoteModeWorkspaceScreen(
+    viewModel: MainViewModel,
+    modifier: Modifier = Modifier,
+) {
+    CategoryAccentTheme("Remote") {
+        NetworkModeRoute(
+            viewModel = viewModel,
+            mode = NetworkModeSelection.ACCESS_POINT,
+            modifier = modifier,
+            embedded = true,
+        )
+    }
 }

@@ -1,7 +1,5 @@
 package com.swp81x.nrsuite.ui
 
-import android.content.Intent
-import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
@@ -30,7 +27,6 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -52,7 +48,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -62,10 +57,12 @@ import com.swp81x.nrsuite.core.network.NetworkModeSelection
 import com.swp81x.nrsuite.core.network.NetworkModeStatus
 import com.swp81x.nrsuite.core.network.NetworkProfile
 import com.swp81x.nrsuite.core.wifi.WIFI_AUTO_CHANNELS
+import com.swp81x.nrsuite.ui.components.NrAnimatedVisibility
+import com.swp81x.nrsuite.ui.components.NrPrimaryButton
 import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.components.StatusIndicator
+import com.swp81x.nrsuite.ui.components.WebModeStatusCard
 import com.swp81x.nrsuite.ui.components.WifiChannelStepper
-import com.swp81x.nrsuite.ui.components.DeviceHeapTelemetryRow
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.StatusAmber
@@ -90,9 +87,9 @@ fun NetworkModeScreen(
     onClearApiKey: () -> Unit,
     onCopyApiKey: () -> Unit,
     modifier: Modifier = Modifier,
+    embedded: Boolean = false,
 ) {
     val channels = allowedChannels.ifEmpty { WIFI_AUTO_CHANNELS }
-    val context = LocalContext.current
     var ssid by rememberSaveable { mutableStateOf(profile.ssid) }
     var password by rememberSaveable { mutableStateOf(profile.password) }
     var channel by rememberSaveable { mutableStateOf(profile.channel.coerceIn(1, 14)) }
@@ -101,6 +98,8 @@ fun NetworkModeScreen(
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var confirmStart by rememberSaveable { mutableStateOf(false) }
     var confirmStop by rememberSaveable { mutableStateOf(false) }
+    var managementExpanded by rememberSaveable { mutableStateOf(true) }
+    var apiPairingExpanded by rememberSaveable { mutableStateOf(true) }
 
     LaunchedEffect(profile.expectedDeviceId, profile.mode) {
         ssid = profile.ssid
@@ -130,15 +129,28 @@ fun NetworkModeScreen(
     }
 
     val openAp = mode == NetworkModeSelection.ACCESS_POINT && password.isEmpty()
+    val remoteStatus = LocalRemoteStatus.current
+    val remoteApiActive = status.running || remoteStatus.remoteModeActive ||
+        remoteStatus.kind == RemoteStatusKind.READY
+    LaunchedEffect(remoteApiActive) {
+        // Keep the diagnostic/config cards out of the way while Remote Mode is
+        // live. They become editable again only after the API is inactive.
+        managementExpanded = !remoteApiActive
+        apiPairingExpanded = !remoteApiActive
+    }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(modifier = if (embedded) modifier.fillMaxWidth() else modifier.fillMaxSize()) {
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(12.dp),
+        modifier = (if (embedded) {
+            Modifier.fillMaxWidth()
+        } else {
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)
+        }),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (embedded) {
+            WebModeStatusCard(status = remoteStatus)
+        }
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -146,12 +158,35 @@ fun NetworkModeScreen(
             shape = RoundedCornerShape(12.dp),
         ) {
             Column(Modifier.padding(14.dp)) {
-                Text("Mode configuration", fontWeight = FontWeight.SemiBold)
-                Text(
-                    text = "Device: ${profile.expectedDeviceId.ifBlank { "not paired" }}",
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = NrOnSurfaceVariant,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = if (mode == NetworkModeSelection.ACCESS_POINT) {
+                                "Management AP"
+                            } else {
+                                "Client Wi-Fi"
+                            },
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Device: ${profile.expectedDeviceId.ifBlank { "not paired" }}",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = NrOnSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = { managementExpanded = !managementExpanded }) {
+                        Icon(
+                            imageVector = if (managementExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = if (managementExpanded) {
+                                "Collapse management AP settings"
+                            } else {
+                                "Expand management AP settings"
+                            },
+                        )
+                    }
+                }
+                NrAnimatedVisibility(visible = managementExpanded) {
+                Column {
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = ssid,
@@ -244,6 +279,8 @@ fun NetworkModeScreen(
                         color = StatusAmber,
                     )
                 }
+                }
+                }
             }
         }
 
@@ -256,18 +293,32 @@ fun NetworkModeScreen(
         ) {
             Column(Modifier.padding(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Key,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Persistent Remote API",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Remote API / Pairing",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Network mode: ${status.mode.ifBlank { "off" }} · " +
+                                "API ${if (status.apiUp) "up" else "not listening"}",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = NrOnSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = { apiPairingExpanded = !apiPairingExpanded }) {
+                        Icon(
+                            imageVector = if (apiPairingExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = if (apiPairingExpanded) {
+                                "Collapse Remote API pairing settings"
+                            } else {
+                                "Expand Remote API pairing settings"
+                            },
+                        )
+                    }
                 }
+                NrAnimatedVisibility(visible = apiPairingExpanded) {
+                Column {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = "The API key is generated over USB and stored encrypted in the app. " +
@@ -275,52 +326,21 @@ fun NetworkModeScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = NrOnSurfaceVariant,
                 )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Network mode: ${status.mode.ifBlank { "off" }} · " +
-                        "API ${if (status.apiUp) "up" else "not listening"}",
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = NrOnSurfaceVariant,
-                )
-                if (status.heapBytes > 0 || status.heapMaxAllocBytes > 0) {
-                    Spacer(Modifier.height(8.dp))
-                    DeviceHeapTelemetryRow(
-                        heapBytes = status.heapBytes,
-                        largestBlockBytes = status.heapMaxAllocBytes,
-                    )
-                    if (status.heapMinFreeBytes > 0 || status.uptimeMs > 0 || status.resetReason.isNotBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "min free ${status.heapMinFreeBytes / 1024} KiB · " +
-                                "uptime ${status.uptimeMs / 1000}s" +
-                                status.resetReason.takeIf { it.isNotBlank() }
-                                    ?.let { " · reset $it" }.orEmpty(),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                            color = NrOnSurfaceVariant,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = {
-                        context.startActivity(
-                            Intent(Settings.ACTION_WIFI_SETTINGS)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Open Wi-Fi settings")
-                }
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = apiUrl,
-                    onValueChange = { apiUrl = it },
+                    onValueChange = {
+                        if (mode != NetworkModeSelection.ACCESS_POINT) apiUrl = it
+                    },
                     label = { Text("API base URL") },
                     placeholder = { Text("http://192.168.4.1") },
                     singleLine = true,
+                    readOnly = mode == NetworkModeSelection.ACCESS_POINT,
+                    supportingText = {
+                        if (mode == NetworkModeSelection.ACCESS_POINT) {
+                            Text("Fixed at the management AP address for Remote Mode.")
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(10.dp))
@@ -346,18 +366,38 @@ fun NetworkModeScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Use the Remote API status card above the module list to check connectivity.",
+                    text = "Use the Remote API status card above to check connectivity.",
                     style = MaterialTheme.typography.bodySmall,
                     color = NrOnSurfaceVariant,
                 )
+                Spacer(Modifier.height(8.dp))
+                RemoteAuthorizedUseWarning()
+                }
+                }
             }
         }
         }
 
-        Spacer(Modifier.height(96.dp))
+        if (embedded && connected) {
+            NrPrimaryButton(
+                text = when {
+                    starting -> "Starting Remote Mode…"
+                    stopping -> "Stopping Remote Mode…"
+                    status.running -> "Stop Remote Mode"
+                    else -> "Start Remote Mode"
+                },
+                onClick = {
+                    if (status.running) confirmStop = true else confirmStart = true
+                },
+                enabled = connected && !starting && !stopping &&
+                    (status.running || ssid.isNotBlank()),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (!embedded) Spacer(Modifier.height(96.dp))
     }
 
-    if (connected) {
+    if (connected && !embedded) {
     ModuleActionFab(
         onClick = {
             if (status.running) confirmStop = true else confirmStart = true

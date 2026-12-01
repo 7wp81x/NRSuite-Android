@@ -473,6 +473,12 @@ private fun MainViewModel.refreshCapturedHandshakes() {
     }.getOrDefault(emptyList())
 }
 
+internal fun MainViewModel.upsertCapturedHandshakeImpl(entry: CapturedHandshakeEntry) {
+    if (entry.bssid.isBlank() || entry.pcapPath.isBlank()) return
+    runCatching { pwnModeStore().upsertCapture(entry) }
+    refreshCapturedHandshakes()
+}
+
 private fun MainViewModel.capturedMacKeys(): Set<String> =
     autoHandshake.captures.value
         .map { it.bssid.uppercase().replace(":", "") }

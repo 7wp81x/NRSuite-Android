@@ -26,9 +26,12 @@ data class RemoteStatusUi(
     val canCheck: Boolean = false,
     val canStopUsb: Boolean = false,
     val canStopRemote: Boolean = false,
+    val rebooting: Boolean = false,
+    val canRebootRemote: Boolean = false,
     val onCheck: (() -> Unit)? = null,
     val onStopUsb: (() -> Unit)? = null,
     val onStopRemote: (() -> Unit)? = null,
+    val onRebootRemote: (() -> Unit)? = null,
 )
 
 val LocalRemoteStatus = compositionLocalOf { RemoteStatusUi() }

@@ -82,6 +82,10 @@ data class RemotePortalStatus(
     val reachable: Boolean = false,
     val running: Boolean = false,
     val transitionPending: Boolean = false,
+    val mode: String = "",
+    val sessionId: Long = 0L,
+    val apiEventsLastId: Long = 0L,
+    val apiSubmissionsLastId: Long = 0L,
     val operatorRegistered: Boolean = false,
     val idleKickSeconds: Int = 120,
     val visitorCount: Int = 0,
@@ -188,4 +192,6 @@ data class RemoteHandshakeArtifact(
     val fileSize: Int,
     val localPath: String,
     val capturedAtMs: Long,
+    val valid: Boolean = true,
+    val validationMessage: String = "",
 )

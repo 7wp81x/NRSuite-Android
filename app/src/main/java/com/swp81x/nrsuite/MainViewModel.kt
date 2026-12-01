@@ -979,6 +979,9 @@ class MainViewModel(internal val app: Application) {
     internal val _networkModeStopping = MutableStateFlow(false)
     val networkModeStopping: StateFlow<Boolean> = _networkModeStopping.asStateFlow()
 
+    internal val _remoteDeviceRebooting = MutableStateFlow(false)
+    val remoteDeviceRebooting: StateFlow<Boolean> = _remoteDeviceRebooting.asStateFlow()
+
     internal val _networkApiCheck = MutableStateFlow(NetworkApiCheckResult())
     val networkApiCheck: StateFlow<NetworkApiCheckResult> = _networkApiCheck.asStateFlow()
 
@@ -996,6 +999,9 @@ class MainViewModel(internal val app: Application) {
 
     internal val _remotePortalStatus = MutableStateFlow(RemotePortalStatus())
     val remotePortalStatus: StateFlow<RemotePortalStatus> = _remotePortalStatus.asStateFlow()
+    internal val _remotePortalActiveFeature = MutableStateFlow<RemotePortalFeature?>(null)
+    internal val remotePortalActiveFeature: StateFlow<RemotePortalFeature?> =
+        _remotePortalActiveFeature.asStateFlow()
 
     internal val _remotePortalBusy = MutableStateFlow(false)
     val remotePortalBusy: StateFlow<Boolean> = _remotePortalBusy.asStateFlow()
@@ -1020,6 +1026,11 @@ class MainViewModel(internal val app: Application) {
         _remoteHandshakeArtifact.asStateFlow()
     internal var remoteHandshakePollJob: Job? = null
     internal var remoteHandshakeAutoDownloadArmed = false
+    internal var expectedRemoteHandshakeSessionId = 0L
+    internal var pendingRemoteHandshakeSsid = ""
+    internal var pendingRemoteHandshakeBssid = ""
+    internal var pendingRemoteHandshakeChannel = 6
+    internal var hasPendingRemoteHandshakeTarget = false
 
     internal val _remoteHtmlTemplateId = MutableStateFlow<String?>(null)
     val remoteHtmlTemplateId: StateFlow<String?> = _remoteHtmlTemplateId.asStateFlow()
@@ -1049,6 +1060,7 @@ class MainViewModel(internal val app: Application) {
         _remotePortalSubmissions.asStateFlow()
     internal var remotePortalLastProcessedSubmissionId = 0L
     internal var remotePortalLastProcessedEventId = 0L
+    internal var remotePortalSessionKey = ""
     internal val recentCaptiveEventFingerprints = linkedMapOf<String, Long>()
     internal val captiveEventDedupeLock = Any()
 
@@ -3619,11 +3631,16 @@ internal fun MainViewModel.handleCaptiveDataEventImpl(event: JSONObject) {
         return
     }
 
-    if (_portalMode.value == "evil_twin") {
+    val activeSource = synchronized(credentialLock) { activeCredentialSession?.source }
+    val evilTwinSession = activeSource == CredentialSource.EVIL_TWIN ||
+        (activeSource == null && _portalMode.value == "evil_twin")
+    val portalSession = activeSource == CredentialSource.PORTAL ||
+        (activeSource == null && _portalMode.value == "portal")
+    if (evilTwinSession) {
         _evilTwinMetrics.update {
             it.copy(capturedPosts = it.capturedPosts + 1)
         }
-    } else {
+    } else if (portalSession) {
         _portalMetrics.update {
             it.copy(capturedPosts = it.capturedPosts + 1)
         }
@@ -3641,7 +3658,7 @@ internal fun MainViewModel.handleCaptiveDataEventImpl(event: JSONObject) {
     }
 
     val submittedPassword = extractCaptivePassword(data)
-    if (submittedPassword.isNotBlank() && _portalMode.value == "evil_twin") {
+    if (submittedPassword.isNotBlank() && evilTwinSession) {
         appendLog("Captured password candidate (${submittedPassword.length} chars).")
         val capturedAt = java.time.LocalTime.now()
             .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"))
@@ -3655,7 +3672,7 @@ internal fun MainViewModel.handleCaptiveDataEventImpl(event: JSONObject) {
         )
         updateForegroundService()
         this.verifyEvilTwinPasswordsImpl()
-    } else if (_portalMode.value == "portal" && details.isNotEmpty()) {
+    } else if (portalSession && details.isNotEmpty()) {
         val capturedAt = java.time.LocalTime.now()
             .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"))
         val value = submittedPassword.ifBlank {

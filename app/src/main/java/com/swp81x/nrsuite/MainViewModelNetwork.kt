@@ -9,6 +9,7 @@ import com.swp81x.nrsuite.core.network.NetworkModeSelection
 import com.swp81x.nrsuite.core.network.NetworkModeStatus
 import com.swp81x.nrsuite.core.network.NetworkProfile
 import com.swp81x.nrsuite.core.network.networkApiIdentityUrl
+import com.swp81x.nrsuite.core.network.networkApiRebootUrl
 import com.swp81x.nrsuite.core.network.networkApiStatusUrl
 import com.swp81x.nrsuite.core.network.normalizeNetworkApiBaseUrl
 import com.swp81x.nrsuite.core.network.networkApiStopUrl
@@ -21,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -29,6 +31,14 @@ import org.json.JSONObject
 private const val NETWORK_API_TIMEOUT_MS = 4_000
 private const val NETWORK_API_FAST_TIMEOUT_MS = 2_000
 private const val DEFAULT_AP_PASSWORD = "admin@nrsuite"
+internal const val DEFAULT_REMOTE_API_URL = "http://192.168.4.1"
+
+private fun NetworkProfile.withDefaultRemoteApiUrl(): NetworkProfile {
+    if (mode == NetworkModeSelection.ACCESS_POINT && apiUrl.isBlank()) {
+        return copy(apiUrl = DEFAULT_REMOTE_API_URL)
+    }
+    return this
+}
 
 private fun defaultNetworkProfileForDevice(
     deviceId: String,
@@ -46,7 +56,9 @@ private fun defaultNetworkProfileForDevice(
         channel = 6,
         hiddenSsid = false,
         autoStart = true,
-        apiUrl = apiUrl,
+        apiUrl = apiUrl.ifBlank {
+            if (mode == NetworkModeSelection.ACCESS_POINT) DEFAULT_REMOTE_API_URL else ""
+        },
         expectedDeviceId = deviceId.uppercase(),
     )
 }
@@ -62,8 +74,10 @@ internal fun MainViewModel.ensureNetworkProfileForDeviceImpl(
     val key = deviceId.trim().uppercase()
     if (key.isBlank()) return NetworkProfile(mode = mode)
     _selectedNetworkMode.value = mode
-    val existing = networkSettingsStore.load(key, mode)
-    if (existing != null) {
+    val stored = networkSettingsStore.load(key, mode)
+    if (stored != null) {
+        val existing = stored.withDefaultRemoteApiUrl()
+        if (existing != stored) networkSettingsStore.save(key, existing)
         if (mode == NetworkModeSelection.ACCESS_POINT) {
             _networkProfiles.update { it + (key to existing) }
         }
@@ -85,10 +99,10 @@ internal fun MainViewModel.ensureNetworkProfileForDeviceImpl(
             ssid = legacy.ssid.ifBlank { fallback.ssid },
             password = legacy.password.ifBlank { fallback.password },
             expectedDeviceId = key,
-            apiUrl = legacy.apiUrl.ifBlank { apiUrl },
-        )
+            apiUrl = legacy.apiUrl.ifBlank { fallback.apiUrl },
+        ).withDefaultRemoteApiUrl()
     } else {
-        fallback
+        fallback.withDefaultRemoteApiUrl()
     }
     if (mode == NetworkModeSelection.ACCESS_POINT) {
         _networkProfiles.update { it + (key to profile) }
@@ -129,7 +143,7 @@ internal fun MainViewModel.saveNetworkProfileImpl(profile: NetworkProfile) {
         return
     }
     val key = deviceId.trim().uppercase()
-    val updated = profile.copy(expectedDeviceId = key)
+    val updated = profile.copy(expectedDeviceId = key).withDefaultRemoteApiUrl()
     if (updated.mode == NetworkModeSelection.ACCESS_POINT) {
         _networkProfiles.update { it + (key to updated) }
     }
@@ -342,6 +356,71 @@ internal fun MainViewModel.stopNetworkModeImpl() {
     }
 }
 
+internal fun MainViewModel.rebootRemoteDeviceImpl() {
+    if (_remoteDeviceRebooting.value) return
+    val profile = _networkModeProfile.value
+    val deviceId = profile.expectedDeviceId.ifBlank { _activeNetworkDeviceId.value.orEmpty() }
+    val credential = if (deviceId.isBlank()) null else networkApiCredentialStore.load(deviceId)
+    if (credential == null) {
+        _toastMessage.value = "Remote API is not paired. Connect over USB and verify the API key."
+        return
+    }
+    val apiBase = normalizeNetworkApiBaseUrl(profile.apiUrl.ifBlank { credential.apiUrl })
+    if (apiBase.isBlank()) {
+        _toastMessage.value = "Enter the API URL before rebooting the device."
+        return
+    }
+    _remoteDeviceRebooting.value = true
+    scope.launch {
+        try {
+            val (accepted, detail) = networkApiRebootRequest(apiBase, credential.token)
+            if (!accepted) {
+                _toastMessage.value = "Remote reboot failed: $detail"
+                appendLog("Remote reboot failed: $detail", level = LogLevel.ERROR, tag = "network")
+                return@launch
+            }
+            _networkApiCheck.value = NetworkApiCheckResult(
+                kind = NetworkApiCheckKind.CHECKING,
+                detail = "Device rebooting; waiting for the management AP and Remote API…",
+            )
+            _toastMessage.value = "Device rebooting; waiting for it to return."
+            appendLog("Remote reboot accepted; waiting for reconnect.", tag = "network")
+            delay(4_000)
+            repeat(30) {
+                val result = networkApiCheckRequest(
+                    baseUrl = apiBase,
+                    token = credential.token,
+                    expectedDeviceId = credential.deviceId,
+                    expectedKeyId = credential.keyId,
+                )
+                if (result.kind == NetworkApiCheckKind.READY) {
+                    _networkApiCheck.value = result
+                    _networkModeStatus.update {
+                        it.copy(
+                            running = true,
+                            mode = "ap",
+                            apiUp = true,
+                            webModeActive = true,
+                            error = null,
+                        )
+                    }
+                    _toastMessage.value = "Device reconnected."
+                    appendLog("Remote device reconnected after reboot.", tag = "network")
+                    return@launch
+                }
+                delay(2_000)
+            }
+            _networkApiCheck.value = NetworkApiCheckResult(
+                kind = NetworkApiCheckKind.UNREACHABLE,
+                detail = "Device did not return. Join the management AP and tap Refresh.",
+            )
+            _toastMessage.value = "Device did not return; reconnect to the management AP and refresh."
+        } finally {
+            _remoteDeviceRebooting.value = false
+        }
+    }
+}
+
 internal fun MainViewModel.stopRemoteWebModeImpl() {
     val profile = _networkModeProfile.value
     val deviceId = profile.expectedDeviceId.ifBlank { _activeNetworkDeviceId.value.orEmpty() }
@@ -472,12 +551,27 @@ internal fun MainViewModel.autoCheckNetworkTargetsImpl(manual: Boolean = false) 
             }
             val chosen = ready ?: detected ?: failure
             if (chosen != null) {
-                // Automatic API checks must not switch the active device/profile.
-                // Doing so rewrites the Remote Config form fields while the user
-                // is editing SSID/password/API URL. Only use the check result for
-                // the already-selected device; select a device only if none exists.
-                val activeId = _activeNetworkDeviceId.value
-                if (activeId.isNullOrBlank()) {
+                // Follow whichever paired Remote API is actually reachable on
+                // the current Wi-Fi link. This replaces manual target switching:
+                // the active profile always tracks the management AP/API that
+                // just answered. Only fall back to the first detected/failed
+                // target when no profile has been selected yet.
+                var activeId = _activeNetworkDeviceId.value
+                if (ready != null && activeId != ready.first) {
+                    val previous = activeId
+                    activeId = ready.first
+                    _activeNetworkDeviceId.value = ready.first
+                    _networkModeProfile.value = _networkProfiles.value[ready.first]
+                        ?: _networkModeProfile.value
+                    networkSettingsStore.setSelectedDeviceId(ready.first)
+                    if (!previous.isNullOrBlank()) {
+                        appendLog(
+                            "Remote API target switched to ${ready.first}.",
+                            tag = "network",
+                        )
+                    }
+                } else if (activeId.isNullOrBlank()) {
+                    activeId = chosen.first
                     _activeNetworkDeviceId.value = chosen.first
                     _networkModeProfile.value = _networkProfiles.value[chosen.first]
                         ?: _networkModeProfile.value
@@ -801,6 +895,43 @@ private suspend fun networkApiStopRequest(
     val stopUrl = networkApiStopUrl(baseUrl)
         ?: return@withContext false to "Invalid API URL."
     val url = runCatching { URL(stopUrl) }.getOrNull()
+        ?: return@withContext false to "Invalid API URL."
+    var connection: HttpURLConnection? = null
+    try {
+        connection = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = NETWORK_API_TIMEOUT_MS
+            readTimeout = NETWORK_API_TIMEOUT_MS
+            instanceFollowRedirects = false
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Content-Length", "0")
+            setRequestProperty("Authorization", "Bearer $token")
+        }
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val body = stream?.bufferedReader()?.use { it.readText().take(8 * 1024) }.orEmpty()
+        if (code in 200..299) {
+            true to body
+        } else {
+            false to "HTTP $code${body.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""}"
+        }
+    } catch (_: IOException) {
+        false to "Could not reach $baseUrl."
+    } catch (error: Throwable) {
+        false to (error.message ?: error.javaClass.simpleName)
+    } finally {
+        connection?.disconnect()
+    }
+}
+
+private suspend fun networkApiRebootRequest(
+    baseUrl: String,
+    token: String,
+): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+    val rebootUrl = networkApiRebootUrl(baseUrl)
+        ?: return@withContext false to "Invalid API URL."
+    val url = runCatching { URL(rebootUrl) }.getOrNull()
         ?: return@withContext false to "Invalid API URL."
     var connection: HttpURLConnection? = null
     try {

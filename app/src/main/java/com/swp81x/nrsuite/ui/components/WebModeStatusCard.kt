@@ -1,5 +1,7 @@
 package com.swp81x.nrsuite.ui.components
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -25,9 +29,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -43,6 +53,7 @@ fun WebModeStatusCard(
     status: RemoteStatusUi,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val statusColor = if (status.kind == RemoteStatusKind.READY) {
         RemoteStatusCyan
     } else {
@@ -116,6 +127,17 @@ fun WebModeStatusCard(
                 )
             }
 
+            status.activeDeviceId?.takeIf { it.isNotBlank() }?.let { deviceId ->
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Active device: $deviceId",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                    ),
+                    color = NrOnSurfaceVariant,
+                )
+            }
+
             if (status.kind == RemoteStatusKind.READY) {
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -127,6 +149,65 @@ fun WebModeStatusCard(
                 )
             }
 
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_WIFI_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Open Wi-Fi settings")
+            }
+
+            if (status.canRebootRemote && status.onRebootRemote != null) {
+                Spacer(Modifier.height(10.dp))
+                var confirmReboot by remember { mutableStateOf(false) }
+                OutlinedButton(
+                    onClick = { confirmReboot = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !status.rebooting,
+                ) {
+                    if (status.rebooting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(if (status.rebooting) "Rebooting device…" else "Reboot device")
+                }
+                if (confirmReboot) {
+                    AlertDialog(
+                        onDismissRequest = { confirmReboot = false },
+                        title = { Text("Reboot device?") },
+                        text = {
+                            Text(
+                                "The management AP and Remote API will disconnect. " +
+                                    "The device will restart and should restore Remote Mode automatically. " +
+                                    "Do not unplug the device while it restarts.",
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    confirmReboot = false
+                                    status.onRebootRemote?.invoke()
+                                },
+                            ) { Text("Reboot") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { confirmReboot = false }) { Text("Cancel") }
+                        },
+                    )
+                }
+            }
             if (status.canStopUsb) {
                 Spacer(Modifier.height(10.dp))
                 Button(
