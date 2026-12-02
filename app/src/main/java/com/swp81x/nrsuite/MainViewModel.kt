@@ -6,6 +6,7 @@ import android.content.Intent
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.net.Uri
+import android.util.Base64
 import androidx.documentfile.provider.DocumentFile
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -59,7 +60,6 @@ import com.swp81x.nrsuite.core.serial.SerialLogLine
 import com.swp81x.nrsuite.core.rfid.RfidUiState
 import com.swp81x.nrsuite.core.hid.PinBruteforceUiState
 import com.swp81x.nrsuite.core.flasher.UsbSerialFlasherTransport
-import com.swp81x.nrsuite.core.eapol.EapolHandshakeTracker
 import com.swp81x.nrsuite.core.history.HistoryLevel
 import com.swp81x.nrsuite.core.flasher.FirmwareFlashDeviceState
 import com.swp81x.nrsuite.core.history.HistoryEntry
@@ -86,6 +86,20 @@ import com.swp81x.nrsuite.core.ir.IrZipExtractor
 import com.swp81x.nrsuite.core.log.LogEntry
 import com.swp81x.nrsuite.core.log.LogLevel
 import com.swp81x.nrsuite.core.mesh.MeshCredentialStore
+import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
+import com.swp81x.nrsuite.core.network.NetworkApiCheckResult
+import com.swp81x.nrsuite.core.network.RemotePortalEventEntry
+import com.swp81x.nrsuite.core.network.RemotePortalStatus
+import com.swp81x.nrsuite.core.network.RemoteHandshakeArtifact
+import com.swp81x.nrsuite.core.network.RemoteHandshakeCaptureStatus
+import com.swp81x.nrsuite.core.network.RemotePortalSubmissionEntry
+import com.swp81x.nrsuite.core.network.RemoteWifiScanState
+import com.swp81x.nrsuite.core.network.NetworkApiCredential
+import com.swp81x.nrsuite.core.network.NetworkApiCredentialStore
+import com.swp81x.nrsuite.core.network.NetworkModeSelection
+import com.swp81x.nrsuite.core.network.NetworkModeStatus
+import com.swp81x.nrsuite.core.network.NetworkProfile
+import com.swp81x.nrsuite.core.network.NetworkSettingsStore
 import com.swp81x.nrsuite.core.notifications.NrSuiteNotifications
 import com.swp81x.nrsuite.core.update.AppUpdateInfo
 import com.swp81x.nrsuite.core.update.AppUpdateDownloadState
@@ -165,6 +179,10 @@ data class CapturedPassword(
     val capturedAt: String,
 )
 
+data class CaptureOverwritePrompt(
+    val fileName: String,
+)
+
 data class UsbAttachPrompt(
     val device: com.swp81x.nrsuite.core.usb.UsbSerialDevice,
     val hasPermission: Boolean,
@@ -192,6 +210,7 @@ internal data class DeviceSession(
 internal enum class WifiScanDestination { WIFI, TARGETS, CHANNEL_ANALYZER, WPS, WPS_ATTEMPT_TARGETS }
 
 internal const val PREF_EVIL_TWIN_SAVE_PCAP = "evil_twin_save_pcap"
+internal const val PREF_REMOTE_AUTO_OPEN_WIFI_SETTINGS = "remote_auto_open_wifi_settings"
 internal const val PREF_SERIAL_MONITOR_SHOW_TIMESTAMPS = "serial_monitor_show_timestamps"
 internal const val PREF_SERIAL_MONITOR_WRAP_LINES = "serial_monitor_wrap_lines"
 internal const val PREF_SERIAL_MONITOR_TEXT_SIZE_SP = "serial_monitor_text_size_sp"
@@ -209,6 +228,7 @@ class MainViewModel(internal val app: Application) {
     )
 
     internal val usbOperationMutex = Mutex()
+    internal val remoteHandshakeSyncMutex = Mutex()
 
     internal val autoHandshake = AutoHandshakeRuntime()
     val pwnModeQueueState get() = autoHandshake.pwnQueueState
@@ -240,6 +260,11 @@ class MainViewModel(internal val app: Application) {
     internal val _requiresRootDirectory = MutableStateFlow(false)
     val requiresRootDirectory: StateFlow<Boolean> = _requiresRootDirectory.asStateFlow()
 
+    internal val _captureOverwritePrompt = MutableStateFlow<CaptureOverwritePrompt?>(null)
+    val captureOverwritePrompt: StateFlow<CaptureOverwritePrompt?> =
+        _captureOverwritePrompt.asStateFlow()
+    internal var pendingCaptureOverwriteRequest: SniffRequest? = null
+
     // Process-local by design: resets to ON when the app process restarts.
     internal val _portalFirmwareNoticeEnabled = MutableStateFlow(true)
     val portalFirmwareNoticeEnabled: StateFlow<Boolean> =
@@ -251,6 +276,12 @@ class MainViewModel(internal val app: Application) {
     internal val _evilTwinSavePcap =
         MutableStateFlow(preferences.getBoolean(PREF_EVIL_TWIN_SAVE_PCAP, false))
     val evilTwinSavePcap: StateFlow<Boolean> = _evilTwinSavePcap.asStateFlow()
+
+    internal val _remoteAutoOpenWifiSettings = MutableStateFlow(
+        preferences.getBoolean(PREF_REMOTE_AUTO_OPEN_WIFI_SETTINGS, false),
+    )
+    val remoteAutoOpenWifiSettings: StateFlow<Boolean> =
+        _remoteAutoOpenWifiSettings.asStateFlow()
 
     internal val _actionError = MutableStateFlow<String?>(null)
     val actionError: StateFlow<String?> = _actionError.asStateFlow()
@@ -913,6 +944,132 @@ class MainViewModel(internal val app: Application) {
     internal val _portalChannel = MutableStateFlow(0)
     val portalChannel: StateFlow<Int> = _portalChannel.asStateFlow()
 
+    internal val networkSettingsStore = NetworkSettingsStore(app)
+    internal val networkApiCredentialStore = NetworkApiCredentialStore(app)
+
+    internal val _networkProfiles = MutableStateFlow(
+        networkSettingsStore.loadAllForMode(NetworkModeSelection.ACCESS_POINT),
+    )
+    val networkProfiles: StateFlow<Map<String, NetworkProfile>> = _networkProfiles.asStateFlow()
+
+    internal val _selectedNetworkMode = MutableStateFlow(NetworkModeSelection.ACCESS_POINT)
+    val selectedNetworkMode: StateFlow<NetworkModeSelection> = _selectedNetworkMode.asStateFlow()
+
+    internal val _activeNetworkDeviceId = MutableStateFlow(
+        networkSettingsStore.selectedDeviceId()
+            ?.uppercase()
+            ?.takeIf { it in _networkProfiles.value.keys }
+            ?: _networkProfiles.value.keys.firstOrNull(),
+    )
+    val activeNetworkDeviceId: StateFlow<String?> = _activeNetworkDeviceId.asStateFlow()
+
+    internal val _networkModeProfile = MutableStateFlow(
+        _activeNetworkDeviceId.value
+            ?.let { _networkProfiles.value[it] }
+            ?: NetworkProfile(),
+    )
+    val networkModeProfile: StateFlow<NetworkProfile> = _networkModeProfile.asStateFlow()
+
+    internal val _networkModeStatus = MutableStateFlow(NetworkModeStatus())
+    val networkModeStatus: StateFlow<NetworkModeStatus> = _networkModeStatus.asStateFlow()
+
+    internal val _networkModeStarting = MutableStateFlow(false)
+    val networkModeStarting: StateFlow<Boolean> = _networkModeStarting.asStateFlow()
+
+    internal val _networkModeStopping = MutableStateFlow(false)
+    val networkModeStopping: StateFlow<Boolean> = _networkModeStopping.asStateFlow()
+
+    internal val _remoteDeviceRebooting = MutableStateFlow(false)
+    val remoteDeviceRebooting: StateFlow<Boolean> = _remoteDeviceRebooting.asStateFlow()
+
+    internal val _networkApiCheck = MutableStateFlow(NetworkApiCheckResult())
+    val networkApiCheck: StateFlow<NetworkApiCheckResult> = _networkApiCheck.asStateFlow()
+
+    internal val _networkAutoChecking = MutableStateFlow(false)
+    val networkAutoChecking: StateFlow<Boolean> = _networkAutoChecking.asStateFlow()
+
+    internal val _networkManualChecking = MutableStateFlow(false)
+    val networkManualChecking: StateFlow<Boolean> = _networkManualChecking.asStateFlow()
+
+    internal val _networkLastSuccessAtMs = MutableStateFlow(0L)
+    val networkLastSuccessAtMs: StateFlow<Long> = _networkLastSuccessAtMs.asStateFlow()
+
+    internal val _networkApiKeyId = MutableStateFlow("")
+    val networkApiKeyId: StateFlow<String> = _networkApiKeyId.asStateFlow()
+
+    internal val _remotePortalStatus = MutableStateFlow(RemotePortalStatus())
+    val remotePortalStatus: StateFlow<RemotePortalStatus> = _remotePortalStatus.asStateFlow()
+    internal val _remotePortalActiveFeature = MutableStateFlow<RemotePortalFeature?>(null)
+    internal val remotePortalActiveFeature: StateFlow<RemotePortalFeature?> =
+        _remotePortalActiveFeature.asStateFlow()
+
+    internal val _remotePortalBusy = MutableStateFlow(false)
+    val remotePortalBusy: StateFlow<Boolean> = _remotePortalBusy.asStateFlow()
+
+    internal val _remoteWifiScan = MutableStateFlow(RemoteWifiScanState())
+    val remoteWifiScan: StateFlow<RemoteWifiScanState> = _remoteWifiScan.asStateFlow()
+
+    internal val _remoteWifiScanBusy = MutableStateFlow(false)
+    val remoteWifiScanBusy: StateFlow<Boolean> = _remoteWifiScanBusy.asStateFlow()
+
+    internal val _remoteHandshakeCapture = MutableStateFlow(RemoteHandshakeCaptureStatus())
+    val remoteHandshakeCapture: StateFlow<RemoteHandshakeCaptureStatus> =
+        _remoteHandshakeCapture.asStateFlow()
+    internal val _remoteHandshakeCaptureBusy = MutableStateFlow(false)
+    val remoteHandshakeCaptureBusy: StateFlow<Boolean> =
+        _remoteHandshakeCaptureBusy.asStateFlow()
+    internal val _remoteHandshakeDownloading = MutableStateFlow(false)
+    val remoteHandshakeDownloading: StateFlow<Boolean> =
+        _remoteHandshakeDownloading.asStateFlow()
+    internal val _remoteHandshakeArtifact = MutableStateFlow<RemoteHandshakeArtifact?>(null)
+    val remoteHandshakeArtifact: StateFlow<RemoteHandshakeArtifact?> =
+        _remoteHandshakeArtifact.asStateFlow()
+    internal var remoteHandshakePollJob: Job? = null
+    internal var remoteHandshakeAutoDownloadArmed = false
+    internal var expectedRemoteHandshakeSessionId = 0L
+    internal var pendingRemoteHandshakeSsid = ""
+    internal var pendingRemoteHandshakeBssid = ""
+    internal var pendingRemoteHandshakeChannel = 6
+    internal var hasPendingRemoteHandshakeTarget = false
+
+    internal val _remoteHtmlTemplateId = MutableStateFlow<String?>(null)
+    val remoteHtmlTemplateId: StateFlow<String?> = _remoteHtmlTemplateId.asStateFlow()
+    internal val _remoteHtmlTemplateName = MutableStateFlow<String?>(null)
+    val remoteHtmlTemplateName: StateFlow<String?> = _remoteHtmlTemplateName.asStateFlow()
+    internal val _remoteHtmlTemplateUploading = MutableStateFlow(false)
+    val remoteHtmlTemplateUploading: StateFlow<Boolean> = _remoteHtmlTemplateUploading.asStateFlow()
+    internal val _remoteHtmlTemplateProgress = MutableStateFlow(0)
+    val remoteHtmlTemplateProgress: StateFlow<Int> = _remoteHtmlTemplateProgress.asStateFlow()
+    internal val _remoteHtmlTemplateMessage = MutableStateFlow<String?>(null)
+    val remoteHtmlTemplateMessage: StateFlow<String?> = _remoteHtmlTemplateMessage.asStateFlow()
+    internal val _remoteHtmlTemplateMessageError = MutableStateFlow(false)
+    val remoteHtmlTemplateMessageError: StateFlow<Boolean> = _remoteHtmlTemplateMessageError.asStateFlow()
+    internal val _remoteHtmlSelectedUri = MutableStateFlow<android.net.Uri?>(null)
+    val remoteHtmlSelectedUri: StateFlow<android.net.Uri?> = _remoteHtmlSelectedUri.asStateFlow()
+    internal val _remoteHtmlSelectedSize = MutableStateFlow<Long?>(null)
+    val remoteHtmlSelectedSize: StateFlow<Long?> = _remoteHtmlSelectedSize.asStateFlow()
+
+    internal val _remotePortalLogs = MutableStateFlow<List<String>>(emptyList())
+    val remotePortalLogs: StateFlow<List<String>> = _remotePortalLogs.asStateFlow()
+
+    internal val _remotePortalEvents = MutableStateFlow<List<RemotePortalEventEntry>>(emptyList())
+    val remotePortalEvents: StateFlow<List<RemotePortalEventEntry>> = _remotePortalEvents.asStateFlow()
+
+    internal val _remotePortalSubmissions = MutableStateFlow<List<RemotePortalSubmissionEntry>>(emptyList())
+    val remotePortalSubmissions: StateFlow<List<RemotePortalSubmissionEntry>> =
+        _remotePortalSubmissions.asStateFlow()
+    internal var remotePortalLastProcessedSubmissionId = 0L
+    internal var remotePortalLastProcessedEventId = 0L
+    internal var remotePortalSessionKey = ""
+    internal val recentCaptiveEventFingerprints = linkedMapOf<String, Long>()
+    internal val captiveEventDedupeLock = Any()
+
+    internal var remoteCaptureSessionId = 0L
+    internal var remoteHandshakeDownloadedToken = ""
+    internal var remoteCapturePcapFile: File? = null
+    internal var remoteCaptureLastHandshakeSignature = ""
+    internal var remotePortalSessionActive = false
+
     internal val _portalMetrics = MutableStateFlow(PortalSessionMetrics())
     val portalMetrics: StateFlow<PortalSessionMetrics> = _portalMetrics.asStateFlow()
 
@@ -1526,6 +1683,11 @@ class MainViewModel(internal val app: Application) {
     fun setEvilTwinSavePcap(enabled: Boolean) {
         _evilTwinSavePcap.value = enabled
         preferences.edit().putBoolean(PREF_EVIL_TWIN_SAVE_PCAP, enabled).apply()
+    }
+
+    fun setRemoteAutoOpenWifiSettings(enabled: Boolean) {
+        _remoteAutoOpenWifiSettings.value = enabled
+        preferences.edit().putBoolean(PREF_REMOTE_AUTO_OPEN_WIFI_SETTINGS, enabled).apply()
     }
 
     fun clearMacLookup() {
@@ -2244,9 +2406,9 @@ class MainViewModel(internal val app: Application) {
         val session = activeCredentialSession ?: return
         activeCredentialSession = null
 
-        // Portal/rogue-AP sessions can capture a lot of data, so only persist
-        // them when at least one submission was actually captured.
-        if (session.source == CredentialSource.PORTAL && session.credentials.isEmpty()) {
+        // Do not persist empty sessions. A session is only meaningful once it
+        // contains at least one submitted credential or verified result.
+        if (session.credentials.isEmpty()) {
             return
         }
 
@@ -2376,6 +2538,10 @@ class MainViewModel(internal val app: Application) {
 
     fun clearEvilTwinVisitors() = this.clearEvilTwinVisitorsImpl()
 
+    fun setRemoteHtmlFile(uri: Uri, name: String?) =
+        this.setRemoteHtmlFileImpl(uri, name)
+
+    fun kickPortalVisitor(mac: String) = this.kickPortalVisitorImpl(mac)
 
     fun stopPortal() = this.stopPortalImpl()
 
@@ -2570,6 +2736,10 @@ class MainViewModel(internal val app: Application) {
 
     fun stopSniff() = this.stopSniffImpl()
 
+    fun confirmCaptureOverwrite() = this.confirmCaptureOverwriteImpl()
+
+    fun cancelCaptureOverwrite() = this.cancelCaptureOverwriteImpl()
+
     fun startAutoHandshake(config: AutoHandshakeConfig) = this.startAutoHandshakeImpl(config)
 
     fun stopAutoHandshake() = this.stopAutoHandshakeImpl()
@@ -2612,7 +2782,7 @@ class MainViewModel(internal val app: Application) {
             _portalRunning.value -> {
                 if (_portalMode.value == "evil_twin") "Evil Twin" else "Captive Portal"
             }
-            _sniffing.value -> "Packet Sniffer"
+            _sniffing.value -> "Packet Capture"
             _beaconRunning.value -> "Beacon Broadcast"
             _deauthRunning.value -> "Deauthentication"
             _deauthDetectorRunning.value -> "Deauth Detector"
@@ -2942,6 +3112,29 @@ class MainViewModel(internal val app: Application) {
                                 "SoftAP clients connected: $clients"
                             )
                         }
+                        "portal_client_kicked" -> {
+                            val mac = event.optString("mac", "")
+                            val reason = event.optString("reason", "manual")
+                            if (mac.isNotBlank()) {
+                                val update: (List<PortalVisitor>) -> List<PortalVisitor> = { visitors ->
+                                    visitors.map { visitor ->
+                                        if (visitor.mac.equals(mac, ignoreCase = true)) {
+                                            visitor.copy(active = false, kicked = true)
+                                        } else {
+                                            visitor
+                                        }
+                                    }
+                                }
+                                if (_portalMode.value == "evil_twin") {
+                                    _evilTwinVisitors.update(update)
+                                } else {
+                                    _portalVisitors.update(update)
+                                }
+                            }
+                            this@MainViewModel.portalLogImpl(
+                                "Visitor kicked: ${mac.ifBlank { "unknown" }} | reason: $reason"
+                            )
+                        }
                         "portal_dns_hijack" -> {
                             val clientIp = event.optString("client_ip", "unknown")
                             val destination = event.optString("destination", "unknown")
@@ -2963,72 +3156,7 @@ class MainViewModel(internal val app: Application) {
                                     "count: $count$heapText"
                             )
                         }
-                        "captive_data" -> {
-                            if (_portalMode.value == "evil_twin") {
-                                _evilTwinMetrics.update {
-                                    it.copy(capturedPosts = it.capturedPosts + 1)
-                                }
-                            } else {
-                                _portalMetrics.update {
-                                    it.copy(capturedPosts = it.capturedPosts + 1)
-                                }
-                            }
-                            val ip = event.optString("ip", "unknown")
-                            val userAgent = event.optString("user_agent", "")
-                            val data = event.optJSONObject("data")
-                            val fields = data?.keys()?.asSequence()?.joinToString(", ") { key ->
-                                "$key=${data.optString(key)}"
-                            } ?: ""
-                            appendLog("Captive data received from $ip.")
-                            this@MainViewModel.portalLogImpl("POST /login from $ip | UA: $userAgent | data: $fields")
-                            val details = linkedMapOf<String, String>()
-                            data?.keys()?.forEach { key ->
-                                details[key] = data.optString(key)
-                            }
-
-                            val submittedPassword = extractCaptivePassword(data)
-                            if (submittedPassword.isNotBlank() && _portalMode.value == "evil_twin") {
-                                appendLog("Captured password candidate (${submittedPassword.length} chars).")
-                                val capturedAt = java.time.LocalTime.now()
-                                    .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"))
-                                _evilTwinPasswords.update {
-                                    (it + CapturedPassword(submittedPassword, capturedAt)).takeLast(50)
-                                }
-                                NrSuiteNotifications.notifyCredential(
-                                    app,
-                                    "Evil Twin credential received",
-                                    "$ip · password candidate (${submittedPassword.length} chars)",
-                                )
-                                updateForegroundService()
-                                this@MainViewModel.verifyEvilTwinPasswordsImpl()
-                            } else if (_portalMode.value == "portal" && details.isNotEmpty()) {
-                                val capturedAt = java.time.LocalTime.now()
-                                    .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"))
-                                val value = submittedPassword.ifBlank {
-                                    details.values.firstOrNull().orEmpty()
-                                }
-                                val credential = CapturedCredential(
-                                    value = value,
-                                    capturedAt = capturedAt,
-                                    status = CredentialStatus.UNVERIFIED,
-                                    source = CredentialSource.PORTAL,
-                                    details = details,
-                                )
-                                synchronized(credentialLock) {
-                                    activeCredentialSession = activeCredentialSession
-                                        ?.takeIf { it.source == CredentialSource.PORTAL }
-                                        ?.let { it.copy(credentials = it.credentials + credential) }
-                                }
-                                _portalCredentials.update { (it + credential).takeLast(100) }
-                                appendLog("Portal credential captured (${details.size} field(s)).")
-                                NrSuiteNotifications.notifyCredential(
-                                    app,
-                                    "Portal credential received",
-                                    "$ip · ${details.size} field(s)",
-                                )
-                                updateForegroundService()
-                            }
-                        }
+                        "captive_data" -> handleCaptiveDataEventImpl(event)
                         "client_associated" -> {
                             // This event is filtered to the real target BSSID. It
                             // is useful context for deauth/reconnect activity but
@@ -3129,6 +3257,20 @@ class MainViewModel(internal val app: Application) {
                                 "device=$fingerprint $event",
                             )
                         }
+                        "network_diag" -> {
+                            android.util.Log.i(
+                                "NRSuiteFirmwareDiag",
+                                "device=$fingerprint $event",
+                            )
+                            val stage = event.optString("stage", "unknown")
+                            val result = event.optString("result", "")
+                            val error = event.optString("error", "")
+                            appendLog(
+                                "Firmware network diag: $stage $result" +
+                                    error.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty(),
+                                tag = "network-diag",
+                            )
+                        }
                         "heartbeat" -> Unit
                     }
                 }
@@ -3136,9 +3278,37 @@ class MainViewModel(internal val app: Application) {
         )
 
         deviceSessions[fingerprint]?.observers = observers
-        _deviceConnectionStates.update { it + (fingerprint to session.state.value) }
+        val observedState = session.state.value
+        _deviceConnectionStates.update { it + (fingerprint to observedState) }
         if (fingerprint == activeDeviceFingerprint) {
-            _connectionState.value = session.state.value
+            _connectionState.value = observedState
+            if (observedState is ConnectionState.Connected && observedState.networkRunning) {
+                val alternative = deviceSessions.entries.firstOrNull { (key, entry) ->
+                    key != fingerprint &&
+                        (entry.session.state.value as? ConnectionState.Connected)?.networkRunning != true
+                }
+                if (alternative != null) {
+                    _primaryFingerprint.value = alternative.key
+                    _connectionState.value = alternative.value.session.state.value
+                    appendLog(
+                        "Active USB device moved to ${alternative.value.device.displayName}: " +
+                            "the previous device is in Web Mode.",
+                        tag = "USB",
+                    )
+                }
+            }
+        } else if (observedState is ConnectionState.Connected && !observedState.networkRunning) {
+            val activeState = activeDeviceFingerprint
+                ?.let { _deviceConnectionStates.value[it] as? ConnectionState.Connected }
+            if (activeState?.networkRunning == true) {
+                _primaryFingerprint.value = fingerprint
+                _connectionState.value = observedState
+                appendLog(
+                    "Active USB device moved to ${deviceSessions[fingerprint]?.device?.displayName}: " +
+                        "the previous device is in Web Mode.",
+                    tag = "USB",
+                )
+            }
         }
     }
 
@@ -3351,7 +3521,11 @@ class MainViewModel(internal val app: Application) {
             ?: "Selected folder"
     }
 
-    internal fun exportPcapToRootIfConfigured(sourceFile: File?, force: Boolean = false) {
+    internal fun exportPcapToRootIfConfigured(
+        sourceFile: File?,
+        force: Boolean = false,
+        subdirectory: String = "Captures",
+    ) {
         val rootUri = _exportDirectory.value ?: return
         if (sourceFile == null || !sourceFile.exists() || sourceFile.length() == 0L) return
 
@@ -3363,7 +3537,11 @@ class MainViewModel(internal val app: Application) {
 
         scope.launch(Dispatchers.IO) {
             runCatching {
-                val pcapDirUri = ensureChildDirectory(rootUri, "Pcap")?.uri ?: rootUri
+                val pcapRoot = ensureChildDirectory(rootUri, "Pcap")
+                val pcapDir = pcapRoot?.let { parent ->
+                    parent.findFile(subdirectory) ?: parent.createDirectory(subdirectory)
+                }
+                val pcapDirUri = pcapDir?.uri ?: pcapRoot?.uri ?: rootUri
                 val displayName = sourceFile.name
                 val documentUri = createPcapDocumentInDirectory(pcapDirUri, displayName)
                 app.contentResolver.openOutputStream(documentUri, "wt")?.use { output ->
@@ -3374,7 +3552,7 @@ class MainViewModel(internal val app: Application) {
 
                 appendLog(
                     "PCAP exported to " +
-                        "${displayNameForTreeUri(rootUri)}/Pcap/$displayName",
+                        "${displayNameForTreeUri(rootUri)}/Pcap/$subdirectory/$displayName",
                 )
             }.onFailure { error ->
                 synchronized(exportedCapturePaths) {
@@ -3413,5 +3591,112 @@ class MainViewModel(internal val app: Application) {
         private const val PREF_FIRMWARE_ONBOARDING_DISMISSED = "firmware_onboarding_dismissed"
         private const val DISCONNECT_TEARDOWN_WAIT_MS = 8_000L
         internal val MAC_PATTERN = Regex("^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
+    }
+}
+
+
+/**
+ * Applies a captive_data event to the same credential/session/notification
+ * pipeline for both USB event delivery and remote API polling.
+ */
+internal fun MainViewModel.handleCaptiveDataEventImpl(event: JSONObject) {
+    val data = event.optJSONObject("data")
+    val stableData = data?.keys()?.asSequence()?.sorted()?.joinToString("&") { key ->
+        "$key=${data.optString(key)}"
+    }.orEmpty()
+    val fingerprint = listOf(
+        event.optString("ip", ""),
+        event.optString("request_type", ""),
+        event.optString("timestamp", ""),
+        stableData,
+    ).joinToString("|")
+    val now = System.currentTimeMillis()
+    val duplicate = synchronized(captiveEventDedupeLock) {
+        val staleBefore = now - 10_000L
+        recentCaptiveEventFingerprints.entries.removeAll { it.value < staleBefore }
+        if (recentCaptiveEventFingerprints.containsKey(fingerprint)) {
+            true
+        } else {
+            recentCaptiveEventFingerprints[fingerprint] = now
+            while (recentCaptiveEventFingerprints.size > 64) {
+                recentCaptiveEventFingerprints.remove(
+                    recentCaptiveEventFingerprints.keys.first(),
+                )
+            }
+            false
+        }
+    }
+    if (duplicate) {
+        appendLog("Ignored duplicate captive_data event from both USB and Remote API.")
+        return
+    }
+
+    val activeSource = synchronized(credentialLock) { activeCredentialSession?.source }
+    val evilTwinSession = activeSource == CredentialSource.EVIL_TWIN ||
+        (activeSource == null && _portalMode.value == "evil_twin")
+    val portalSession = activeSource == CredentialSource.PORTAL ||
+        (activeSource == null && _portalMode.value == "portal")
+    if (evilTwinSession) {
+        _evilTwinMetrics.update {
+            it.copy(capturedPosts = it.capturedPosts + 1)
+        }
+    } else if (portalSession) {
+        _portalMetrics.update {
+            it.copy(capturedPosts = it.capturedPosts + 1)
+        }
+    }
+    val ip = event.optString("ip", "unknown")
+    val userAgent = event.optString("user_agent", "")
+    val fields = data?.keys()?.asSequence()?.joinToString(", ") { key ->
+        "$key=${data.optString(key)}"
+    } ?: ""
+    appendLog("Captive data received from $ip.")
+    this.portalLogImpl("POST /login from $ip | UA: $userAgent | data: $fields")
+    val details = linkedMapOf<String, String>()
+    data?.keys()?.forEach { key ->
+        details[key] = data.optString(key)
+    }
+
+    val submittedPassword = extractCaptivePassword(data)
+    if (submittedPassword.isNotBlank() && evilTwinSession) {
+        appendLog("Captured password candidate (${submittedPassword.length} chars).")
+        val capturedAt = java.time.LocalTime.now()
+            .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"))
+        _evilTwinPasswords.update {
+            (it + CapturedPassword(submittedPassword, capturedAt)).takeLast(50)
+        }
+        NrSuiteNotifications.notifyCredential(
+            app,
+            "Evil Twin credential received",
+            "$ip · password candidate (${submittedPassword.length} chars)",
+        )
+        updateForegroundService()
+        this.verifyEvilTwinPasswordsImpl()
+    } else if (portalSession && details.isNotEmpty()) {
+        val capturedAt = java.time.LocalTime.now()
+            .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"))
+        val value = submittedPassword.ifBlank {
+            details.values.firstOrNull().orEmpty()
+        }
+        val credential = CapturedCredential(
+            value = value,
+            capturedAt = capturedAt,
+            status = CredentialStatus.UNVERIFIED,
+            source = CredentialSource.PORTAL,
+            details = details,
+        )
+        synchronized(credentialLock) {
+            activeCredentialSession = activeCredentialSession
+                ?.takeIf { it.source == CredentialSource.PORTAL }
+                ?.let { it.copy(credentials = it.credentials + credential) }
+        }
+        _portalCredentials.update { (it + credential).takeLast(100) }
+        appendLog("Portal credential captured (${details.size} field(s)).")
+        NrSuiteNotifications.notifyCredential(
+            app,
+            "Portal credential received",
+            "$ip · ${details.size} field(s)",
+        )
+        updateForegroundService()
     }
 }

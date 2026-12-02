@@ -12,6 +12,9 @@
     <files-path
         name="portal_templates"
         path="PortalTemplates/" />
+    <files-path
+        name="pcap_captures"
+        path="Pcap/" />
     <external-files-path
         name="downloads"
         path="Download/" />

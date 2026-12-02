@@ -473,6 +473,12 @@ private fun MainViewModel.refreshCapturedHandshakes() {
     }.getOrDefault(emptyList())
 }
 
+internal fun MainViewModel.upsertCapturedHandshakeImpl(entry: CapturedHandshakeEntry) {
+    if (entry.bssid.isBlank() || entry.pcapPath.isBlank()) return
+    runCatching { pwnModeStore().upsertCapture(entry) }
+    refreshCapturedHandshakes()
+}
+
 private fun MainViewModel.capturedMacKeys(): Set<String> =
     autoHandshake.captures.value
         .map { it.bssid.uppercase().replace(":", "") }
@@ -1371,7 +1377,7 @@ private suspend fun MainViewModel.applyNrugochiChannelResults(
                 pcapPath = finalFile.absolutePath
                 attemptValid = true
                 handshakeCount++
-                exportPcapToRootIfConfigured(finalFile, force = true)
+                exportPcapToRootIfConfigured(finalFile, force = true, subdirectory = "NRuGochi")
                 recordAutoHandshakeCapture(bssid)
                 val captureEntry = CapturedHandshakeEntry(
                     bssid = bssid,
@@ -1443,7 +1449,7 @@ private suspend fun MainViewModel.applyNrugochiChannelResults(
             }.getOrDefault(false)
             if (saved) {
                 handshakeCount++
-                exportPcapToRootIfConfigured(finalFile, force = true)
+                exportPcapToRootIfConfigured(finalFile, force = true, subdirectory = "NRuGochi")
                 recordAutoHandshakeCapture(bssid)
                 val captureEntry = CapturedHandshakeEntry(
                     bssid = bssid,

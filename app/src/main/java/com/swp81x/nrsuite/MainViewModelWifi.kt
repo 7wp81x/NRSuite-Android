@@ -2,6 +2,8 @@ package com.swp81x.nrsuite
 
 import com.swp81x.nrsuite.core.defense.OuiRuleAction
 import com.swp81x.nrsuite.core.defense.matchOuiRule
+import com.swp81x.nrsuite.core.capture.globalCaptureFileName
+import com.swp81x.nrsuite.core.capture.targetCaptureFileName
 import com.swp81x.nrsuite.core.eapol.EapolHandshake
 import com.swp81x.nrsuite.core.eapol.EapolParser
 import com.swp81x.nrsuite.core.history.HistoryLevel
@@ -20,6 +22,7 @@ import com.swp81x.nrsuite.core.wifi.normalizeWifiChannel
 import com.swp81x.nrsuite.core.wifi.shouldKeepPartialScanResults
 import com.swp81x.nrsuite.core.wifi.shouldRetryWifiScan
 import com.swp81x.nrsuite.core.wifi.shouldUseNativeDeauthMulti
+import android.provider.DocumentsContract
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -927,18 +930,33 @@ internal fun MainViewModel.startBeaconStatusPollingImpl(activeSession: NrSession
     }
 }
 
-internal fun MainViewModel.startSniffImpl(request: SniffRequest) {
+internal fun MainViewModel.confirmCaptureOverwriteImpl() {
+    val request = pendingCaptureOverwriteRequest ?: return
+    pendingCaptureOverwriteRequest = null
+    _captureOverwritePrompt.value = null
+    startSniffImpl(request, overwriteExisting = true)
+}
+
+internal fun MainViewModel.cancelCaptureOverwriteImpl() {
+    pendingCaptureOverwriteRequest = null
+    _captureOverwritePrompt.value = null
+}
+
+internal fun MainViewModel.startSniffImpl(
+    request: SniffRequest,
+    overwriteExisting: Boolean = false,
+) {
     val activeSession = session
     if (activeSession == null) {
         appendLog("Connect to a device before sniffing.")
         return
     }
     if (_sniffing.value) return
-    if (!ensureRadioIdle("Packet Sniffer")) return
+    if (!ensureRadioIdle("Packet Capture")) return
     sniffDeauthJob?.cancel()
     sniffDeauthJob = null
     val safeChannel = normalizeWifiChannel(request.channel)
-    if (request.fixedMode && !ensureWifiChannelAllowed(safeChannel, "Packet Sniffer")) return
+    if (request.fixedMode && !ensureWifiChannelAllowed(safeChannel, "Packet Capture")) return
     val effectiveBand = if (request.fixedMode) {
         bandForWifiChannel(safeChannel).wireName
     } else {
@@ -949,22 +967,51 @@ internal fun MainViewModel.startSniffImpl(request: SniffRequest) {
     _beaconRunning.value = false
     this.stopLocalPortalImpl()
 
-    val captureName = "capture_${System.currentTimeMillis()}.pcap"
+    val namedCapture = request.eapolOnly || request.targetNetworkOnly
+    val captureName = if (namedCapture) {
+        targetCaptureFileName(
+            ssid = request.targetSsid,
+            bssid = request.targetBssid,
+            handshake = request.eapolOnly,
+        )
+    } else {
+        globalCaptureFileName(System.currentTimeMillis())
+    }
     val exportUri = _wifiCaptureDirectory.value ?: _exportDirectory.value
     if (exportUri == null) {
         _requiresRootDirectory.value = true
         appendLog("Choose an NRSuite root directory before starting a capture.")
         return
     }
+    val pcapRoot = ensureChildDirectory(exportUri, "Pcap")
+    val captureSubdir = if (request.eapolOnly) "Handshakes" else "Captures"
+    val pcapDir = pcapRoot?.let { parent ->
+        parent.findFile(captureSubdir) ?: parent.createDirectory(captureSubdir)
+    }
+    val pcapDirUri = pcapDir?.uri ?: pcapRoot?.uri ?: exportUri
+    val existingDocument = if (namedCapture) pcapDir?.findFile(captureName) else null
+    if (existingDocument != null && !overwriteExisting) {
+        pendingCaptureOverwriteRequest = request
+        _captureOverwritePrompt.value = CaptureOverwritePrompt(captureName)
+        return
+    }
+    if (existingDocument != null) {
+        val deleted = runCatching {
+            DocumentsContract.deleteDocument(app.contentResolver, existingDocument.uri)
+        }.getOrDefault(false)
+        if (!deleted) {
+            appendLog("Could not overwrite existing capture: $captureName", level = LogLevel.ERROR)
+            return
+        }
+    }
     val writerResult = runCatching {
-        val pcapDir = ensureChildDirectory(exportUri, "Pcap")
-        val pcapDirUri = pcapDir?.uri ?: exportUri
         val documentUri = createPcapDocumentInDirectory(pcapDirUri, captureName)
         val outputStream = app.contentResolver
             .openOutputStream(documentUri, "wt")
             ?: throw IOException("Could not open export file")
         val displayName = displayNameForTreeUri(exportUri)
-        PcapWriter(outputStream, closeOutput = true) to "$displayName/Pcap/$captureName"
+        PcapWriter(outputStream, closeOutput = true) to
+            "$displayName/Pcap/$captureSubdir/$captureName"
     }
     val (writer, captureDisplayPath) = writerResult.getOrElse { error ->
         appendLog("Could not create capture output: ${error.message}")

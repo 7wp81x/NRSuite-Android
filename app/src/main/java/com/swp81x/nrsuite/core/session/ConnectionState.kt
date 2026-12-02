@@ -71,6 +71,13 @@ sealed interface ConnectionState {
         val irTxGpios: List<Int> = emptyList(),
         val irRxGpios: List<Int> = emptyList(),
         val irRxActive: Boolean = false,
+        val networkRunning: Boolean = false,
+        val networkMode: String? = null,
+        val networkSsid: String = "",
+        val networkIp: String = "",
+        val networkStaConnected: Boolean = false,
+        val networkHidden: Boolean = false,
+        val webModeActive: Boolean = false,
         // Device telemetry from STATUS. Nullable because older firmware only
         // reports a subset of these fields.
         val uptimeMs: Long? = null,

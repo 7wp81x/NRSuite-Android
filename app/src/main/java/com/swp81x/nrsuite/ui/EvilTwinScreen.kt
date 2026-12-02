@@ -122,6 +122,7 @@ fun EvilTwinScreen(
     htmlComplete: Boolean,
     onClearEventLog: () -> Unit,
     onClearVisitors: () -> Unit = {},
+    onKickVisitor: (String) -> Unit = {},
     onScanWifi: () -> Unit,
     onChooseHtml: () -> Unit,
     htmlTemplates: List<com.swp81x.nrsuite.core.portal.HtmlTemplate> = emptyList(),
@@ -540,6 +541,7 @@ fun EvilTwinScreen(
         PortalVisitorsTab(
             visitors = visitors,
             onClearVisitors = onClearVisitors,
+            onKickVisitor = onKickVisitor,
             modifier = Modifier.weight(1f),
             emptyText = "No Evil Twin visitors yet. Page views, form posts, MAC, IP, and User-Agent will appear here.",
         )
@@ -634,7 +636,8 @@ fun EvilTwinScreen(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(16.dp),
-                enabled = !starting && !stopping && (running || !scanning),
+                enabled = !starting && !stopping &&
+                    (running || (!scanning && selectedHtmlName != null)),
                 statusAction = if (running) NrStatusAction.STOP else NrStatusAction.START,
             ) {
                 if (starting || stopping) {

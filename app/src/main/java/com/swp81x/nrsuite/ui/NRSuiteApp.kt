@@ -111,6 +111,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -126,6 +127,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.swp81x.nrsuite.MainViewModel
+import com.swp81x.nrsuite.autoCheckNetworkTargetsImpl
+import com.swp81x.nrsuite.manualCheckNetworkTargetsImpl
+import com.swp81x.nrsuite.rebootRemoteDeviceImpl
+import com.swp81x.nrsuite.checkNetworkApiImpl
+import com.swp81x.nrsuite.selectNetworkTargetImpl
+import com.swp81x.nrsuite.stopNetworkModeImpl
+import com.swp81x.nrsuite.stopRemoteWebModeImpl
+import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
 import com.swp81x.nrsuite.NrSuiteApplication
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.core.usb.UsbSerialDevice
@@ -158,13 +167,38 @@ internal enum class AppTab(val label: String) {
     LOGS("Logs"),
 }
 
-internal val WIFI_RECON_MODULE_IDS = listOf("wifi", "sniff", "probe_monitor", "channel_analyzer", "hidden_ap")
+internal val WIFI_RECON_MODULE_IDS = listOf("wifi", "sniff", "handshake_capture_usb", "probe_monitor", "channel_analyzer", "hidden_ap")
 internal val WIFI_ATTACK_MODULE_IDS =
     listOf("wps_pixie_live", "evil_twin", "portal", "nrugochi", "deauth", "beacon")
 internal val WIFI_DEFEND_MODULE_IDS =
     listOf("deauth_detector", "rogue_ap", "client_presence", "wps_lock_detector", "wps_attempt_detector")
 internal val WIFI_ALL_MODULE_IDS =
     WIFI_RECON_MODULE_IDS + WIFI_ATTACK_MODULE_IDS + WIFI_DEFEND_MODULE_IDS
+
+internal val WIFI_REMOTE_TAB_MODULE_IDS = listOf<String>()
+internal val REMOTE_RECON_MODULE_IDS = listOf("remote_handshake_capture")
+internal val REMOTE_ATTACK_MODULE_IDS = listOf("remote_portal", "remote_evil_twin")
+internal val REMOTE_DEFEND_MODULE_IDS = listOf<String>()
+
+/** Remote-specific surfaces use the semantic remote accent, not the host category accent. */
+internal val REMOTE_ACCENT_MODULE_IDS =
+    (WIFI_REMOTE_TAB_MODULE_IDS + REMOTE_RECON_MODULE_IDS + REMOTE_ATTACK_MODULE_IDS).toSet()
+
+internal fun moduleAccentCategory(moduleId: String?, fallback: String?): String? =
+    if (moduleId != null && moduleId in REMOTE_ACCENT_MODULE_IDS) "Remote" else fallback
+
+/** Radio-dependent modules that cannot run while the management AP/STA owns the radio. */
+internal val RADIO_CONFLICT_MODULE_IDS = setOf(
+    "wifi", "sniff", "handshake_capture_usb", "hidden_ap", "probe_monitor", "channel_analyzer",
+    "beacon", "deauth", "portal", "evil_twin", "nrugochi",
+    "deauth_detector", "rogue_ap", "client_presence",
+    "wps_lock_detector", "wps_attempt_detector", "wps_pixie_live",
+    "ble", "ble_scanner", "ble_profile", "tracker_detector",
+    "ble_pin_bruteforce",
+)
+
+/** Feature cards shown under Networking > Client Mode. Expand as AP+STA tools land. */
+internal val CLIENT_MODE_FEATURE_MODULE_IDS = listOf<String>()
 internal val IR_CATEGORY_MODULE_IDS =
     listOf("ir", "ir_receiver", "ir_search", "ir_jammer")
 
@@ -175,9 +209,52 @@ internal data class CategorySpec(
     val moduleIds: List<String>,
     val available: Boolean,
     val statusLabel: String? = null,
+    val activityState: com.swp81x.nrsuite.ui.components.ModuleActivityState =
+        com.swp81x.nrsuite.ui.components.ModuleActivityState.IDLE,
+    val activityLabel: String? = null,
 )
 
 internal val modules = listOf(
+
+    ModuleCardSpec(
+        id = "client_mode_config",
+        title = "Client Mode Config",
+        description = "Connect the ESP32 to an existing Wi-Fi network for USB-controlled AP+STA workflows.",
+        icon = Icons.Default.Settings,
+        category = "Networking",
+        radio = "2.4GHz",
+        available = true,
+    ),
+
+    ModuleCardSpec(
+        id = "remote_handshake_capture",
+        title = "Handshake Capture",
+        description = "Capture a target AP's EAPOL handshake over the Remote API.",
+        icon = Icons.Default.Wifi,
+        category = "WiFi",
+        radio = "2.4GHz",
+        available = true,
+    ),
+
+    ModuleCardSpec(
+        id = "remote_portal",
+        title = "Captive Portal",
+        description = "Run a captive portal over the Remote API and review visitor submissions.",
+        icon = Icons.Default.Language,
+        category = "WiFi",
+        radio = "2.4GHz",
+        available = true,
+    ),
+
+    ModuleCardSpec(
+        id = "remote_evil_twin",
+        title = "Evil Twin",
+        description = "Run an Evil Twin session over the Remote API and review captured credentials.",
+        icon = Icons.Default.ContentCopy,
+        category = "WiFi",
+        radio = "2.4GHz",
+        available = true,
+    ),
 
     ModuleCardSpec(
         id = "wifi",
@@ -191,11 +268,21 @@ internal val modules = listOf(
 
     ModuleCardSpec(
         id = "sniff",
-        title = "Packet Sniffer",
-        description = "Capture 802.11 frames and export PCAP with band-aware configuration.",
+        title = "Packet Capture",
+        description = "Capture all 802.11 frames and export PCAP with band-aware configuration.",
         icon = Icons.Default.FilterCenterFocus,
         category = "WiFi Recon",
         radio = "2.4 / 5 GHz",
+        available = true,
+    ),
+
+    ModuleCardSpec(
+        id = "handshake_capture_usb",
+        title = "Handshake Capture",
+        description = "Capture a selected target AP's EAPOL handshake.",
+        icon = Icons.Default.Wifi,
+        category = "WiFi Recon",
+        radio = "2.4GHz",
         available = true,
     ),
 
@@ -593,6 +680,71 @@ fun NRSuiteApp() {
     val serialMonitorBusyDeviceId = serialMonitorSelected?.device?.deviceId?.takeIf {
         serialMonitorConnected || serialMonitorConnecting
     }
+    val connectionState by viewModel.connectionState.collectAsState()
+    val networkApiCheck by viewModel.networkApiCheck.collectAsState()
+    val networkAutoChecking by viewModel.networkAutoChecking.collectAsState()
+    val networkManualChecking by viewModel.networkManualChecking.collectAsState()
+    val networkLastSuccessAtMs by viewModel.networkLastSuccessAtMs.collectAsState()
+    val remoteDeviceRebooting by viewModel.remoteDeviceRebooting.collectAsState()
+    val networkProfiles by viewModel.networkProfiles.collectAsState()
+    val activeNetworkDeviceId by viewModel.activeNetworkDeviceId.collectAsState()
+    val activeNetworkProfile by viewModel.networkModeProfile.collectAsState()
+    var remoteClockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(1_000)
+        while (true) {
+            viewModel.autoCheckNetworkTargetsImpl()
+            kotlinx.coroutines.delay(15_000)
+        }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(5_000)
+            remoteClockMs = System.currentTimeMillis()
+        }
+    }
+    val connected = connectionState as? ConnectionState.Connected
+    val usbWebModeActive = connected?.networkRunning == true && connected.networkMode == "ap"
+    val clientModeActive = connected?.networkRunning == true && connected.networkMode == "sta"
+    val remoteRecentlyReady = networkApiCheck.kind == NetworkApiCheckKind.READY &&
+        networkLastSuccessAtMs > 0L &&
+        remoteClockMs - networkLastSuccessAtMs <= 30_000L
+    val remoteKind = when {
+        remoteRecentlyReady -> RemoteStatusKind.READY
+        networkManualChecking || networkApiCheck.kind == NetworkApiCheckKind.CHECKING ->
+            RemoteStatusKind.CHECKING
+        else -> RemoteStatusKind.HIDDEN
+    }
+    val remoteStatus = RemoteStatusUi(
+        kind = remoteKind,
+        detail = when {
+            networkApiCheck.detail.isNotBlank() -> networkApiCheck.detail
+            networkProfiles.isEmpty() && !usbWebModeActive ->
+                "Pair an NRSuite device over USB to configure the remote API."
+            networkApiCheck.kind == NetworkApiCheckKind.IDLE ->
+                "Waiting for the next automatic API check."
+            else -> ""
+        },
+        activeDeviceId = activeNetworkDeviceId,
+        usbWebModeActive = usbWebModeActive,
+        remoteModeActive = usbWebModeActive || remoteRecentlyReady,
+        hasTarget = networkProfiles.isNotEmpty() || usbWebModeActive,
+        clientModeActive = clientModeActive,
+        clientSsid = connected?.networkSsid.orEmpty(),
+        clientIp = connected?.networkIp.orEmpty(),
+        clientStaConnected = connected?.networkStaConnected == true,
+        uptimeMs = networkApiCheck.uptimeMs,
+        apiUrl = activeNetworkProfile.apiUrl,
+        canCheck = networkProfiles.isNotEmpty() && !networkManualChecking,
+        canStopUsb = usbWebModeActive,
+        canStopRemote = remoteRecentlyReady,
+        rebooting = remoteDeviceRebooting,
+        canRebootRemote = remoteRecentlyReady,
+        onCheck = { viewModel.manualCheckNetworkTargetsImpl() },
+        onStopUsb = { viewModel.stopNetworkModeImpl() },
+        onStopRemote = { viewModel.stopRemoteWebModeImpl() },
+        onRebootRemote = { viewModel.rebootRemoteDeviceImpl() },
+    )
     var showStartup by rememberSaveable { mutableStateOf(true) }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(900)
@@ -601,6 +753,7 @@ fun NRSuiteApp() {
     NRSuiteTheme(mode = themeMode, accentColor = accentColor) {
         CompositionLocalProvider(
             LocalSerialMonitorBusyDeviceId provides serialMonitorBusyDeviceId,
+            LocalRemoteStatus provides remoteStatus,
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 NRSuiteContent(viewModel = viewModel)
