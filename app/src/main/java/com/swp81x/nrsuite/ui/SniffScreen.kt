@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.core.sniff.SniffRequest
+import com.swp81x.nrsuite.UsbCaptureMode
 import com.swp81x.nrsuite.core.wifi.WIFI_AUTO_CHANNELS
 import com.swp81x.nrsuite.core.wifi.WifiBand
 import com.swp81x.nrsuite.core.wifi.bandForWifiChannel
@@ -60,6 +61,7 @@ import com.swp81x.nrsuite.ui.components.WifiChannelSummaryPill
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
+import com.swp81x.nrsuite.ui.theme.StatusAmber
 import com.swp81x.nrsuite.ui.theme.StatusGreen
 import com.swp81x.nrsuite.ui.theme.StatusInfo
 import com.swp81x.nrsuite.ui.theme.StatusNeutral
@@ -73,6 +75,7 @@ private val GENERIC_CAPTURE_MAC_REGEX = Regex("^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{
 fun SniffScreen(
     connected: Boolean,
     sniffing: Boolean,
+    captureMode: UsbCaptureMode = UsbCaptureMode.NONE,
     packetCount: Long,
     captureBytes: Long,
     capturePath: String?,
@@ -108,6 +111,8 @@ fun SniffScreen(
         if (sniffing) configExpanded = false
     }
 
+    val ownsSession = captureMode == UsbCaptureMode.PACKET
+
     Box(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -115,6 +120,14 @@ fun SniffScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(12.dp),
         ) {
+            if (sniffing && !ownsSession) {
+                Text(
+                    text = "A Handshake Capture session is currently using the USB sniffer.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StatusAmber,
+                )
+                Spacer(Modifier.height(8.dp))
+            }
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -306,7 +319,7 @@ fun SniffScreen(
                 }
             }
 
-            if (sniffing || packetCount > 0 || capturePath != null) {
+            if (ownsSession && (sniffing || packetCount > 0 || capturePath != null)) {
                 Spacer(Modifier.height(10.dp))
                 CaptureResultCard(
                     connected = connected,

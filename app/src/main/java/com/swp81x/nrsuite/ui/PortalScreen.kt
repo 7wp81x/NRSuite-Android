@@ -65,6 +65,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.core.credentials.CapturedCredential
+import com.swp81x.nrsuite.core.credentials.CredentialSource
+import com.swp81x.nrsuite.core.credentials.CredentialStatus
 import com.swp81x.nrsuite.core.portal.PortalVisitor
 import com.swp81x.nrsuite.ui.util.copyWithToast
 import com.swp81x.nrsuite.ui.components.HtmlTemplatesTab
@@ -544,24 +546,10 @@ internal fun CapturedCredentialsZone(credentials: List<CapturedCredential>) {
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Lock,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Captured credentials (${credentials.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
             Text(
-                text = "All submitted form data for this portal session, newest first.",
-                style = MaterialTheme.typography.bodySmall,
-                color = NrOnSurfaceVariant,
+                text = "Captured credentials (${credentials.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
             )
 
             credentials.asReversed().forEachIndexed { reverseIndex, credential ->
@@ -607,6 +595,19 @@ private fun PortalSubmissionCard(
                     text = "${fields.size} field(s)",
                     style = MaterialTheme.typography.labelSmall,
                     color = NrOnSurfaceVariant,
+                )
+            }
+            if (credential.source == CredentialSource.EVIL_TWIN) {
+                val (statusLabel, statusColor) = when (credential.status) {
+                    CredentialStatus.CORRECT -> "Password match confirmed" to StatusGreen
+                    CredentialStatus.PENDING -> "Waiting for handshake verification" to StatusAmber
+                    CredentialStatus.INVALID_LENGTH -> "Invalid WPA passphrase length" to StatusAmber
+                    CredentialStatus.UNVERIFIED -> "Password not verified" to NrOnSurfaceVariant
+                }
+                Text(
+                    text = statusLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = statusColor,
                 )
             }
             fields.forEach { (label, value) ->

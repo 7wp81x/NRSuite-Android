@@ -68,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.NrSuiteApplication
+import com.swp81x.nrsuite.core.credentials.CredentialSource
 import com.swp81x.nrsuite.RemotePortalFeature
 import com.swp81x.nrsuite.clearEvilTwinPasswordsImpl
 import com.swp81x.nrsuite.clearRemotePortalEventsImpl
@@ -302,6 +303,16 @@ private fun RemotePortalFeatureScreen(
     val remoteEventLogLines = remember(featureEvents) {
         featureEvents.map { remoteEventLogLine(it) }
     }
+    val featureCredentialSource = if (feature == RemotePortalFeature.EVIL_TWIN) {
+        CredentialSource.EVIL_TWIN
+    } else {
+        CredentialSource.PORTAL
+    }
+    val featureCredentials = if (featureOwnsSession) {
+        portalCredentials.filter { it.source == featureCredentialSource }
+    } else {
+        emptyList()
+    }
     val tabs = listOf(
         "Overview",
         "Logs (${remoteEventLogLines.size})",
@@ -496,8 +507,8 @@ private fun RemotePortalFeatureScreen(
                                 portalClients = portalMetrics.clientsAssociated,
                                 capturedData = portalMetrics.capturedPosts,
                             )
-                            if (portalCredentials.isNotEmpty()) {
-                                CapturedCredentialsZone(credentials = portalCredentials)
+                            if (featureCredentials.isNotEmpty()) {
+                                CapturedCredentialsZone(credentials = featureCredentials)
                             }
                         }
                         Spacer(Modifier.height(80.dp))

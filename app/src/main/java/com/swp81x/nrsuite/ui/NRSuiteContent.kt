@@ -221,6 +221,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     val networks by viewModel.networks.collectAsState()
     val wifiBand by viewModel.wifiBand.collectAsState()
     val sniffing by viewModel.sniffing.collectAsState()
+    val usbCaptureMode by viewModel.usbCaptureMode.collectAsState()
     val sniffPacketCount by viewModel.sniffPacketCount.collectAsState()
     val sniffCaptureBytes by viewModel.sniffCaptureBytes.collectAsState()
     val sniffHandshake by viewModel.sniffHandshake.collectAsState()
@@ -1721,6 +1722,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     viewModel = viewModel,
                     connected = connectionState is ConnectionState.Connected,
                     sniffing = sniffing,
+                    captureMode = usbCaptureMode,
                     packetCount = sniffPacketCount,
                     captureBytes = sniffCaptureBytes,
                     capturePath = capturePath,

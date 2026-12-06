@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
@@ -135,6 +134,7 @@ fun NetworkModeScreen(
     }
 
     val openAp = mode == NetworkModeSelection.ACCESS_POINT && password.isEmpty()
+    val hasDeviceContext = connected || status.running || status.apiUp
 
     Box(modifier = if (embedded) modifier.fillMaxWidth() else modifier.fillMaxSize()) {
     Column(
@@ -148,6 +148,26 @@ fun NetworkModeScreen(
         },
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (!hasDeviceContext) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Remote Mode",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Connect an NRSuite device over USB to configure Remote Mode and pair the Remote API.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                }
+            }
+        } else {
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -293,23 +313,14 @@ fun NetworkModeScreen(
             shape = RoundedCornerShape(12.dp),
         ) {
             Column(Modifier.padding(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Key,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Persistent Remote API",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "The API key is generated over USB and stored encrypted in the app. " +
-                        "The device stores only a hash. Clearing app data requires re-pairing over USB.",
+                    text = "Persistent Remote API",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "API key is stored encrypted on this phone; the device stores only a hash.",
                     style = MaterialTheme.typography.bodySmall,
                     color = NrOnSurfaceVariant,
                 )
@@ -320,14 +331,11 @@ fun NetworkModeScreen(
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     color = NrOnSurfaceVariant,
                 )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = apiUrl,
-                    onValueChange = { apiUrl = it },
-                    label = { Text("API base URL") },
-                    placeholder = { Text("http://192.168.4.1") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "API endpoint: ${status.apiUrl.ifBlank { profile.apiUrl.ifBlank { "http://192.168.4.1" } }}",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = NrOnSurfaceVariant,
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -371,13 +379,8 @@ fun NetworkModeScreen(
                     Spacer(Modifier.width(6.dp))
                     Text(if (remoteRebooting) "Rebooting remote device…" else "Reboot Remote Device")
                 }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "Use the Remote API status card above the module list to check connectivity.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NrOnSurfaceVariant,
-                )
             }
+        }
         }
         }
 

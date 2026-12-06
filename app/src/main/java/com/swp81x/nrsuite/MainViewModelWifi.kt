@@ -1023,6 +1023,11 @@ internal fun MainViewModel.startSniffImpl(
     _sniffPacketCount.value = 0
     _sniffCaptureBytes.value = 0
     _sniffHandshake.value = EapolHandshake()
+    _usbCaptureMode.value = if (request.eapolOnly) {
+        UsbCaptureMode.HANDSHAKE
+    } else {
+        UsbCaptureMode.PACKET
+    }
     _sniffing.value = true
     updateForegroundService()
 

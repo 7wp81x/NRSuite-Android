@@ -5,6 +5,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import com.swp81x.nrsuite.MainViewModel
+import com.swp81x.nrsuite.core.credentials.CredentialSource
 import org.json.JSONObject
 
 @Composable
@@ -48,7 +49,7 @@ internal fun PortalModuleRoute(
         portalViews = metrics.pageViews,
         portalClients = metrics.clientsAssociated,
         capturedData = metrics.capturedPosts,
-        credentials = credentials,
+        credentials = credentials.filter { it.source == CredentialSource.PORTAL },
         visitors = visitors,
         selectedHtmlName = selectedHtmlName,
         selectedHtmlSize = selectedHtmlSize,
@@ -122,7 +123,7 @@ internal fun EvilTwinModuleRoute(
         allowedChannels = allowedChannels,
         handshake = handshake,
         results = results,
-        credentials = credentials,
+        credentials = credentials.filter { it.source == CredentialSource.EVIL_TWIN },
         metrics = metrics,
         visitors = visitors,
         eventLog = eventLog,

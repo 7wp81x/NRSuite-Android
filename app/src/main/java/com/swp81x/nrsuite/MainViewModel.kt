@@ -211,6 +211,13 @@ internal data class DeviceSession(
  */
 internal enum class WifiScanDestination { WIFI, TARGETS, CHANNEL_ANALYZER, WPS, WPS_ATTEMPT_TARGETS }
 
+/** Which USB view owns the current/last shared sniff session. */
+enum class UsbCaptureMode {
+    NONE,
+    PACKET,
+    HANDSHAKE,
+}
+
 internal const val PREF_EVIL_TWIN_SAVE_PCAP = "evil_twin_save_pcap"
 internal const val PREF_REMOTE_AUTO_OPEN_WIFI_SETTINGS = "remote_auto_open_wifi_settings"
 internal const val PREF_SERIAL_MONITOR_SHOW_TIMESTAMPS = "serial_monitor_show_timestamps"
@@ -803,6 +810,9 @@ class MainViewModel(internal val app: Application) {
 
     internal val _sniffing = MutableStateFlow(false)
     val sniffing: StateFlow<Boolean> = _sniffing.asStateFlow()
+
+    internal val _usbCaptureMode = MutableStateFlow(UsbCaptureMode.NONE)
+    val usbCaptureMode: StateFlow<UsbCaptureMode> = _usbCaptureMode.asStateFlow()
 
     internal val _sniffPacketCount = MutableStateFlow(0L)
     val sniffPacketCount: StateFlow<Long> = _sniffPacketCount.asStateFlow()
@@ -2339,6 +2349,7 @@ class MainViewModel(internal val app: Application) {
         _portalHtmlUploading.value = false
         _evilTwinHtmlUploading.value = false
         _sniffing.value = false
+        _usbCaptureMode.value = UsbCaptureMode.NONE
         _deauthRunning.value = false
         _deauthDetectorRunning.value = false
         rogueApScanJob?.cancel()

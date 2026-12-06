@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.core.eapol.EapolHandshake
 import com.swp81x.nrsuite.core.sniff.SniffRequest
+import com.swp81x.nrsuite.UsbCaptureMode
 import com.swp81x.nrsuite.core.wifi.WIFI_AUTO_CHANNELS
 import com.swp81x.nrsuite.core.wifi.bandForWifiChannel
 import com.swp81x.nrsuite.core.wifi.normalizeWifiChannelForAllowed
@@ -71,6 +72,7 @@ private val HANDSHAKE_MAC_REGEX = Regex("^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
 fun HandshakeCaptureScreen(
     connected: Boolean,
     sniffing: Boolean,
+    captureMode: UsbCaptureMode = UsbCaptureMode.NONE,
     packetCount: Long,
     captureBytes: Long,
     capturePath: String?,
@@ -107,6 +109,8 @@ fun HandshakeCaptureScreen(
     val complete = handshake.isComplete
     val canStart = validTarget && !scanning
 
+    val ownsSession = captureMode == UsbCaptureMode.HANDSHAKE
+
     Box(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -114,6 +118,14 @@ fun HandshakeCaptureScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(12.dp),
         ) {
+            if (sniffing && !ownsSession) {
+                Text(
+                    text = "A Packet Capture session is currently using the USB sniffer.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StatusAmber,
+                )
+                Spacer(Modifier.height(8.dp))
+            }
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -346,7 +358,7 @@ fun HandshakeCaptureScreen(
                 }
             }
 
-            if (sniffing || packetCount > 0 || capturePath != null) {
+            if (ownsSession && (sniffing || packetCount > 0 || capturePath != null)) {
                 Spacer(Modifier.height(10.dp))
                 HandshakeResultCard(
                     connected = connected,

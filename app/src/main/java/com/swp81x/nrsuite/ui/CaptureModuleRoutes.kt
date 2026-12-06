@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.swp81x.nrsuite.CaptureOverwritePrompt
 import com.swp81x.nrsuite.MainViewModel
+import com.swp81x.nrsuite.UsbCaptureMode
 import com.swp81x.nrsuite.core.eapol.EapolHandshake
 import org.json.JSONObject
 
@@ -18,6 +19,7 @@ internal fun CaptureModulesRoute(
     viewModel: MainViewModel,
     connected: Boolean,
     sniffing: Boolean,
+    captureMode: UsbCaptureMode = UsbCaptureMode.NONE,
     packetCount: Long,
     captureBytes: Long,
     capturePath: String?,
@@ -34,6 +36,7 @@ internal fun CaptureModulesRoute(
         SniffScreen(
             connected = connected,
             sniffing = sniffing,
+            captureMode = captureMode,
             packetCount = packetCount,
             captureBytes = captureBytes,
             capturePath = capturePath,
@@ -52,6 +55,7 @@ internal fun CaptureModulesRoute(
         HandshakeCaptureScreen(
             connected = connected,
             sniffing = sniffing,
+            captureMode = captureMode,
             packetCount = packetCount,
             captureBytes = captureBytes,
             capturePath = capturePath,
