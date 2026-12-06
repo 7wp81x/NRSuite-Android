@@ -1,7 +1,6 @@
 package com.swp81x.nrsuite.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -83,12 +82,6 @@ private fun BandChip(
         enabled -> NrOnSurfaceVariant
         else -> NrOnSurfaceVariant.copy(alpha = 0.50f)
     }
-    val borderColor = when {
-        selected -> accent.copy(alpha = 0.75f)
-        enabled -> NrOutline
-        else -> NrOutline.copy(alpha = 0.40f)
-    }
-
     Text(
         text = label,
         style = MaterialTheme.typography.labelLarge,
@@ -97,7 +90,6 @@ private fun BandChip(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
             .background(containerColor)
-            .border(0.5.dp, borderColor, RoundedCornerShape(8.dp))
             .clickable(enabled = clickable, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     )

@@ -376,7 +376,7 @@ private fun RemotePortalFeatureScreen(
                             RemoteEvilTwinOverview(
                                 status = featureStatus,
                                 remoteApiReady = remoteReachable,
-                                scanEnabled = otherRemoteSession == null,
+                                scanEnabled = remoteReachable && otherRemoteSession == null,
                                 onOpenWifiSettings = {
                                     runCatching {
                                         context.startActivity(
@@ -1008,6 +1008,18 @@ private fun RemoteEvilTwinOverview(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         ScanButtonContent(scanning = scanning, idleLabel = "Scan WiFi for targets")
+                    }
+                    if (!scanEnabled) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = if (!remoteApiReady) {
+                                "Start Remote Mode and verify the Remote API before scanning."
+                            } else {
+                                "Another Remote session is active. Stop it before scanning."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusAmber,
+                        )
                     }
                     if (scanError.isNotBlank()) {
                         Spacer(Modifier.height(6.dp))

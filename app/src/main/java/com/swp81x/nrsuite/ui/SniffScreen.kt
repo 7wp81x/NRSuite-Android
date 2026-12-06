@@ -408,11 +408,6 @@ private fun CaptureResultCard(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Text(
-                        text = "All 802.11 packets",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NrOnSurfaceVariant,
-                    )
                 }
                 StatusIndicator(label = statusLabel, color = statusColor)
             }

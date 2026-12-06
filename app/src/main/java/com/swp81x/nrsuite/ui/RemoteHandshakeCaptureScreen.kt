@@ -64,6 +64,7 @@ import com.swp81x.nrsuite.takePendingRemoteHandshakeTarget
 import com.swp81x.nrsuite.clearRemoteWifiScanImpl
 import com.swp81x.nrsuite.core.handshake.CapturedHandshakeEntry
 import com.swp81x.nrsuite.core.network.RemoteHandshakeArtifact
+import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
 import com.swp81x.nrsuite.core.network.RemoteHandshakeCaptureStatus
 import com.swp81x.nrsuite.core.network.RemoteWifiNetwork
 import com.swp81x.nrsuite.downloadRemoteHandshakeCaptureImpl
@@ -106,6 +107,12 @@ internal fun RemoteHandshakeCaptureScreen(
     val scanBusy by viewModel.remoteWifiScanBusy.collectAsState()
     val autoOpenWifiSettings by viewModel.remoteAutoOpenWifiSettings.collectAsState()
     val activeRemoteFeature by viewModel.remotePortalActiveFeature.collectAsState()
+    val networkModeStatus by viewModel.networkModeStatus.collectAsState()
+    val networkApiCheck by viewModel.networkApiCheck.collectAsState()
+    val remoteApiReady = profile.expectedDeviceId.isNotBlank() &&
+        profile.apiUrl.isNotBlank() &&
+        (networkModeStatus.running || networkModeStatus.apiUp ||
+            networkApiCheck.kind == NetworkApiCheckKind.READY)
 
     var targetBssid by rememberSaveable { mutableStateOf("") }
     var targetSsid by rememberSaveable { mutableStateOf("") }
@@ -133,8 +140,7 @@ internal fun RemoteHandshakeCaptureScreen(
             }
         }
     }
-    val canStart = profile.expectedDeviceId.isNotBlank() &&
-        profile.apiUrl.isNotBlank() && status.reachable &&
+    val canStart = remoteApiReady && status.reachable &&
         targetBssid.isNotBlank() && !busy && !scanState.scanning &&
         activeRemoteFeature == null
 
@@ -198,7 +204,14 @@ internal fun RemoteHandshakeCaptureScreen(
             CaptureTargetCard(
                 scanning = scanState.scanning,
                 scanBusy = scanBusy,
-                scanEnabled = activeRemoteFeature == null,
+                scanEnabled = remoteApiReady && activeRemoteFeature == null,
+                scanDisabledMessage = if (!remoteApiReady) {
+                    "Start Remote Mode and verify the Remote API before scanning."
+                } else if (activeRemoteFeature != null) {
+                    "Another Remote session is active. Stop it before scanning."
+                } else {
+                    null
+                },
                 networks = scanJson,
                 error = scanState.error,
                 targetBssid = targetBssid,
@@ -385,6 +398,7 @@ private fun CaptureTargetCard(
     scanning: Boolean,
     scanBusy: Boolean,
     scanEnabled: Boolean,
+    scanDisabledMessage: String? = null,
     networks: List<JSONObject>,
     error: String,
     targetBssid: String,
@@ -438,6 +452,14 @@ private fun CaptureTargetCard(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         ScanButtonContent(scanning = scanning, idleLabel = "Scan WiFi for targets")
+                    }
+                    if (scanDisabledMessage != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = scanDisabledMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusAmber,
+                        )
                     }
                     if (error.isNotBlank()) {
                         Spacer(Modifier.height(6.dp))

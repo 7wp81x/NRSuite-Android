@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -50,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.core.usb.UsbSerialDevice
@@ -247,11 +249,6 @@ private fun BadUsbDeviceSelectorCard(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Text(
-                        text = "Choose the device that receives the payload.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NrOnSurfaceVariant,
-                    )
                 }
             }
 
@@ -291,6 +288,8 @@ private fun BadUsbDeviceSelectorCard(
                                         text = selectedTarget?.displayName ?: "Select a device",
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
                                         text = badUsbStatusLabel(
@@ -316,6 +315,7 @@ private fun BadUsbDeviceSelectorCard(
                         DropdownMenu(
                             expanded = expanded,
                             onDismissRequest = { expanded = false },
+                            modifier = Modifier.widthIn(min = 240.dp, max = 360.dp),
                         ) {
                             devices.forEach { device ->
                                 val fingerprint = targetFingerprint(device.device)
@@ -324,12 +324,18 @@ private fun BadUsbDeviceSelectorCard(
                                 val armed = fingerprint in armedFingerprints
                                 DropdownMenuItem(
                                     text = {
-                                        Column {
-                                            Text(device.displayName)
+                                        Column(Modifier.widthIn(max = 320.dp)) {
+                                            Text(
+                                                text = device.displayName,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
                                             Text(
                                                 text = badUsbStatusLabel(state, pending, armed),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = if (armed) StatusGreen else NrOnSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
                                         }
                                     },

@@ -59,7 +59,6 @@ import com.swp81x.nrsuite.ui.components.ScanButtonContent
 import com.swp81x.nrsuite.ui.components.ScanTargetList
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.StatusIndicator
-import com.swp81x.nrsuite.ui.components.WifiChannelStepper
 import com.swp81x.nrsuite.ui.components.WifiChannelSummaryPill
 import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.theme.NrOutline
@@ -138,7 +137,6 @@ fun DeauthScreen(
                 onToggle = { configExpanded = !configExpanded },
                 onBssidChange = { bssid = it },
                 onClientChange = { client = it },
-                onChannelChange = { channel = normalizeWifiChannel(it) },
                 onLoopModeChange = { loopMode = it },
                 onCountChange = { count = it.coerceIn(1, 2_000) },
                 onIntervalChange = { intervalMs = it.coerceIn(10, 10_000) },
@@ -292,7 +290,6 @@ private fun ConfigZone(
     onToggle: () -> Unit,
     onBssidChange: (String) -> Unit,
     onClientChange: (String) -> Unit,
-    onChannelChange: (Int) -> Unit,
     onLoopModeChange: (Boolean) -> Unit,
     onCountChange: (Int) -> Unit,
     onIntervalChange: (Int) -> Unit,
@@ -424,25 +421,6 @@ private fun ConfigZone(
                         } else {
                             WifiChannelSummaryPill(channel)
                         }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    if (multiTargetSelected) {
-                        Text(
-                            text = "Manual channel is locked while multiple targets are selected. " +
-                                "Each target uses its scanned channel and the firmware or fallback " +
-                                "scheduler hops between them.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = NrOnSurfaceVariant,
-                        )
-                    } else {
-                        WifiChannelStepper(
-                            value = channel,
-                            enabled = !running,
-                            onChannelChange = onChannelChange,
-                            allowedChannels = allowedChannels.ifEmpty {
-                                com.swp81x.nrsuite.core.wifi.WIFI_AUTO_CHANNELS
-                            },
-                        )
                     }
                     Spacer(Modifier.height(10.dp))
                     Text("Mode", style = MaterialTheme.typography.labelLarge)

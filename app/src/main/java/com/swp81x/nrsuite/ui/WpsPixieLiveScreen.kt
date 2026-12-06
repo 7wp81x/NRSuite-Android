@@ -493,7 +493,7 @@ private fun TargetConfigCard(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 260.dp),
+                            .heightIn(max = 400.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(targets, key = { it.bssid }) { target ->

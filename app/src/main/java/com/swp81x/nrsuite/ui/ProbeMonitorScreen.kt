@@ -96,29 +96,19 @@ fun ProbeMonitorScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 color = NrOnSurface,
                             )
-                            Text(
-                                text = if (running) {
-                                    "Observed $frameCount probe frame(s)"
-                                } else {
-                                    "Passive client probe-request discovery"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NrOnSurfaceVariant,
-                            )
+                            if (running) {
+                                Text(
+                                    text = "Observed $frameCount probe frame(s)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = NrOnSurfaceVariant,
+                                )
+                            }
                         }
                     }
-                    if (running || entries.isNotEmpty() || !connected) {
+                    if (running) {
                         StatusIndicator(
-                            label = when {
-                                !connected -> "No device connected"
-                                running -> "Monitoring"
-                                else -> "Stopped"
-                            },
-                            color = when {
-                                !connected -> StatusNeutral
-                                running -> StatusGreen
-                                else -> StatusInfo
-                            },
+                            label = "Monitoring",
+                            color = StatusGreen,
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

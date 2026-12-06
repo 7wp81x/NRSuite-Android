@@ -1,7 +1,6 @@
 package com.swp81x.nrsuite.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
@@ -70,11 +69,6 @@ fun WifiChannelSummaryPill(
                 MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
                 RoundedCornerShape(50),
             )
-            .border(
-                0.5.dp,
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                RoundedCornerShape(50),
-            )
             .padding(horizontal = 8.dp, vertical = 4.dp),
     )
 }
@@ -91,7 +85,6 @@ fun WifiBandPill(
         color = NrOnSurfaceVariant,
         modifier = modifier
             .background(NrSurfaceVariant, RoundedCornerShape(50))
-            .border(0.5.dp, NrOutline, RoundedCornerShape(50))
             .padding(horizontal = 8.dp, vertical = 4.dp),
     )
 }
