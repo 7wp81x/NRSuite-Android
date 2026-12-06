@@ -253,7 +253,7 @@ fun NrugochiScreen(
                     }
                     item { Spacer(Modifier.height(10.dp)) }
                 }
-                item { NrugochiTargetsCard(state, captures.size) }
+                item { NrugochiTargetsCard(state) }
                 item { Spacer(Modifier.height(10.dp)) }
                 item { NrugochiLiveCard(state) }
                 item { Spacer(Modifier.height(10.dp)) }
@@ -970,10 +970,12 @@ private fun NrugochiCapturedTab(
 @Composable
 private fun NrugochiTargetsCard(
     state: AutoHandshakeUiState,
-    capturedCount: Int,
 ) {
     val visibleTargets = remember(state.targets) {
         state.targets.filter { it.status != AutoHandshakeTargetStatus.UNSUPPORTED }
+    }
+    val currentCaptured = visibleTargets.count {
+        it.status == AutoHandshakeTargetStatus.CAPTURED
     }
     var expanded by rememberSaveable { mutableStateOf(false) }
 
@@ -1017,12 +1019,12 @@ private fun NrugochiTargetsCard(
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "Handshakes captured",
+                        text = "Captured this recon",
                         style = MaterialTheme.typography.labelSmall,
                         color = NrOnSurfaceVariant,
                     )
                     Text(
-                        text = capturedCount.toString(),
+                        text = currentCaptured.toString(),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                     )
