@@ -34,6 +34,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -79,6 +82,9 @@ fun NetworkModeScreen(
     starting: Boolean,
     stopping: Boolean,
     apiKeyId: String,
+    targetDeviceIds: List<String> = emptyList(),
+    activeTargetDeviceId: String? = null,
+    onSelectTarget: (String) -> Unit = {},
     onProfileChange: (NetworkProfile) -> Unit,
     onStart: (NetworkProfile) -> Unit,
     onStop: () -> Unit,
@@ -96,6 +102,7 @@ fun NetworkModeScreen(
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var confirmStart by rememberSaveable { mutableStateOf(false) }
     var confirmStop by rememberSaveable { mutableStateOf(false) }
+    var targetMenuExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(profile.expectedDeviceId, profile.mode) {
         ssid = profile.ssid
@@ -137,7 +144,6 @@ fun NetworkModeScreen(
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(0.5.dp, NrOutline),
             shape = RoundedCornerShape(12.dp),
         ) {
             Column(Modifier.padding(14.dp)) {
@@ -147,6 +153,37 @@ fun NetworkModeScreen(
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     color = NrOnSurfaceVariant,
                 )
+                if (targetDeviceIds.isNotEmpty()) {
+                    Box {
+                        TextButton(
+                            onClick = { targetMenuExpanded = true },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                        ) {
+                            Text(
+                                text = "Remote target: " +
+                                    (activeTargetDeviceId?.takeIf { it.isNotBlank() }
+                                        ?: profile.expectedDeviceId.ifBlank { "Select device" }),
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                ),
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = targetMenuExpanded,
+                            onDismissRequest = { targetMenuExpanded = false },
+                        ) {
+                            targetDeviceIds.forEach { deviceId ->
+                                DropdownMenuItem(
+                                    text = { Text(deviceId) },
+                                    onClick = {
+                                        targetMenuExpanded = false
+                                        onSelectTarget(deviceId)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = ssid,
@@ -246,7 +283,6 @@ fun NetworkModeScreen(
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(0.5.dp, NrOutline),
             shape = RoundedCornerShape(12.dp),
         ) {
             Column(Modifier.padding(14.dp)) {
@@ -282,7 +318,7 @@ fun NetworkModeScreen(
                     value = apiUrl,
                     onValueChange = { apiUrl = it },
                     label = { Text("API base URL") },
-                    placeholder = { Text("http://192.168.4.1:8080") },
+                    placeholder = { Text("http://192.168.4.1") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )

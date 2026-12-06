@@ -7,22 +7,32 @@ const val NETWORK_API_STOP_PATH = "/api/v1/network/stop"
 const val NETWORK_API_IDENTITY_PATH = "/api/v1/identity"
 const val NETWORK_API_VERSION = 1
 
+fun normalizeNetworkApiBaseUrl(baseUrl: String): String {
+    val trimmed = baseUrl.trim().trimEnd('/')
+    // v2 remote mode shares the captive-portal HTTP listener on port 80.
+    // Migrate legacy stored URLs from the old dedicated 8080 API listener.
+    return trimmed.replace(
+        Regex("^(https?://[^/:]+):8080$", RegexOption.IGNORE_CASE),
+        "$1",
+    )
+}
+
 fun networkApiStatusUrl(baseUrl: String): String? {
-    val base = baseUrl.trim().trimEnd('/')
+    val base = normalizeNetworkApiBaseUrl(baseUrl)
     if (base.isBlank()) return null
     if (!base.startsWith("http://") && !base.startsWith("https://")) return null
     return base + NETWORK_API_STATUS_PATH
 }
 
 fun networkApiIdentityUrl(baseUrl: String): String? {
-    val base = baseUrl.trim().trimEnd('/')
+    val base = normalizeNetworkApiBaseUrl(baseUrl)
     if (base.isBlank()) return null
     if (!base.startsWith("http://") && !base.startsWith("https://")) return null
     return base + NETWORK_API_IDENTITY_PATH
 }
 
 fun networkApiStopUrl(baseUrl: String): String? {
-    val base = baseUrl.trim().trimEnd('/')
+    val base = normalizeNetworkApiBaseUrl(baseUrl)
     if (base.isBlank()) return null
     if (!base.startsWith("http://") && !base.startsWith("https://")) return null
     return base + NETWORK_API_STOP_PATH

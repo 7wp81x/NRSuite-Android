@@ -167,7 +167,7 @@ internal enum class AppTab(val label: String) {
     LOGS("Logs"),
 }
 
-internal val WIFI_RECON_MODULE_IDS = listOf("wifi", "sniff", "probe_monitor", "channel_analyzer", "hidden_ap")
+internal val WIFI_RECON_MODULE_IDS = listOf("wifi", "sniff", "handshake_capture_usb", "probe_monitor", "channel_analyzer", "hidden_ap")
 internal val WIFI_ATTACK_MODULE_IDS =
     listOf("wps_pixie_live", "evil_twin", "portal", "nrugochi", "deauth", "beacon")
 internal val WIFI_DEFEND_MODULE_IDS =
@@ -176,20 +176,20 @@ internal val WIFI_ALL_MODULE_IDS =
     WIFI_RECON_MODULE_IDS + WIFI_ATTACK_MODULE_IDS + WIFI_DEFEND_MODULE_IDS
 
 internal val WIFI_REMOTE_TAB_MODULE_IDS = listOf("remote_mode_config")
-internal val REMOTE_RECON_MODULE_IDS = listOf<String>()
+internal val REMOTE_RECON_MODULE_IDS = listOf("remote_handshake_capture")
 internal val REMOTE_ATTACK_MODULE_IDS = listOf("remote_portal", "remote_evil_twin")
 internal val REMOTE_DEFEND_MODULE_IDS = listOf<String>()
 
 /** Remote-specific surfaces use the semantic remote accent, not the host category accent. */
 internal val REMOTE_ACCENT_MODULE_IDS =
-    (WIFI_REMOTE_TAB_MODULE_IDS + REMOTE_ATTACK_MODULE_IDS).toSet()
+    (WIFI_REMOTE_TAB_MODULE_IDS + REMOTE_RECON_MODULE_IDS + REMOTE_ATTACK_MODULE_IDS).toSet()
 
 internal fun moduleAccentCategory(moduleId: String?, fallback: String?): String? =
     if (moduleId != null && moduleId in REMOTE_ACCENT_MODULE_IDS) "Remote" else fallback
 
 /** Radio-dependent modules that cannot run while the management AP/STA owns the radio. */
 internal val RADIO_CONFLICT_MODULE_IDS = setOf(
-    "wifi", "sniff", "hidden_ap", "probe_monitor", "channel_analyzer",
+    "wifi", "sniff", "handshake_capture_usb", "hidden_ap", "probe_monitor", "channel_analyzer",
     "beacon", "deauth", "portal", "evil_twin", "nrugochi",
     "deauth_detector", "rogue_ap", "client_presence",
     "wps_lock_detector", "wps_attempt_detector", "wps_pixie_live",
@@ -237,6 +237,16 @@ internal val modules = listOf(
     ),
 
     ModuleCardSpec(
+        id = "remote_handshake_capture",
+        title = "Handshake Capture",
+        description = "Capture a target AP's EAPOL handshake over the Remote API.",
+        icon = Icons.Default.Wifi,
+        category = "WiFi",
+        radio = "2.4GHz",
+        available = true,
+    ),
+
+    ModuleCardSpec(
         id = "remote_portal",
         title = "Captive Portal",
         description = "Remote API view of the captive portal workflow (preview).",
@@ -268,11 +278,21 @@ internal val modules = listOf(
 
     ModuleCardSpec(
         id = "sniff",
-        title = "Packet Sniffer",
-        description = "Capture 802.11 frames and export PCAP with band-aware configuration.",
+        title = "Packet Capture",
+        description = "Capture all 802.11 frames and export PCAP with band-aware configuration.",
         icon = Icons.Default.FilterCenterFocus,
         category = "WiFi Recon",
         radio = "2.4 / 5 GHz",
+        available = true,
+    ),
+
+    ModuleCardSpec(
+        id = "handshake_capture_usb",
+        title = "Handshake Capture",
+        description = "Capture a selected target AP's EAPOL handshake.",
+        icon = Icons.Default.Wifi,
+        category = "WiFi Recon",
+        radio = "2.4GHz",
         available = true,
     ),
 
@@ -728,6 +748,7 @@ fun NRSuiteApp() {
         (appContext as NrSuiteApplication).controller
     }
     val themeMode by viewModel.themeMode.collectAsState()
+    val accentColor by viewModel.accentColor.collectAsState()
     val serialMonitorSelected by viewModel.serialMonitorSelected.collectAsState()
     val serialMonitorConnected by viewModel.serialMonitorConnected.collectAsState()
     val serialMonitorConnecting by viewModel.serialMonitorConnecting.collectAsState()
@@ -800,7 +821,7 @@ fun NRSuiteApp() {
         kotlinx.coroutines.delay(900)
         showStartup = false
     }
-    NRSuiteTheme(mode = themeMode) {
+    NRSuiteTheme(mode = themeMode, accentColor = accentColor) {
         CompositionLocalProvider(
             LocalSerialMonitorBusyDeviceId provides serialMonitorBusyDeviceId,
             LocalRemoteStatus provides remoteStatus,

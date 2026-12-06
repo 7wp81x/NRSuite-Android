@@ -447,7 +447,6 @@ private fun SerialMonitorLogCard(
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = NrSurface),
-        border = BorderStroke(0.5.dp, NrOutline),
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(Modifier.fillMaxSize().padding(14.dp)) {
@@ -575,7 +574,6 @@ private fun DropdownField(
                 .fillMaxWidth()
                 .clickable(enabled = enabled) { onToggle() },
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(0.5.dp, NrOutline),
             shape = RoundedCornerShape(10.dp),
         ) {
             Row(

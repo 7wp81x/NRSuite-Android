@@ -134,14 +134,6 @@ fun NrSecondaryButton(
             .then(if (compact) Modifier.widthIn(min = CompactButtonMinWidth) else Modifier),
         enabled = enabled,
         contentPadding = contentPadding(compact),
-        border = BorderStroke(
-            1.dp,
-            if (enabled) {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-            } else {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-            },
-        ),
         colors = ButtonDefaults.outlinedButtonColors(
             contentColor = MaterialTheme.colorScheme.onSurface,
             disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.50f),

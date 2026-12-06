@@ -80,10 +80,6 @@ fun NetworkTargetRow(
             containerColor = if (selected) selectedAccent.copy(alpha = 0.12f) else NrSurfaceVariant,
         ),
         shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(
-            width = if (selected) 1.dp else 0.5.dp,
-            color = if (selected) selectedAccent else NrOutline,
-        ),
     ) {
         Row(
             modifier = Modifier

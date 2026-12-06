@@ -143,6 +143,7 @@ internal fun MainViewModel.startPortalInternalImpl(
     mode: String,
     saveEvilTwinPcap: Boolean,
 ) {
+    remotePortalSessionActive = false
     val activeSession = session
     if (activeSession == null) {
         appendLog("Connect to a device before starting the portal.")
@@ -325,6 +326,7 @@ internal fun MainViewModel.startPortalInternalImpl(
             _evilTwinPasswords.value = emptyList()
             _evilTwinResults.value = emptyList()
             _evilTwinEventLog.value = emptyList()
+            _portalCredentials.value = emptyList()
         }
         synchronized(credentialLock) {
             activeCredentialSession = CredentialSession(
@@ -584,6 +586,9 @@ internal suspend fun MainViewModel.uploadPortalHtmlInternalImpl(session: NrSessi
 internal fun MainViewModel.clearEvilTwinPasswordsImpl() {
     _evilTwinPasswords.value = emptyList()
     _evilTwinResults.value = emptyList()
+    _portalCredentials.update { credentials ->
+        credentials.filterNot { it.source == CredentialSource.EVIL_TWIN }
+    }
 }
 
 internal fun MainViewModel.verifyEvilTwinPasswordsImpl(forceReevaluate: Boolean = false) {
@@ -616,6 +621,25 @@ internal fun MainViewModel.verifyEvilTwinPasswordsImpl(forceReevaluate: Boolean 
     val correctResults = mapped.filter { it.status == EvilTwinResult.Status.CORRECT }
     _evilTwinResults.value = if (correctResults.isNotEmpty()) correctResults else mapped
 
+    val statusByPassword = mapped.associate { result ->
+        result.password to when (result.status) {
+            EvilTwinResult.Status.CORRECT -> CredentialStatus.CORRECT
+            EvilTwinResult.Status.PENDING -> CredentialStatus.PENDING
+            EvilTwinResult.Status.INVALID_LENGTH -> CredentialStatus.INVALID_LENGTH
+            EvilTwinResult.Status.INCORRECT -> CredentialStatus.UNVERIFIED
+        }
+    }
+    _portalCredentials.update { credentials ->
+        credentials.map { credential ->
+            val status = statusByPassword[credential.value]
+            if (credential.source == CredentialSource.EVIL_TWIN && status != null) {
+                credential.copy(status = status)
+            } else {
+                credential
+            }
+        }
+    }
+
     val correct = correctResults.firstOrNull() ?: return
     val shouldStop = synchronized(credentialLock) {
         if (evilTwinAutoStopIssued) {
@@ -629,6 +653,7 @@ internal fun MainViewModel.verifyEvilTwinPasswordsImpl(forceReevaluate: Boolean 
                 source = CredentialSource.EVIL_TWIN,
             )
             val current = activeCredentialSession
+            val existingCredentials = current?.credentials.orEmpty()
             val finished = (current ?: CredentialSession(
                 id = System.currentTimeMillis().toString(),
                 source = CredentialSource.EVIL_TWIN,
@@ -642,7 +667,8 @@ internal fun MainViewModel.verifyEvilTwinPasswordsImpl(forceReevaluate: Boolean 
             )).copy(
                 endedAt = timestampNow(),
                 pcapPath = current?.pcapPath ?: portalPcapFile?.absolutePath,
-                credentials = listOf(credential),
+                credentials = existingCredentials.filterNot { it.value == credential.value } +
+                    credential,
             )
             activeCredentialSession = null
             upsertCredentialSessionLocked(finished)
@@ -656,7 +682,11 @@ internal fun MainViewModel.verifyEvilTwinPasswordsImpl(forceReevaluate: Boolean 
         }
     }
     if (shouldStop) {
-        stopPortalImpl()
+        if (remotePortalSessionActive) {
+            stopRemotePortalImpl(RemotePortalFeature.EVIL_TWIN)
+        } else {
+            stopPortalImpl()
+        }
     }
 }
 
@@ -724,7 +754,7 @@ internal fun MainViewModel.finalizePortalCaptureImpl(export: Boolean = true): Fi
     }
 
     if (export) {
-        exportPcapToRootIfConfigured(capture)
+        exportPcapToRootIfConfigured(capture, subdirectory = "Handshakes")
     }
     return capture
 }

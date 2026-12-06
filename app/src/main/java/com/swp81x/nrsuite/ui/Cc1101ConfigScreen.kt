@@ -176,7 +176,6 @@ fun Cc1101ConfigScreen(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant),
-                    border = BorderStroke(0.5.dp, NrOutline),
                     shape = RoundedCornerShape(8.dp),
                 ) {
                     Text(
@@ -215,7 +214,6 @@ private fun ConfigCard(title: String, content: @Composable () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = NrSurface),
-        border = BorderStroke(0.5.dp, NrOutline),
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(

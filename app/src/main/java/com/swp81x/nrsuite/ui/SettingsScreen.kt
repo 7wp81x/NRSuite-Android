@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.swp81x.nrsuite.ui.theme.LogColorError
 import com.swp81x.nrsuite.ui.theme.LogColorInfo
@@ -158,6 +159,8 @@ import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.SavedItemDropdown
 import com.swp81x.nrsuite.ui.components.StatusIndicator
 import com.swp81x.nrsuite.ui.theme.NrAccent
+import com.swp81x.nrsuite.ui.theme.NrAccentColor
+import com.swp81x.nrsuite.ui.theme.previewColor
 import com.swp81x.nrsuite.ui.theme.NrThemeMode
 import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
@@ -233,6 +236,8 @@ internal fun SettingsScreen(
     onClearUpdateDownloads: () -> Unit = {},
     themeMode: NrThemeMode = NrThemeMode.DARK,
     onThemeModeChange: (NrThemeMode) -> Unit = {},
+    accentColor: NrAccentColor = NrAccentColor.LIME,
+    onAccentColorChange: (NrAccentColor) -> Unit = {},
     flasherOnly: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -420,7 +425,6 @@ internal fun SettingsScreen(
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(0.5.dp, NrOutline),
         ) {
             Column(Modifier.padding(14.dp)) {
                 Text("Storage access", fontWeight = FontWeight.SemiBold)
@@ -454,7 +458,7 @@ internal fun SettingsScreen(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = "Android uses the system folder picker instead of a broad storage permission. " +
-                        "Choose a writable folder; NRSuite creates Pcap/, Logs/, Portals/, and DuckyEditor/ inside it.",
+                        "Choose a writable folder; NRSuite creates Pcap/, Logs/, Portals/, and DuckyEditor/ inside it. Captures are grouped under Pcap/Captures, Pcap/Handshakes, and Pcap/NRuGochi.",
                     style = MaterialTheme.typography.bodySmall,
                     color = NrOnSurfaceVariant,
                 )
@@ -466,7 +470,6 @@ internal fun SettingsScreen(
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(0.5.dp, NrOutline),
         ) {
             Column(Modifier.padding(14.dp)) {
                 Row(
@@ -1103,12 +1106,13 @@ internal fun SettingsScreen(
         AppearanceCard(
             themeMode = themeMode,
             onThemeModeChange = onThemeModeChange,
+            accentColor = accentColor,
+            onAccentColorChange = onAccentColorChange,
         )
 
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(0.5.dp, NrOutline),
         ) {
             Column(Modifier.padding(14.dp)) {
                 Text("Developer", fontWeight = FontWeight.SemiBold)
@@ -1134,7 +1138,6 @@ internal fun SettingsScreen(
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(0.5.dp, NrOutline),
         ) {
             Column(Modifier.padding(14.dp)) {
                 Text("About", fontWeight = FontWeight.SemiBold)
@@ -1154,11 +1157,12 @@ internal fun SettingsScreen(
 private fun AppearanceCard(
     themeMode: NrThemeMode,
     onThemeModeChange: (NrThemeMode) -> Unit,
+    accentColor: NrAccentColor,
+    onAccentColorChange: (NrAccentColor) -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
     ) {
         Column(Modifier.padding(14.dp)) {
             Text(
@@ -1192,6 +1196,30 @@ private fun AppearanceCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = "Accent color",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
+                NrAccentColor.entries.forEach { accent ->
+                    val preview = accent.previewColor(isLight)
+                    NrFilterChip(
+                        selected = accentColor == accent,
+                        onClick = { onAccentColorChange(accent) },
+                        label = accent.label,
+                        selectedColor = preview,
+                    )
+                }
+            }
         }
     }
 }
@@ -1212,7 +1240,6 @@ private fun OuiRulesCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(0.5.dp, NrOutline),
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(Modifier.padding(14.dp)) {
@@ -1398,7 +1425,6 @@ private fun BoardProfileInfo(
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant),
-        border = BorderStroke(0.5.dp, NrOutline),
         shape = RoundedCornerShape(10.dp),
     ) {
         Column(
@@ -1471,7 +1497,6 @@ private fun UpdatesCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(0.5.dp, NrOutline),
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(Modifier.padding(14.dp)) {
@@ -1666,7 +1691,6 @@ private fun OuiDatabaseCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(0.5.dp, NrOutline),
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(Modifier.padding(14.dp)) {

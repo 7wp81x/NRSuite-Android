@@ -35,7 +35,7 @@ data class NetworkModeStatus(
     val staConnected: Boolean = false,
     val apiConfigured: Boolean = false,
     val apiKeyId: String = "",
-    val apiPort: Int = 8080,
+    val apiPort: Int = 80,
     val apiUp: Boolean = false,
     val webModeActive: Boolean = false,
     val apiUrl: String = "",
@@ -87,7 +87,20 @@ data class RemotePortalStatus(
     val templateSize: Int = 0,
     val templateExpected: Int = 0,
     val lastError: String = "",
+    val handshakeAttached: Boolean = false,
+    val handshakeId: String = "",
     val message: String = "",
+    val captureActive: Boolean = false,
+    val handshakeReady: Boolean = false,
+    val beaconIncluded: Boolean = false,
+    val captureSessionId: Long = 0L,
+    val captureFramesSeen: Int = 0,
+    val captureDropped: Int = 0,
+    val handshakeFileSize: Int = 0,
+    val handshakeBssid: String = "",
+    val handshakeStation: String = "",
+    val handshakeSsid: String = "",
+    val captureError: String = "",
     val updatedAtMs: Long = 0L,
 )
 
@@ -121,4 +134,39 @@ data class RemoteWifiScanState(
     val networks: List<RemoteWifiNetwork> = emptyList(),
     val error: String = "",
     val updatedAtMs: Long = 0L,
+)
+
+
+/** Remote capture-only handshake session state. */
+data class RemoteHandshakeCaptureStatus(
+    val reachable: Boolean = false,
+    val captureActive: Boolean = false,
+    val handshakeReady: Boolean = false,
+    val sessionId: Long = 0L,
+    val handshakeId: String = "",
+    val ssid: String = "",
+    val bssid: String = "",
+    val station: String = "",
+    val framesSeen: Int = 0,
+    val dropped: Int = 0,
+    val fileSize: Int = 0,
+    val error: String = "",
+    val captureLastError: String = "",
+    val channel: Int = 6,
+    val timeoutMs: Int = 30000,
+    val deauth: Boolean = false,
+    val startedAtMs: Long = 0L,
+    val remainingMs: Long = 0L,
+    val message: String = "",
+    val updatedAtMs: Long = 0L,
+)
+
+data class RemoteHandshakeArtifact(
+    val handshakeId: String,
+    val ssid: String,
+    val bssid: String,
+    val station: String,
+    val fileSize: Int,
+    val localPath: String,
+    val capturedAtMs: Long,
 )

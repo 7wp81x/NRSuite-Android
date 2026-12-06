@@ -122,7 +122,6 @@ fun IrReceiverScreen(
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = NrSurface),
-            border = BorderStroke(0.5.dp, NrOutline),
             shape = RoundedCornerShape(12.dp),
         ) {
             Column(Modifier.padding(14.dp)) {
@@ -290,7 +289,6 @@ fun IrReceiverScreen(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant),
-                border = BorderStroke(0.5.dp, NrOutline),
                 shape = RoundedCornerShape(10.dp),
             ) {
                 Column(Modifier.padding(14.dp)) {
@@ -318,7 +316,6 @@ fun IrReceiverScreen(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = NrSurface),
-                    border = BorderStroke(0.5.dp, NrOutline),
                     shape = RoundedCornerShape(10.dp),
                 ) {
                     Row(
@@ -376,7 +373,6 @@ fun IrReceiverScreen(
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = NrSurface),
-            border = BorderStroke(0.5.dp, NrOutline),
             shape = RoundedCornerShape(12.dp),
         ) {
             Column(Modifier.padding(14.dp)) {

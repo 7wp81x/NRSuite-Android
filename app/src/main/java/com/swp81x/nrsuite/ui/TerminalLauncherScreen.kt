@@ -230,7 +230,6 @@ private fun ManageShortcutsContent(
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surface,
                     ),
-                    border = BorderStroke(1.dp, NrOutline.copy(alpha = 0.45f)),
                     shape = RoundedCornerShape(10.dp),
                 ) {
                     Row(
@@ -535,7 +534,6 @@ private fun ManageCategoriesContent(
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surface,
                 ),
-                border = BorderStroke(1.dp, NrOutline.copy(alpha = 0.45f)),
                 shape = RoundedCornerShape(10.dp),
             ) {
                 Row(

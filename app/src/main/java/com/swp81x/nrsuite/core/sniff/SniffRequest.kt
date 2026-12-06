@@ -6,6 +6,7 @@ data class SniffRequest(
     val intervalMs: Int,
     val deauthBeforeCapture: Boolean = false,
     val targetBssid: String = "",
+    val targetSsid: String = "",
     val client: String = "FF:FF:FF:FF:FF:FF",
     val deauthCount: Int = 8,
     val deauthIntervalMs: Int = 50,

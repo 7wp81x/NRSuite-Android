@@ -142,7 +142,6 @@ fun WpsPixieScreen(
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = NrSurface),
-            border = BorderStroke(0.5.dp, NrOutline),
             shape = RoundedCornerShape(12.dp),
         ) {
             Column(Modifier.padding(14.dp)) {
@@ -242,7 +241,6 @@ fun WpsPixieScreen(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = NrSurface),
-                border = BorderStroke(0.5.dp, NrOutline),
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -276,7 +274,6 @@ fun WpsPixieScreen(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant),
-                border = BorderStroke(0.5.dp, NrOutline),
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Column(Modifier.padding(14.dp)) {

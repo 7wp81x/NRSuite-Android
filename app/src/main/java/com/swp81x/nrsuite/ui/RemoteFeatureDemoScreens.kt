@@ -71,6 +71,7 @@ import com.swp81x.nrsuite.RemotePortalFeature
 import com.swp81x.nrsuite.clearEvilTwinPasswordsImpl
 import com.swp81x.nrsuite.clearRemotePortalEventsImpl
 import com.swp81x.nrsuite.core.eapol.EapolHandshake
+import com.swp81x.nrsuite.core.network.RemoteHandshakeArtifact
 import com.swp81x.nrsuite.core.network.RemotePortalEventEntry
 import com.swp81x.nrsuite.core.network.RemotePortalStatus
 import com.swp81x.nrsuite.core.portal.PortalSessionMetrics
@@ -100,6 +101,7 @@ import com.swp81x.nrsuite.ui.components.StatusIndicator
 import com.swp81x.nrsuite.ui.components.WifiChannelStepper
 import com.swp81x.nrsuite.ui.components.WifiChannelSummaryPill
 import com.swp81x.nrsuite.core.wifi.WIFI_AUTO_CHANNELS
+import com.swp81x.nrsuite.core.wifi.normalizeWifiChannel
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
@@ -161,6 +163,7 @@ private fun RemotePortalFeatureScreen(
     val evilTwinMetrics by viewModel.evilTwinMetrics.collectAsState()
     val portalHandshake by viewModel.portalHandshake.collectAsState()
     val saveHandshakePcap by viewModel.evilTwinSavePcap.collectAsState()
+    val remoteHandshakeArtifact by viewModel.remoteHandshakeArtifact.collectAsState()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
@@ -176,6 +179,7 @@ private fun RemotePortalFeatureScreen(
     var configExpanded by rememberSaveable(feature) { mutableStateOf(true) }
     var confirmStart by rememberSaveable { mutableStateOf(false) }
     var confirmStop by rememberSaveable { mutableStateOf(false) }
+    var attachHandshake by rememberSaveable(feature) { mutableStateOf(false) }
 
     val remoteHtmlFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -305,11 +309,11 @@ private fun RemotePortalFeatureScreen(
                                 onUseNetwork = { network ->
                                     val bssidValue = network.optString("bssid")
                                     targetBssid = bssidValue
-                                    channel = network.optInt("channel", channel).coerceIn(1, 14)
+                                    channel = normalizeWifiChannel(network.optInt("channel", channel), channel)
                                     val apSsid = network.optString("ssid")
                                     if (apSsid.isNotBlank()) ssid = apSsid
                                 },
-                                onChannelChange = { channel = it.coerceIn(1, 14) },
+                                onChannelChange = { channel = normalizeWifiChannel(it, channel) },
                                 saveHandshakePcap = saveHandshakePcap,
                                 onSaveHandshakePcapChange = viewModel::setEvilTwinSavePcap,
                                 selectedHtmlName = remoteTemplateName,
@@ -326,6 +330,11 @@ private fun RemotePortalFeatureScreen(
                                 },
                                 idleKickSeconds = idleKickSeconds,
                                 onIdleKickSecondsChange = { idleKickSeconds = it },
+                                handshakeAvailable = remoteHandshakeArtifact?.bssid
+                                    ?.equals(targetBssid, ignoreCase = true) == true,
+                                handshakeLabel = remoteHandshakeArtifact?.handshakeId.orEmpty(),
+                                attachHandshake = attachHandshake,
+                                onAttachHandshakeChange = { attachHandshake = it },
                             )
                             if (status.running || evilTwinResults.isNotEmpty()) {
                                 RemoteEvilTwinCapturedPasswordsCard(
@@ -333,6 +342,10 @@ private fun RemotePortalFeatureScreen(
                                     onClear = viewModel::clearEvilTwinPasswordsImpl,
                                     clipboard = clipboard,
                                 )
+                            }
+                            if (portalCredentials.isNotEmpty()) {
+                                Spacer(Modifier.height(10.dp))
+                                CapturedCredentialsZone(credentials = portalCredentials)
                             }
                         } else {
                             RemoteCaptivePortalOverview(
@@ -343,7 +356,7 @@ private fun RemotePortalFeatureScreen(
                                 ssid = ssid,
                                 onSsidChange = { ssid = it.take(32) },
                                 channel = channel,
-                                onChannelChange = { channel = it.coerceIn(1, 14) },
+                                onChannelChange = { channel = normalizeWifiChannel(it, channel) },
                                 allowedChannels = WIFI_AUTO_CHANNELS,
                                 selectedHtmlName = remoteTemplateName,
                                 selectedHtmlSize = selectedHtmlSize,
@@ -505,6 +518,16 @@ private fun RemotePortalFeatureScreen(
                             idleKickSeconds = idleKickSeconds,
                             showNotice = firmwareNoticeEnabled,
                             dnsHijack = dnsHijackEnabled,
+                            handshakeId = if (
+                                feature == RemotePortalFeature.EVIL_TWIN &&
+                                attachHandshake &&
+                                remoteHandshakeArtifact?.bssid
+                                    ?.equals(targetBssid, ignoreCase = true) == true
+                            ) {
+                                remoteHandshakeArtifact?.handshakeId.orEmpty()
+                            } else {
+                                ""
+                            },
                         )
                     },
                 ) { Text("Start") }
@@ -566,7 +589,6 @@ private fun RemoteApiStatusCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(0.5.dp, NrOutline),
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -651,7 +673,6 @@ private fun RemoteCaptivePortalOverview(
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(0.5.dp, NrOutline),
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(Modifier.padding(14.dp)) {
@@ -755,11 +776,14 @@ private fun RemoteEvilTwinOverview(
     onChooseHtml: () -> Unit,
     idleKickSeconds: Int,
     onIdleKickSecondsChange: (Int) -> Unit,
+    handshakeAvailable: Boolean,
+    handshakeLabel: String,
+    attachHandshake: Boolean,
+    onAttachHandshakeChange: (Boolean) -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(0.5.dp, NrOutline),
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(Modifier.padding(14.dp)) {
@@ -836,7 +860,33 @@ private fun RemoteEvilTwinOverview(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("Save 4-way handshake PCAP", style = MaterialTheme.typography.bodyMedium)
+                        Text("Attach captured handshake", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = if (handshakeAvailable) {
+                                handshakeLabel.ifBlank { "Captured handshake available" }
+                            } else {
+                                "No captured handshake for this target."
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                            ),
+                            color = NrOnSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = attachHandshake && handshakeAvailable,
+                        onCheckedChange = onAttachHandshakeChange,
+                        enabled = !status.running && handshakeAvailable,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Export handshake PCAP", style = MaterialTheme.typography.bodyMedium)
                         Text(
                             text = "Captured EAPOL frames are synced over the authenticated Remote API when enabled.",
                             style = MaterialTheme.typography.bodySmall,
@@ -905,7 +955,6 @@ private fun RemoteLogsCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(0.5.dp, NrOutline),
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(Modifier.padding(14.dp)) {
@@ -974,8 +1023,9 @@ private fun RemoteEvilTwinStatusCard(
     handshake: EapolHandshake,
     connected: Boolean,
 ) {
-    if (!status.running && !handshake.m1 && !handshake.m2 &&
-        !handshake.m3 && !handshake.m4) {
+    if (!status.running && !status.captureActive && !status.handshakeReady &&
+        status.captureError.isBlank() &&
+        !handshake.m1 && !handshake.m2 && !handshake.m3 && !handshake.m4) {
         return
     }
     Card(
@@ -1008,6 +1058,35 @@ private fun RemoteEvilTwinStatusCard(
                 RemoteEapolBadge("M2", handshake.m2)
                 RemoteEapolBadge("M3", handshake.m3)
                 RemoteEapolBadge("M4", handshake.m4)
+            }
+            Spacer(Modifier.height(8.dp))
+            val captureText = when {
+                status.handshakeReady ->
+                    "Handshake PCAP ready · ${status.handshakeFileSize} bytes"
+                status.captureActive ->
+                    "Capture armed · waiting for target M1/M2"
+                status.captureError.isNotBlank() ->
+                    "Capture: ${status.captureError}"
+                else -> "No handshake capture yet"
+            }
+            Text(
+                text = captureText,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = when {
+                    status.handshakeReady -> StatusGreen
+                    status.captureError.isNotBlank() -> StatusAmber
+                    else -> NrOnSurfaceVariant
+                },
+            )
+            if (status.handshakeSsid.isNotBlank() || status.handshakeStation.isNotBlank()) {
+                Text(
+                    text = listOf(
+                        status.handshakeSsid.takeIf { it.isNotBlank() }?.let { "SSID $it" },
+                        status.handshakeStation.takeIf { it.isNotBlank() }?.let { "client $it" },
+                    ).filterNotNull().joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = NrOnSurfaceVariant,
+                )
             }
             Spacer(Modifier.height(8.dp))
             Text(
@@ -1161,7 +1240,7 @@ private fun RemoteEvilTwinCapturedPasswordsCard(
 }
 
 @Composable
-private fun RemoteAuthorizedUseWarning() {
+internal fun RemoteAuthorizedUseWarning() {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant.copy(alpha = 0.55f)),

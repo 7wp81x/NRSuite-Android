@@ -892,7 +892,6 @@ internal fun HardwareInfoCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(0.5.dp, NrOutline),
     ) {
         Column(Modifier.padding(14.dp)) {
             Row(

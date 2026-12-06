@@ -10,6 +10,7 @@ import com.swp81x.nrsuite.core.network.NetworkModeStatus
 import com.swp81x.nrsuite.core.network.NetworkProfile
 import com.swp81x.nrsuite.core.network.networkApiIdentityUrl
 import com.swp81x.nrsuite.core.network.networkApiStatusUrl
+import com.swp81x.nrsuite.core.network.normalizeNetworkApiBaseUrl
 import com.swp81x.nrsuite.core.network.networkApiStopUrl
 import com.swp81x.nrsuite.core.network.validateNetworkApiStatusPayload
 import com.swp81x.nrsuite.core.session.ConnectionState
@@ -195,7 +196,7 @@ private fun MainViewModel.applyNetworkModeStatusImpl(
         staConnected = response.optBoolean("network_sta_connected", false),
         apiConfigured = response.optBoolean("network_api_configured", false),
         apiKeyId = response.optString("network_api_key_id", ""),
-        apiPort = response.optInt("network_api_port", 8080),
+        apiPort = response.optInt("network_api_port", 80),
         apiUp = response.optBoolean("network_api_up", false),
         webModeActive = response.optBoolean("web_mode_active", false),
         apiUrl = response.optString("network_api_url", ""),
@@ -344,7 +345,7 @@ internal fun MainViewModel.stopRemoteWebModeImpl() {
         _toastMessage.value = "No saved API key. Connect over USB to stop Web Mode."
         return
     }
-    val apiBase = profile.apiUrl.ifBlank { credential.apiUrl }.trim().trimEnd('/')
+    val apiBase = normalizeNetworkApiBaseUrl(profile.apiUrl.ifBlank { credential.apiUrl })
     if (apiBase.isBlank()) {
         _toastMessage.value = "Enter the API URL before stopping remotely."
         return
@@ -381,13 +382,58 @@ private suspend fun MainViewModel.ensureApiKeyAfterStart(
 ): Boolean {
     if (deviceId.isBlank()) return false
     val key = deviceId.uppercase()
+    val effectiveUrl = apiUrl.trim().trimEnd('/')
     val existing = networkApiCredentialStore.load(key)
     if (existing != null && firmwareConfigured) {
-        val profile = ensureNetworkProfileForDeviceImpl(key, NetworkModeSelection.ACCESS_POINT, apiUrl)
-        if (apiUrl.isNotBlank() && profile.apiUrl != apiUrl) {
-            saveNetworkProfileImpl(profile.copy(apiUrl = apiUrl))
+        val baseUrl = effectiveUrl.ifBlank { existing.apiUrl }.trim().trimEnd('/')
+        if (baseUrl.isNotBlank()) {
+            val check = networkApiCheckRequest(
+                baseUrl = baseUrl,
+                token = existing.token,
+                expectedDeviceId = existing.deviceId,
+                expectedKeyId = existing.keyId,
+                timeoutMs = NETWORK_API_FAST_TIMEOUT_MS,
+            )
+            when (check.kind) {
+                NetworkApiCheckKind.READY -> {
+                    val profile = ensureNetworkProfileForDeviceImpl(
+                        key,
+                        NetworkModeSelection.ACCESS_POINT,
+                        baseUrl,
+                    )
+                    if (profile.apiUrl != baseUrl) {
+                        saveNetworkProfileImpl(profile.copy(apiUrl = baseUrl))
+                    }
+                    return true
+                }
+                NetworkApiCheckKind.UNAUTHORIZED,
+                NetworkApiCheckKind.KEY_MISMATCH,
+                NetworkApiCheckKind.DEVICE_MISMATCH -> {
+                    // Rotate below: the firmware says it has a key, but the
+                    // stored token no longer authenticates. This happens after
+                    // reflashing or switching between paired devices.
+                }
+                NetworkApiCheckKind.UNREACHABLE,
+                NetworkApiCheckKind.INVALID_RESPONSE,
+                NetworkApiCheckKind.CHECKING,
+                NetworkApiCheckKind.IDLE,
+                NetworkApiCheckKind.ERROR,
+                NetworkApiCheckKind.VERSION_MISMATCH -> {
+                    // The management AP may not be reachable yet during the
+                    // USB->Wi-Fi transition. Keep the existing credential and
+                    // let the post-join auto-check repair it if it is stale.
+                    val profile = ensureNetworkProfileForDeviceImpl(
+                        key,
+                        NetworkModeSelection.ACCESS_POINT,
+                        baseUrl,
+                    )
+                    if (profile.apiUrl != baseUrl) {
+                        saveNetworkProfileImpl(profile.copy(apiUrl = baseUrl))
+                    }
+                    return true
+                }
+            }
         }
-        return true
     }
 
     val response = runCatching {
@@ -397,23 +443,75 @@ private suspend fun MainViewModel.ensureApiKeyAfterStart(
     val token = response.optString("api_key", "")
     val keyId = response.optString("key_id", "")
     if (token.isBlank() || keyId.isBlank()) return false
-    val effectiveUrl = response.optString("network_api_url", "").ifBlank { apiUrl }
+    val rotatedUrl = response.optString("network_api_url", "").ifBlank { apiUrl }
+        .trim()
+        .trimEnd('/')
     if (!networkApiCredentialStore.save(
             NetworkApiCredential(
                 token = token,
                 keyId = keyId,
                 deviceId = key,
-                apiUrl = effectiveUrl,
+                apiUrl = rotatedUrl,
             ),
         )
     ) {
         return false
     }
-    val profile = ensureNetworkProfileForDeviceImpl(key, NetworkModeSelection.ACCESS_POINT, effectiveUrl)
-    saveNetworkProfileImpl(profile.copy(apiUrl = effectiveUrl, expectedDeviceId = key))
+    val profile = ensureNetworkProfileForDeviceImpl(key, NetworkModeSelection.ACCESS_POINT, rotatedUrl)
+    saveNetworkProfileImpl(profile.copy(apiUrl = rotatedUrl, expectedDeviceId = key))
     _networkApiKeyId.value = keyId
     applyNetworkModeStatusImpl(response, connected = true)
     return true
+}
+
+private suspend fun MainViewModel.repairRemoteApiCredentialIfNeeded(
+    deviceId: String,
+    profile: NetworkProfile,
+): NetworkApiCheckResult? {
+    val key = deviceId.trim().uppercase()
+    if (key.isBlank()) return null
+    val activeSession = session ?: return null
+    val attachedDeviceId = currentNetworkDeviceIdImpl() ?: return null
+    if (!attachedDeviceId.equals(key, ignoreCase = true)) return null
+    if (!_networkModeStatus.value.running) return null
+
+    val response = runCatching {
+        activeSession.sendCommand("NETWORK_API_KEY_ROTATE", timeoutMs = 8_000)
+    }.getOrNull() ?: return null
+    if (!response.optBoolean("ok", false)) return null
+    val token = response.optString("api_key", "")
+    val keyId = response.optString("key_id", "")
+    val apiUrl = response.optString("network_api_url", "")
+        .ifBlank { profile.apiUrl }
+        .trim()
+        .trimEnd('/')
+    if (token.isBlank() || keyId.isBlank() || apiUrl.isBlank()) return null
+    if (!networkApiCredentialStore.save(
+            NetworkApiCredential(
+                token = token,
+                keyId = keyId,
+                deviceId = key,
+                apiUrl = apiUrl,
+            ),
+        )
+    ) {
+        return null
+    }
+    val refreshedProfile = ensureNetworkProfileForDeviceImpl(
+        key,
+        NetworkModeSelection.ACCESS_POINT,
+        apiUrl,
+    ).copy(apiUrl = apiUrl, expectedDeviceId = key)
+    saveNetworkProfileImpl(refreshedProfile)
+    _networkApiKeyId.value = keyId
+    applyNetworkModeStatusImpl(response, connected = true)
+    appendLog("Re-paired Remote API key $keyId for $key after an authentication mismatch.", tag = "network")
+    return networkApiCheckRequest(
+        baseUrl = apiUrl,
+        token = token,
+        expectedDeviceId = key,
+        expectedKeyId = keyId,
+    )
 }
 
 internal fun MainViewModel.manualCheckNetworkTargetsImpl() {
@@ -477,8 +575,20 @@ internal fun MainViewModel.autoCheckNetworkTargetsImpl(manual: Boolean = false) 
                         ?: _networkModeProfile.value
                     networkSettingsStore.setSelectedDeviceId(chosen.first)
                 }
-                val selectedResult = results.firstOrNull { it.first == activeId }?.second
+                var selectedResult = results.firstOrNull { it.first == activeId }?.second
                     ?: chosen.second
+                val authMismatch = selectedResult.kind == NetworkApiCheckKind.UNAUTHORIZED ||
+                    selectedResult.kind == NetworkApiCheckKind.KEY_MISMATCH ||
+                    selectedResult.kind == NetworkApiCheckKind.DEVICE_MISMATCH
+                if (authMismatch) {
+                    val repairTarget = selectedResult.deviceId
+                        .ifBlank { activeId.orEmpty() }
+                        .ifBlank { _activeNetworkDeviceId.value.orEmpty() }
+                    val profile = _networkProfiles.value[repairTarget.uppercase()]
+                        ?: _networkModeProfile.value
+                    val repaired = repairRemoteApiCredentialIfNeeded(repairTarget, profile)
+                    if (repaired != null) selectedResult = repaired
+                }
                 _networkApiCheck.value = selectedResult
                 if (selectedResult.kind == NetworkApiCheckKind.READY) {
                     _networkLastSuccessAtMs.value = now
@@ -650,7 +760,7 @@ internal fun MainViewModel.checkNetworkApiImpl() {
         )
         return
     }
-    val apiBase = profile.apiUrl.ifBlank { credential.apiUrl }.trim().trimEnd('/')
+    val apiBase = normalizeNetworkApiBaseUrl(profile.apiUrl.ifBlank { credential.apiUrl })
     if (apiBase.isBlank()) {
         _networkApiCheck.value = NetworkApiCheckResult(
             kind = NetworkApiCheckKind.ERROR,

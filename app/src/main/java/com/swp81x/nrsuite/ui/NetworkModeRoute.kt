@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import com.swp81x.nrsuite.MainViewModel
 import com.swp81x.nrsuite.autoCheckNetworkTargetsImpl
+import com.swp81x.nrsuite.selectNetworkTargetImpl
 import com.swp81x.nrsuite.currentNetworkDeviceIdImpl
 import com.swp81x.nrsuite.ensureNetworkProfileForDeviceImpl
 import com.swp81x.nrsuite.core.network.NetworkModeSelection
@@ -40,6 +41,8 @@ internal fun NetworkModeRoute(
         ?: WIFI_2G_CHANNELS
     val status by viewModel.networkModeStatus.collectAsState()
     val profile by viewModel.networkModeProfile.collectAsState()
+    val networkProfiles by viewModel.networkProfiles.collectAsState()
+    val activeNetworkDeviceId by viewModel.activeNetworkDeviceId.collectAsState()
     val starting by viewModel.networkModeStarting.collectAsState()
     val stopping by viewModel.networkModeStopping.collectAsState()
     val apiKeyId by viewModel.networkApiKeyId.collectAsState()
@@ -79,6 +82,9 @@ internal fun NetworkModeRoute(
         starting = starting,
         stopping = stopping,
         apiKeyId = apiKeyId,
+        targetDeviceIds = networkProfiles.keys.sorted(),
+        activeTargetDeviceId = activeNetworkDeviceId,
+        onSelectTarget = viewModel::selectNetworkTargetImpl,
         onProfileChange = viewModel::saveNetworkProfileImpl,
         onStart = viewModel::startNetworkModeImpl,
         onStop = viewModel::stopNetworkModeImpl,

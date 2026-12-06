@@ -546,6 +546,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
         val runsWithoutDevice = module.id == "ducky" ||
             module.id == "remote_mode_config" ||
             module.id == "client_mode_config" ||
+            module.id == "remote_handshake_capture" ||
             module.id == "remote_portal" ||
             module.id == "remote_evil_twin" ||
             module.id == "credential_manager" ||
@@ -562,9 +563,9 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
         val requiresDevice = !runsWithoutDevice
         val featureKey = when (module.id) {
             "remote_mode_config", "client_mode_config" -> "network_mode"
-            "remote_portal", "remote_evil_twin" -> null
+            "remote_handshake_capture", "remote_portal", "remote_evil_twin" -> null
             "wifi" -> "wifi"
-            "sniff" -> "sniff"
+            "sniff", "handshake_capture_usb" -> "sniff"
             "beacon" -> "beacon"
             "deauth" -> "deauth"
             "deauth_detector" -> "deauth_detect"
@@ -650,7 +651,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             statusColor = availabilityColor,
             isRunning = when (module.id) {
                 "wifi" -> scanning
-                "sniff" -> sniffing
+                "sniff", "handshake_capture_usb" -> sniffing
                 "beacon" -> beaconRunning
                 "deauth" -> deauthRunning
                 "deauth_detector" -> deauthDetectorRunning
@@ -1373,6 +1374,8 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     ) { innerPadding ->
         val contentModifier = Modifier.padding(innerPadding)
 
+        CaptureOverwriteDialogHost(viewModel)
+
         if (showRootDirectoryDialog) {
             AlertDialog(
                 onDismissRequest = { showRootDirectoryDialog = false },
@@ -1611,6 +1614,10 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 )
             }
 
+            activeModuleId == "remote_handshake_capture" -> {
+                RemoteHandshakeCaptureScreen(modifier = Modifier)
+            }
+
             activeModuleId == "remote_portal" -> {
                 RemotePortalDemoScreen(modifier = Modifier)
             }
@@ -1680,8 +1687,11 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 )
             }
 
-            activeModuleId == "sniff" -> {
-                SniffScreen(
+            activeModuleId == "sniff" ||
+                activeModuleId == "handshake_capture_usb" -> {
+                CaptureModulesRoute(
+                    activeModuleId = activeModuleId.orEmpty(),
+                    viewModel = viewModel,
                     connected = connectionState is ConnectionState.Connected,
                     sniffing = sniffing,
                     packetCount = sniffPacketCount,
@@ -1690,13 +1700,10 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     handshake = sniffHandshake,
                     scanning = scanning,
                     networks = networks,
-                    onScanWifi = viewModel::scanWifiForTargets,
-                    onStart = viewModel::startSniff,
-                    onStop = viewModel::stopSniff,
-                    showBandSelector = showWifiBandSelector,
-                    fiveGhzAvailable = wifi5Available,
-                    fiveGhzUnavailableMessage = wifi5UnavailableMessage,
                     allowedChannels = allowedWifiChannels,
+                    showBandSelector = showWifiBandSelector,
+                    wifi5Available = wifi5Available,
+                    wifi5UnavailableMessage = wifi5UnavailableMessage,
                     modifier = Modifier,
                 )
             }
@@ -2948,10 +2955,6 @@ private fun NRSuiteBottomBar(
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 0.dp,
-        border = BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.30f),
-        ),
     ) {
         NavigationBar(
             containerColor = Color.Transparent,
@@ -3039,6 +3042,7 @@ private fun NRSuiteSettingsRoute(
     viewModel: MainViewModel,
 ) {
     val themeMode by viewModel.themeMode.collectAsState()
+    val accentColor by viewModel.accentColor.collectAsState()
     val selectedFlashTargetChip by viewModel.firmwareTargetChip.collectAsState()
     val selectedFlashTargetFirmwareVersion by
         viewModel.firmwareTargetFirmwareVersion.collectAsState()
@@ -3094,6 +3098,8 @@ private fun NRSuiteSettingsRoute(
         onClearUpdateDownloads = viewModel::clearUpdateDownloads,
         themeMode = themeMode,
         onThemeModeChange = viewModel::setThemeMode,
+        accentColor = accentColor,
+        onAccentColorChange = viewModel::setAccentColor,
         flasherOnly = flasherOnly,
         modifier = Modifier,
     )

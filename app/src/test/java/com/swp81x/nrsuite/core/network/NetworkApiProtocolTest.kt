@@ -9,7 +9,7 @@ class NetworkApiProtocolTest {
     @Test
     fun statusUrlNormalizesTrailingSlash() {
         assertEquals(
-            "http://192.168.4.1:8080/api/v1/status",
+            "http://192.168.4.1/api/v1/status",
             networkApiStatusUrl(" http://192.168.4.1:8080/ "),
         )
     }
@@ -17,7 +17,7 @@ class NetworkApiProtocolTest {
     @Test
     fun identityUrlNormalizesTrailingSlash() {
         assertEquals(
-            "http://192.168.4.1:8080/api/v1/identity",
+            "http://192.168.4.1/api/v1/identity",
             networkApiIdentityUrl("http://192.168.4.1:8080/"),
         )
     }
@@ -25,7 +25,7 @@ class NetworkApiProtocolTest {
     @Test
     fun stopUrlNormalizesTrailingSlash() {
         assertEquals(
-            "http://192.168.4.1:8080/api/v1/network/stop",
+            "http://192.168.4.1/api/v1/network/stop",
             networkApiStopUrl("http://192.168.4.1:8080/"),
         )
     }

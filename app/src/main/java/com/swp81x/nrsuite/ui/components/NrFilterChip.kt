@@ -26,6 +26,7 @@ fun NrFilterChip(
         enabled = enabled,
         label = { Text(label, maxLines = 1, softWrap = false) },
         modifier = modifier,
+        border = null,
         colors = FilterChipDefaults.filterChipColors(
             containerColor = NrSurfaceVariant,
             labelColor = NrOnSurfaceVariant,

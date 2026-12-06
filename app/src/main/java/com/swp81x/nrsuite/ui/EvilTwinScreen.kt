@@ -65,6 +65,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.swp81x.nrsuite.core.credentials.CapturedCredential
 import com.swp81x.nrsuite.core.eapol.EapolHandshake
 import com.swp81x.nrsuite.core.portal.PortalSessionMetrics
 import com.swp81x.nrsuite.core.portal.PortalVisitor
@@ -112,6 +113,7 @@ fun EvilTwinScreen(
     onSaveHandshakePcapChange: (Boolean) -> Unit = {},
     handshake: EapolHandshake,
     results: List<EvilTwinResult>,
+    credentials: List<CapturedCredential> = emptyList(),
     metrics: PortalSessionMetrics = PortalSessionMetrics(),
     visitors: List<PortalVisitor> = emptyList(),
     eventLog: List<String>,
@@ -486,6 +488,10 @@ fun EvilTwinScreen(
                 )
             }
         }
+        }
+        if (credentials.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            CapturedCredentialsZone(credentials)
         }
         Spacer(Modifier.height(80.dp))
         }

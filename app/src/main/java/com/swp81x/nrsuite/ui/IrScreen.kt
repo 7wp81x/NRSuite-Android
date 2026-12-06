@@ -343,7 +343,6 @@ fun IrScreen(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant),
-                border = BorderStroke(0.5.dp, NrOutline),
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Column(

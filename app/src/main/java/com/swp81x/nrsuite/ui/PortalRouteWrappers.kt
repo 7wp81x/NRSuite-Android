@@ -95,6 +95,7 @@ internal fun EvilTwinModuleRoute(
     val captureActive by viewModel.portalCaptureActive.collectAsState()
     val handshake by viewModel.portalHandshake.collectAsState()
     val results by viewModel.evilTwinResults.collectAsState()
+    val credentials by viewModel.portalCredentials.collectAsState()
     val metrics by viewModel.evilTwinMetrics.collectAsState()
     val visitors by viewModel.evilTwinVisitors.collectAsState()
     val eventLog by viewModel.evilTwinEventLog.collectAsState()
@@ -121,6 +122,7 @@ internal fun EvilTwinModuleRoute(
         allowedChannels = allowedChannels,
         handshake = handshake,
         results = results,
+        credentials = credentials,
         metrics = metrics,
         visitors = visitors,
         eventLog = eventLog,

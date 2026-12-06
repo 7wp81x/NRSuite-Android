@@ -76,7 +76,6 @@ fun WifiConfigScreen(
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = NrSurface),
-            border = BorderStroke(0.5.dp, NrOutline),
             shape = RoundedCornerShape(12.dp),
         ) {
             Column(Modifier.padding(14.dp)) {
@@ -139,7 +138,6 @@ fun WifiConfigScreen(
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = NrSurface),
-            border = BorderStroke(0.5.dp, NrOutline),
             shape = RoundedCornerShape(12.dp),
         ) {
             Column(Modifier.padding(14.dp)) {
@@ -147,8 +145,8 @@ fun WifiConfigScreen(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = "WiFi captures use the global NRSuite root by default. " +
-                        "You can choose a separate folder for Packet Sniffer PCAP files. " +
-                        "Files are saved under Pcap/.",
+                        "You can choose a separate folder for Packet Capture PCAP files. " +
+                        "Files are saved under Pcap/Captures, Pcap/Handshakes, or Pcap/NRuGochi.",
                     style = MaterialTheme.typography.bodySmall,
                     color = NrOnSurfaceVariant,
                 )
@@ -191,7 +189,6 @@ fun WifiConfigScreen(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = NrSurface),
-                border = BorderStroke(0.5.dp, NrOutline),
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Column(Modifier.padding(14.dp)) {

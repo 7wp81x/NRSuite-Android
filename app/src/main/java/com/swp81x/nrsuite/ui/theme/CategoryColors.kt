@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 
 @Composable
 @ReadOnlyComposable
@@ -26,10 +27,21 @@ fun CategoryAccentTheme(
         return
     }
 
+    // The accent comes from a per-category palette, so the inherited
+    // onPrimary/onSecondary token cannot be trusted. Pick the higher-contrast
+    // foreground instead of always using black (dark themes) or white (light
+    // themes).
+    val onAccent = if (accent.luminance() > 0.179f) {
+        Color(0xFF0A0D08)
+    } else {
+        Color.White
+    }
     MaterialTheme(
         colorScheme = MaterialTheme.colorScheme.copy(
             primary = accent,
+            onPrimary = onAccent,
             secondary = accent,
+            onSecondary = onAccent,
         ),
         typography = MaterialTheme.typography,
         shapes = MaterialTheme.shapes,

@@ -284,7 +284,6 @@ private fun SettingsCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, NrOutline.copy(alpha = 0.55f)),
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(

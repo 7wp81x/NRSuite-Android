@@ -91,14 +91,6 @@ fun ModuleCard(
             },
         ),
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (module.available) {
-                NrOutline.copy(alpha = 0.34f)
-            } else {
-                NrOutline.copy(alpha = 0.22f)
-            },
-        ),
     ) {
         Row(
             modifier = Modifier

@@ -57,7 +57,6 @@ fun SavedItemDropdown(
                 .fillMaxWidth()
                 .clickable(enabled = enabled && hasItems) { expanded = true },
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(0.5.dp, NrOutline),
             shape = RoundedCornerShape(10.dp),
         ) {
             Row(
