@@ -57,6 +57,8 @@ import com.swp81x.nrsuite.core.hid.PinAttemptRecord
 import com.swp81x.nrsuite.core.sensors.Ld2450UiState
 import com.swp81x.nrsuite.core.cc1101.Cc1101UiState
 import com.swp81x.nrsuite.core.nrf24.Nrf24UiState
+import com.swp81x.nrsuite.core.serial.SerialLineAccumulator
+import com.swp81x.nrsuite.core.serial.SerialLogLine
 import com.swp81x.nrsuite.core.rfid.RfidUiState
 import com.swp81x.nrsuite.core.hid.PinBruteforceUiState
 import com.swp81x.nrsuite.core.flasher.UsbSerialFlasherTransport
@@ -210,6 +212,10 @@ internal data class DeviceSession(
 internal enum class WifiScanDestination { WIFI, TARGETS, CHANNEL_ANALYZER, WPS, WPS_ATTEMPT_TARGETS }
 
 internal const val PREF_EVIL_TWIN_SAVE_PCAP = "evil_twin_save_pcap"
+internal const val PREF_REMOTE_AUTO_OPEN_WIFI_SETTINGS = "remote_auto_open_wifi_settings"
+internal const val PREF_SERIAL_MONITOR_SHOW_TIMESTAMPS = "serial_monitor_show_timestamps"
+internal const val PREF_SERIAL_MONITOR_WRAP_LINES = "serial_monitor_wrap_lines"
+internal const val PREF_SERIAL_MONITOR_TEXT_SIZE_SP = "serial_monitor_text_size_sp"
 
 class MainViewModel(internal val app: Application) {
     internal val scope = CoroutineScope(
@@ -272,6 +278,12 @@ class MainViewModel(internal val app: Application) {
     internal val _evilTwinSavePcap =
         MutableStateFlow(preferences.getBoolean(PREF_EVIL_TWIN_SAVE_PCAP, false))
     val evilTwinSavePcap: StateFlow<Boolean> = _evilTwinSavePcap.asStateFlow()
+
+    internal val _remoteAutoOpenWifiSettings = MutableStateFlow(
+        preferences.getBoolean(PREF_REMOTE_AUTO_OPEN_WIFI_SETTINGS, false),
+    )
+    val remoteAutoOpenWifiSettings: StateFlow<Boolean> =
+        _remoteAutoOpenWifiSettings.asStateFlow()
 
     internal val _actionError = MutableStateFlow<String?>(null)
     val actionError: StateFlow<String?> = _actionError.asStateFlow()
@@ -379,8 +391,35 @@ class MainViewModel(internal val app: Application) {
     internal val _serialMonitorLogLines = MutableStateFlow<List<SerialLogLine>>(emptyList())
     val serialMonitorLogLines: StateFlow<List<SerialLogLine>> = _serialMonitorLogLines.asStateFlow()
 
+    internal val _serialMonitorPartialLine = MutableStateFlow<SerialLogLine?>(null)
+    val serialMonitorPartialLine: StateFlow<SerialLogLine?> = _serialMonitorPartialLine.asStateFlow()
+
     internal val _serialMonitorHexMode = MutableStateFlow(false)
     val serialMonitorHexMode: StateFlow<Boolean> = _serialMonitorHexMode.asStateFlow()
+
+    internal val _serialMonitorShowTimestamps = MutableStateFlow(
+        preferences.getBoolean(PREF_SERIAL_MONITOR_SHOW_TIMESTAMPS, false),
+    )
+    val serialMonitorShowTimestamps: StateFlow<Boolean> =
+        _serialMonitorShowTimestamps.asStateFlow()
+
+    internal val _serialMonitorWrapLines = MutableStateFlow(
+        preferences.getBoolean(PREF_SERIAL_MONITOR_WRAP_LINES, true),
+    )
+    val serialMonitorWrapLines: StateFlow<Boolean> = _serialMonitorWrapLines.asStateFlow()
+
+    internal val _serialMonitorFollowOutput = MutableStateFlow(true)
+    val serialMonitorFollowOutput: StateFlow<Boolean> =
+        _serialMonitorFollowOutput.asStateFlow()
+
+    internal val _serialMonitorTextSizeSp = MutableStateFlow(
+        (preferences.all[PREF_SERIAL_MONITOR_TEXT_SIZE_SP] as? Number)
+            ?.toFloat()
+            ?.coerceIn(10f, 24f)
+            ?: 12f,
+    )
+    val serialMonitorTextSizeSp: StateFlow<Float> =
+        _serialMonitorTextSizeSp.asStateFlow()
 
     internal val _serialMonitorInput = MutableStateFlow("")
     val serialMonitorInput: StateFlow<String> = _serialMonitorInput.asStateFlow()
@@ -398,6 +437,9 @@ class MainViewModel(internal val app: Application) {
     internal var serialMonitorReadJob: Job? = null
     internal val serialMonitorOperationMutex = Mutex()
     internal var serialMonitorPermissionDeviceId: Int? = null
+    internal val serialMonitorLineAccumulator = SerialLineAccumulator()
+    internal val serialMonitorLogLock = Any()
+    internal var serialMonitorPartialTimestamp: String? = null
     internal var firmwarePermissionDeviceId: Int? = null
 
     internal val _connectionState =
@@ -939,6 +981,9 @@ class MainViewModel(internal val app: Application) {
     internal val _networkModeStopping = MutableStateFlow(false)
     val networkModeStopping: StateFlow<Boolean> = _networkModeStopping.asStateFlow()
 
+    internal val _remoteDeviceRebooting = MutableStateFlow(false)
+    val remoteDeviceRebooting: StateFlow<Boolean> = _remoteDeviceRebooting.asStateFlow()
+
     internal val _networkApiCheck = MutableStateFlow(NetworkApiCheckResult())
     val networkApiCheck: StateFlow<NetworkApiCheckResult> = _networkApiCheck.asStateFlow()
 
@@ -956,6 +1001,9 @@ class MainViewModel(internal val app: Application) {
 
     internal val _remotePortalStatus = MutableStateFlow(RemotePortalStatus())
     val remotePortalStatus: StateFlow<RemotePortalStatus> = _remotePortalStatus.asStateFlow()
+    internal val _remotePortalActiveFeature = MutableStateFlow<RemotePortalFeature?>(null)
+    internal val remotePortalActiveFeature: StateFlow<RemotePortalFeature?> =
+        _remotePortalActiveFeature.asStateFlow()
 
     internal val _remotePortalBusy = MutableStateFlow(false)
     val remotePortalBusy: StateFlow<Boolean> = _remotePortalBusy.asStateFlow()
@@ -979,6 +1027,12 @@ class MainViewModel(internal val app: Application) {
     val remoteHandshakeArtifact: StateFlow<RemoteHandshakeArtifact?> =
         _remoteHandshakeArtifact.asStateFlow()
     internal var remoteHandshakePollJob: Job? = null
+    internal var remoteHandshakeAutoDownloadArmed = false
+    internal var expectedRemoteHandshakeSessionId = 0L
+    internal var pendingRemoteHandshakeSsid = ""
+    internal var pendingRemoteHandshakeBssid = ""
+    internal var pendingRemoteHandshakeChannel = 6
+    internal var hasPendingRemoteHandshakeTarget = false
 
     internal val _remoteHtmlTemplateId = MutableStateFlow<String?>(null)
     val remoteHtmlTemplateId: StateFlow<String?> = _remoteHtmlTemplateId.asStateFlow()
@@ -1007,6 +1061,10 @@ class MainViewModel(internal val app: Application) {
     val remotePortalSubmissions: StateFlow<List<RemotePortalSubmissionEntry>> =
         _remotePortalSubmissions.asStateFlow()
     internal var remotePortalLastProcessedSubmissionId = 0L
+    internal var remotePortalLastProcessedEventId = 0L
+    internal var remotePortalSessionKey = ""
+    internal val recentCaptiveEventFingerprints = linkedMapOf<String, Long>()
+    internal val captiveEventDedupeLock = Any()
 
     internal var remoteCaptureSessionId = 0L
     internal var remoteHandshakeDownloadedToken = ""
@@ -1634,6 +1692,11 @@ class MainViewModel(internal val app: Application) {
     fun setEvilTwinSavePcap(enabled: Boolean) {
         _evilTwinSavePcap.value = enabled
         preferences.edit().putBoolean(PREF_EVIL_TWIN_SAVE_PCAP, enabled).apply()
+    }
+
+    fun setRemoteAutoOpenWifiSettings(enabled: Boolean) {
+        _remoteAutoOpenWifiSettings.value = enabled
+        preferences.edit().putBoolean(PREF_REMOTE_AUTO_OPEN_WIFI_SETTINGS, enabled).apply()
     }
 
     fun clearMacLookup() {
@@ -2395,9 +2458,9 @@ class MainViewModel(internal val app: Application) {
         val session = activeCredentialSession ?: return
         activeCredentialSession = null
 
-        // Portal/rogue-AP sessions can capture a lot of data, so only persist
-        // them when at least one submission was actually captured.
-        if (session.source == CredentialSource.PORTAL && session.credentials.isEmpty()) {
+        // Do not persist empty sessions. A session is only meaningful once it
+        // contains at least one submitted credential or verified result.
+        if (session.credentials.isEmpty()) {
             return
         }
 
@@ -2554,6 +2617,18 @@ class MainViewModel(internal val app: Application) {
     fun setSerialMonitorLineEnding(value: String) = this.setSerialMonitorLineEndingImpl(value)
 
     fun setSerialMonitorHexMode(enabled: Boolean) = this.setSerialMonitorHexModeImpl(enabled)
+
+    fun setSerialMonitorShowTimestamps(enabled: Boolean) =
+        this.setSerialMonitorShowTimestampsImpl(enabled)
+
+    fun setSerialMonitorWrapLines(enabled: Boolean) =
+        this.setSerialMonitorWrapLinesImpl(enabled)
+
+    fun setSerialMonitorFollowOutput(enabled: Boolean) =
+        this.setSerialMonitorFollowOutputImpl(enabled)
+
+    fun setSerialMonitorTextSizeSp(sizeSp: Float) =
+        this.setSerialMonitorTextSizeSpImpl(sizeSp)
 
     fun clearSerialMonitorLog() = this.clearSerialMonitorLogImpl()
 

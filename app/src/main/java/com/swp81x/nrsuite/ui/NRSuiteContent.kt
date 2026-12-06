@@ -138,6 +138,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.swp81x.nrsuite.MainViewModel
+import com.swp81x.nrsuite.RemotePortalFeature
 import com.swp81x.nrsuite.deviceFingerprintImpl
 import com.swp81x.nrsuite.NrSuiteApplication
 import com.swp81x.nrsuite.core.oui.OuiDatabaseStatus
@@ -332,6 +333,11 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     val hiddenApDeauthEnabled by viewModel.hiddenApDeauthEnabled.collectAsState()
     val portalRunning by viewModel.portalRunning.collectAsState()
     val portalMode by viewModel.portalMode.collectAsState()
+    val remotePortalStatus by viewModel.remotePortalStatus.collectAsState()
+    val remotePortalActiveFeature by viewModel.remotePortalActiveFeature.collectAsState()
+    val remoteHandshakeCapture by viewModel.remoteHandshakeCapture.collectAsState()
+    val remoteHandshakeCaptureBusy by viewModel.remoteHandshakeCaptureBusy.collectAsState()
+    val remoteAutoOpenWifiSettings by viewModel.remoteAutoOpenWifiSettings.collectAsState()
     val portalHtmlSize by viewModel.portalHtmlSize.collectAsState()
     val portalHtmlComplete by viewModel.portalHtmlComplete.collectAsState()
     val portalHtmlUploading by viewModel.portalHtmlUploading.collectAsState()
@@ -421,13 +427,6 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     val serialMonitorSelected by viewModel.serialMonitorSelected.collectAsState()
     val serialMonitorConnected by viewModel.serialMonitorConnected.collectAsState()
     val serialMonitorConnecting by viewModel.serialMonitorConnecting.collectAsState()
-    val serialMonitorBaud by viewModel.serialMonitorBaud.collectAsState()
-    val serialMonitorLogLines by viewModel.serialMonitorLogLines.collectAsState()
-    val serialMonitorHexMode by viewModel.serialMonitorHexMode.collectAsState()
-    val serialMonitorInput by viewModel.serialMonitorInput.collectAsState()
-    val serialMonitorLineEnding by viewModel.serialMonitorLineEnding.collectAsState()
-    val serialMonitorBlockingMessage by viewModel.serialMonitorBlockingMessage.collectAsState()
-    val serialMonitorError by viewModel.serialMonitorError.collectAsState()
     val autoHandshakeState by viewModel.autoHandshake.uiState.collectAsState()
     val autoHandshakeSessions by viewModel.autoHandshake.sessions.collectAsState()
     val autoHandshakeFeed by viewModel.autoHandshake.feed.collectAsState()
@@ -530,6 +529,10 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
         autoHandshakeState.running,
         portalRunning,
         portalMode,
+        remotePortalStatus.running,
+        remotePortalActiveFeature,
+        remoteHandshakeCapture.captureActive,
+        remoteHandshakeCaptureBusy,
         bleAdvertising,
         bleSessionActive,
         bleScanRunning,
@@ -541,6 +544,9 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
         wpsAttemptDetectorState.starting,
         wpsAttemptDetectorState.running,
         wpsAttemptDetectorState.sessions.size,
+        serialMonitorConnected,
+        serialMonitorConnecting,
+        firmwareFlashing,
     ) {
         modules.map { module ->
         val runsWithoutDevice = module.id == "ducky" ||
@@ -676,6 +682,8 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 "mesh" -> meshActive
                 "ld2450" -> ld2450.running
                 "rfid" -> rfid.running
+                "serial_monitor" -> serialMonitorConnected || serialMonitorConnecting
+                "firmware" -> firmwareFlashing
                 else -> false
             },
         )
@@ -1276,15 +1284,17 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
         terminalState is TerminalConnectionState.Connected &&
         terminalSessions.isNotEmpty()
     val terminalImmersive = terminalReady && imeVisible
+    val serialMonitorImeManaged = activeModuleId == "serial_monitor" && imeVisible
     val shortcutManagerFullScreen = activeModuleId == "terminal_shortcuts"
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = if (terminalImmersive) {
+        contentWindowInsets = if (terminalImmersive || serialMonitorImeManaged) {
             // Keep the status-bar and side insets while the keyboard is open,
-            // but drop bottom system-bar padding. The terminal root applies
-            // the IME inset exactly once, so extra keys sit directly above
-            // the keyboard without duplicating navigation-bar space.
+            // but drop bottom system-bar padding. The terminal and serial
+            // monitor roots apply the IME inset exactly once, so content sits
+            // directly above the keyboard without duplicating navigation-bar
+            // space.
             WindowInsets.safeDrawing.only(
                 WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
             )
@@ -1643,6 +1653,8 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     ouiRules = ouiRules,
                     onAddOuiRule = viewModel::addOuiRule,
                     onDeleteOuiRule = viewModel::deleteOuiRule,
+                    remoteAutoOpenWifiSettings = remoteAutoOpenWifiSettings,
+                    onRemoteAutoOpenWifiSettingsChange = viewModel::setRemoteAutoOpenWifiSettings,
                     modifier = Modifier,
                 )
             }
@@ -2516,32 +2528,12 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             }
 
             activeModuleId == "serial_monitor" -> {
-                SerialMonitorScreen(
+                SerialMonitorRoute(
+                    viewModel = viewModel,
                     devices = devices,
-                    selectedDevice = serialMonitorSelected,
-                    connected = serialMonitorConnected,
-                    connecting = serialMonitorConnecting,
-                    baudRate = serialMonitorBaud,
-                    logLines = serialMonitorLogLines,
-                    hexMode = serialMonitorHexMode,
-                    inputText = serialMonitorInput,
-                    lineEnding = serialMonitorLineEnding,
-                    blockingMessage = serialMonitorBlockingMessage,
-                    errorMessage = serialMonitorError,
                     permissionRevision = permissionRevision,
-                    hasPermission = { usbManager.hasPermission(it.device) },
-                    onRefreshDevices = viewModel::refreshDevices,
-                    onSelectDevice = viewModel::selectSerialMonitorDevice,
+                    usbManager = usbManager,
                     onRequestPermission = { device -> requestSerialMonitorPermission(device.device) },
-                    onConnect = { device, baud -> viewModel.startSerialMonitor(device, baud) },
-                    onDisconnect = viewModel::stopSerialMonitor,
-                    onBaudChange = viewModel::setSerialMonitorBaud,
-                    onHexModeChange = viewModel::setSerialMonitorHexMode,
-                    onInputChange = viewModel::setSerialMonitorInput,
-                    onLineEndingChange = viewModel::setSerialMonitorLineEnding,
-                    onSend = viewModel::sendSerialMonitorInput,
-                    onClearLog = viewModel::clearSerialMonitorLog,
-                    onExport = viewModel::exportSerialMonitorLog,
                     modifier = Modifier,
                 )
             }
@@ -2665,6 +2657,11 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     wifiGroupFilter = wifiGroupFilter,
                     onWifiGroupFilterSelected = { wifiGroupFilter = it },
                     onOpenWifiConfig = { activeModuleId = "wifi_config" },
+                    remoteWorkspace = if (selectedCategory == "WiFi" && wifiGroupFilter == 3) {
+                        { RemoteModeWorkspaceScreen(viewModel = viewModel) }
+                    } else {
+                        null
+                    },
                     showIrInfo = selectedCategory == "IR",
                     configAccent = when (selectedCategory) {
                         "WiFi" -> categoryColor("WiFi")

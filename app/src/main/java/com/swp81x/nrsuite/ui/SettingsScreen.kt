@@ -34,6 +34,8 @@ import com.swp81x.nrsuite.ui.theme.LogColorError
 import com.swp81x.nrsuite.ui.theme.LogColorInfo
 import com.swp81x.nrsuite.ui.theme.LogColorSuccess
 import com.swp81x.nrsuite.ui.theme.LogColorUsb
+import com.swp81x.nrsuite.ui.theme.NrAccentColor
+import com.swp81x.nrsuite.ui.theme.previewColor
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.sp
@@ -159,8 +161,6 @@ import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.SavedItemDropdown
 import com.swp81x.nrsuite.ui.components.StatusIndicator
 import com.swp81x.nrsuite.ui.theme.NrAccent
-import com.swp81x.nrsuite.ui.theme.NrAccentColor
-import com.swp81x.nrsuite.ui.theme.previewColor
 import com.swp81x.nrsuite.ui.theme.NrThemeMode
 import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
@@ -476,12 +476,6 @@ internal fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "Firmware flasher",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f),
-                    )
                     val flashFailed = firmwareFlashStatus?.startsWith("Flash failed") == true
                     StatusIndicator(
                         label = when {
@@ -972,9 +966,11 @@ internal fun SettingsScreen(
                         title = { Text("Flash firmware?") },
                         text = {
                             Text(
-                                "This will write the selected firmware on " +
-                                    "${selectedFlashTarget?.displayName ?: "the device"} " +
-                                    "and reboot it. Do not unplug during the process.",
+                                "This is a full merged-image flash. It writes from offset 0x0 and " +
+                                    "will reset the firmware's NVS-backed Remote Mode Wi-Fi settings " +
+                                    "and API pairing.\n\n" +
+                                    "After reboot, reconnect over USB and re-pair the Remote API key. " +
+                                    "Do not unplug during the process.",
                                 color = NrOnSurfaceVariant,
                             )
                         },

@@ -92,6 +92,7 @@ fun NetworkModeScreen(
     onClearApiKey: () -> Unit,
     onCopyApiKey: () -> Unit,
     modifier: Modifier = Modifier,
+    embedded: Boolean = false,
 ) {
     val channels = allowedChannels.ifEmpty { WIFI_AUTO_CHANNELS }
     var ssid by rememberSaveable { mutableStateOf(profile.ssid) }
@@ -133,12 +134,16 @@ fun NetworkModeScreen(
 
     val openAp = mode == NetworkModeSelection.ACCESS_POINT && password.isEmpty()
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(modifier = if (embedded) modifier.fillMaxWidth() else modifier.fillMaxSize()) {
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(12.dp),
+        modifier = if (embedded) {
+            Modifier.fillMaxWidth()
+        } else {
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(12.dp)
+        },
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Card(

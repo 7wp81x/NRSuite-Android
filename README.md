@@ -3,7 +3,8 @@
 # NRSuite
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
-[![Platform: Android](https://img.shields.io/badge/platform-Android%208.0%2B-3DDC84?logo=android&logoColor=white)](#requirements)
+[![Documentation](https://img.shields.io/badge/docs-NRSuite--Docs-3DDC84?logo=readthedocs&logoColor=white)](https://7wp81x.github.io/NRSuite-Docs/)
+[![Platform: Android](https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84?logo=android&logoColor=white)](#requirements)
 [![Firmware: ESP32](https://img.shields.io/badge/firmware-ESP32-E7352C?logo=espressif&logoColor=white)](https://github.com/7wp81x/nrsuite-firmware)
 [![Status: Beta](https://img.shields.io/badge/status-beta-yellow.svg)](../../releases)
 [![Discord](https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.gg/xzrPDEWSBN)
@@ -24,6 +25,9 @@ Install the Android app, flash an ESP32 over USB-OTG with NRSuite firmware, and 
 
 Want to build from source instead? See [Building from Source](#building-from-source).
 
+Full user documentation, downloadable resources, and troubleshooting:
+[NRSuite Documentation](https://7wp81x.github.io/NRSuite-Docs/)
+
 ---
 
 ## Community
@@ -41,7 +45,8 @@ Use `#support` for help, `#showcase` for builds, and `#github` for repo/code dis
 - [Quick Start](#quick-start)
 - [Community](#community)
 - [Features](#features)
-- [Usage Guide](#usage-guide)
+- [Documentation](https://7wp81x.github.io/NRSuite-Docs/)
+- [Usage Guide](https://7wp81x.github.io/NRSuite-Docs/android/usage-guide/)
 - [Installation](#installation)
 - [Updating](#updating)
 - [Getting Started](#getting-started)
@@ -89,18 +94,18 @@ Not every ESP32 variant supports every capability. Check your board before relyi
 
 See [nrsuite-firmware](https://github.com/7wp81x/nrsuite-firmware) for the authoritative per-board build matrix - this table covers core transport capabilities, not every individual module.
 
-<details open>
+<details>
 <summary><strong>WiFi Recon</strong></summary>
 
 - [x] **Wi-Fi Scan** - AP/channel discovery with SSID, BSSID, RSSI, security, and WPS flags; AUTO 2.4/5 GHz and regulatory-country channel filtering on C5-capable firmware; serialized/reliable scans with retry, previous-result preservation, and response-vs-event transport diagnostics
 - [x] **Packet Sniffer** - monitor-mode capture with PCAP export; per-module Auto/2.4/5 GHz hopping, target-channel-aware fixed capture, and retrying deauth assist that starts after the sniffer
 - [x] **Probe Request Monitor** - probe requests by MAC/SSID/channel/RSSI with vendor and randomized-MAC indication
-- [x] **Channel Analyzer** - FAB-driven scan with loading state, compact 2.4/5 GHz occupancy bars, selected-channel detail, and a scrollable nearby-AP list sorted by RSSI with band filters and WPS/security metadata
+- [x] **Channel Analyzer** - FAB-driven scan with overlapping per-AP signal curves, 2.4/5 GHz colors, selected-channel detail, 0.75x–4x zoom, and a scrollable nearby-AP list sorted by RSSI with band filters and WPS/security metadata
 - [x] **Hidden AP Revealer** - passive hidden AP detection, probe-request SSID candidates, and association-based SSID resolution
 
 </details>
 
-<details open>
+<details>
 <summary><strong>WiFi Attacks</strong></summary>
 
 - [x] **WPS Pixie Dust** - live registrar flow with module-isolated target scans, AP-lock preflight, M3-only capture, on-phone Pixiewps recovery, same-session recovered-PIN continuation, and PIN/PSK persistence on all supported ESP32 targets
@@ -110,12 +115,12 @@ See [nrsuite-firmware](https://github.com/7wp81x/nrsuite-firmware) for the autho
 - [x] **Deauth** - finite burst or unlimited loop until stopped, with elapsed time, frames/sec, sent/failed telemetry, multi-target selection, and app-side per-target channel hopping
 - [x] **Beacon** - broadcast custom or hidden SSIDs; Overview / SSID Lists tabs, saved-list CRUD, and a built-in short-form Rickroll preset
 - [x] **HTML Template Manager** - shared Portal/Evil Twin template tab with template dropdown, custom-file picker, import, rename, delete, SHA-256 duplicate rejection, 16 KB warning, 24 KB hard limit, and start-time firmware heap preflight
-- [x] **Portal authoring guide** - [Captive Portal / Evil Twin HTML authoring](docs/CAPTIVE-PORTAL-EVIL-TWIN-AUTHORING.md)
+- [x] **Portal authoring guide** - [Captive Portal / Evil Twin HTML authoring](https://7wp81x.github.io/NRSuite-Docs/resources/portal-templates/)
 - [ ] **PMKID Capture**
 
 </details>
 
-<details open>
+<details>
 <summary><strong>WiFi Defense</strong></summary>
 
 - [x] **Deauth Detector** - passive deauth/disassoc monitoring with BSSID, client, RSSI, and reason filters; async alerts; live logs
@@ -188,7 +193,6 @@ Provision, monitor, and control the ESP-NOW mesh from its own module. The underl
 - [x] **BLE HID** - BadBLE payloads and realtime keyboard input, Bluetooth LE keyboard/mouse HID and DuckyScript payloads
 - [x] **BadUSB** - native USB HID payload injection
 - [x] **PIN Bruteforce** - supervised native-HID range/wordlist tester; one-shot boot-arm like BadUSB; max-attempt cap, progress/ETA, configurable typing/start delays, saved sessions, compact attempt feed
-- [x] **BLE HID PIN Bruteforce** - hidden/experimental BLE-HID tester retained for future unlocked-host and mesh HID work; not exposed in the normal module grid, lock-screen use is unsupported
 - [x] **Multi-device USB sessions** - connect and use multiple USB serial devices independently, with per-device permissions and connection state; idle-session reuse keeps S2 CDC stable on user-initiated disconnect
 - [x] **BadUSB device picker** - choose the target USB device without interrupting other connections
 
@@ -209,6 +213,21 @@ Provision, monitor, and control the ESP-NOW mesh from its own module. The underl
 </details>
 
 <details>
+<summary><strong>Terminal / Termux SSH</strong></summary>
+
+- [x] **Native SSH terminal** - local Termux OpenSSH connection at `127.0.0.1:8022`, forced `nrsuite` username for local connections, native terminal emulator, multiple shell tabs, PTY resize, scrollback, selection, and clipboard support
+- [x] **Ed25519 / RSA public-key authentication** - encrypted key import, JSch BouncyCastle Ed25519 support, key fingerprint display, public-key-only auth, and pinned host-key validation
+- [x] **Autoconnect and recovery** - one connection attempt per Terminal visit, setup/connecting status, manual disconnect behavior, and explicit force reconnect
+- [x] **Terminal settings** - 34 dp default font size, block cursor, 500 ms blink, pinch-to-zoom, keyboard toggle, and IME-aware extra-key rows
+- [x] **Terminal Shortcuts** - quick bottom sheet, search, category filters, run modes, Home pinning, confirmation, `{{parameter}}` forms with command previews, and built-in editable examples
+- [x] **Tab/session safety** - closing the last tab is disabled; Disconnect SSH is the explicit transport-close action
+- [x] **Terminal guide** - [Termux SSH setup, auth, shortcuts, and troubleshooting](https://7wp81x.github.io/NRSuite-Docs/android/terminal-guide/)
+- [ ] **Termux tools** - planned Nmap topology visualization, PCAP workflows, and optional Wireshark through Termux:X11
+
+</details>
+
+
+<details>
 <summary><strong>Storage</strong></summary>
 
 - [x] **Mass Storage** - list/delete files on ESP32 flash and enter USB MSC mode
@@ -219,7 +238,7 @@ Provision, monitor, and control the ESP-NOW mesh from its own module. The underl
 <summary><strong>Firmware</strong></summary>
 
 - [x] **Firmware Flasher** - flash merged NRSuite firmware directly from the app over USB; supports ESP32, S2, S3, C3, and C5 images with target-chip validation, esptool-aligned reset timing, C5 SYNC/SPI-attach handling, TinyUSB-to-ROM bootloader restart, automatic manual-recovery fallback, and background foreground-service progress notification
-- [x] **Serial Monitor** - raw USB serial monitor for any ESP32 or USB-UART firmware, with reliable clipboard copy, bounded log retention, and visible save/export feedback
+- [x] **Serial Monitor** - generalized raw USB serial monitor for any ESP32 or USB-UART firmware, with optional timestamps, text/hex modes, wrap/follow controls, smooth pinch and button zoom, compact send bar, TX echo, chunk/UTF-8-safe line assembly, clipboard copy, bounded retention, and visible export feedback
 - [x] **Persistent firmware device ID** - `NRxxxxxxx` NVS ID shown in the app so devices remain identifiable across reconnects
 - [x] **Dual USB/UART transport reporting** - Native-USB-capable firmware reports `usb_cdc` or `uart0`; device specs and logs show which path is active
 
@@ -325,7 +344,7 @@ For a full status and roadmap breakdown across every phase, see [FEATURES.md](./
 
 ## Usage Guide
 
-See [docs/USAGE-GUIDE.md](docs/USAGE-GUIDE.md) for:
+The canonical user documentation now lives at:
 
 - First connection and root-directory setup
 - Navigation and category-level configuration
@@ -342,9 +361,9 @@ See [docs/TERMINAL-GUIDE.md](docs/TERMINAL-GUIDE.md) for the dedicated terminal 
 
 ## Installation
 
-### Option A - Prebuilt APK (recommended for beta)
+### Option A - Prebuilt APK (recommended)
 
-1. Download the latest `nrsuite-vX.X.X-beta.apk` from [Releases](../../releases).
+1. Download the latest `NRSuite-Android-1.0.1-stable.apk` from [Releases](../../releases).
 2. Enable **Install from unknown sources** on your device if needed - Settings → Security.
 3. Install the APK. Android's package installer checks the APK signature against the previous install on update, so a tampered or mismatched build will simply fail to install.
 
@@ -355,10 +374,10 @@ Each release lists a SHA256 checksum in its notes. To confirm the file you downl
 
 ```sh
 # Linux / macOS
-sha256sum nrsuite-vX.X.X-beta.apk
+sha256sum NRSuite-Android-1.0.1-stable.apk
 
 # Windows (PowerShell)
-certutil -hashfile nrsuite-vX.X.X-beta.apk SHA256
+certutil -hashfile NRSuite-Android-1.0.1-stable.apk SHA256
 ```
 
 </details>
@@ -590,6 +609,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for the full guide: branching model, PR
 |---|---|
 | [nrsuite-firmware](https://github.com/7wp81x/nrsuite-firmware) | ESP32 firmware (PlatformIO / ESP-IDF) |
 | [nrsuite-protocol](https://github.com/7wp81x/nrsuite-protocol) | Wire protocol specification |
+| [NRSuite-Docs](https://github.com/7wp81x/NRSuite-Docs) | User guides, protocol docs, and downloadable resources |
 
 ---
 

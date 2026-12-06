@@ -116,7 +116,6 @@ import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
 import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
-import kotlinx.coroutines.launch
 
 private const val TERMUX_DOWNLOAD_URL = "https://github.com/termux/termux-app/releases/tag/v0.118.2"
 private val terminalSetupCommands =
