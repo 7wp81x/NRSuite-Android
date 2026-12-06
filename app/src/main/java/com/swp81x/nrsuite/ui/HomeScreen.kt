@@ -359,7 +359,7 @@ internal fun HomeScreen(
     firmwareAssetDownload: FirmwareAssetDownloadState,
     firmwareFlashDeviceState: FirmwareFlashDeviceState?,
     terminalShortcuts: List<TerminalShortcut> = emptyList(),
-    showTerminalLauncherCard: Boolean = true,
+    showTerminalLauncherCard: Boolean = false,
     onOpenShortcuts: () -> Unit = {},
     onManageTerminalShortcuts: () -> Unit = {},
     onRunTerminalShortcut: (TerminalShortcut) -> Unit = {},
@@ -633,7 +633,10 @@ internal fun HomeScreen(
                     available = false,
                     statusLabel = "Unavailable",
                 ),
-            )
+            ).filterNot { category ->
+                !EXTERNAL_RADIO_MODULES_ENABLED &&
+                    category.name in setOf("NRF24", "CC1101")
+            }
             val remoteStatus = LocalRemoteStatus.current
             val categoriesWithActivity = categories.map { category ->
                 val (activityState, activityLabel) = categoryActivityFor(

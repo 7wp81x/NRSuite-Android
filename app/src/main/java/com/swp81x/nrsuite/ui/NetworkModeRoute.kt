@@ -18,6 +18,7 @@ import com.swp81x.nrsuite.core.wifi.WIFI_2G_CHANNELS
 import com.swp81x.nrsuite.clearNetworkApiKeyImpl
 import com.swp81x.nrsuite.networkApiTokenImpl
 import com.swp81x.nrsuite.refreshNetworkModeStatusImpl
+import com.swp81x.nrsuite.rebootRemoteDeviceImpl
 import com.swp81x.nrsuite.rotateNetworkApiKeyImpl
 import com.swp81x.nrsuite.saveNetworkProfileImpl
 import com.swp81x.nrsuite.selectNetworkModeImpl
@@ -47,6 +48,7 @@ internal fun NetworkModeRoute(
     val activeNetworkDeviceId by viewModel.activeNetworkDeviceId.collectAsState()
     val starting by viewModel.networkModeStarting.collectAsState()
     val stopping by viewModel.networkModeStopping.collectAsState()
+    val remoteRebooting by viewModel.remoteDeviceRebooting.collectAsState()
     val apiKeyId by viewModel.networkApiKeyId.collectAsState()
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -83,6 +85,7 @@ internal fun NetworkModeRoute(
         profile = profile,
         starting = starting,
         stopping = stopping,
+        remoteRebooting = remoteRebooting,
         apiKeyId = apiKeyId,
         targetDeviceIds = networkProfiles.keys.sorted(),
         activeTargetDeviceId = activeNetworkDeviceId,
@@ -90,6 +93,7 @@ internal fun NetworkModeRoute(
         onProfileChange = viewModel::saveNetworkProfileImpl,
         onStart = viewModel::startNetworkModeImpl,
         onStop = viewModel::stopNetworkModeImpl,
+        onRebootRemote = { viewModel.rebootRemoteDeviceImpl() },
         onRotateApiKey = viewModel::rotateNetworkApiKeyImpl,
         onClearApiKey = viewModel::clearNetworkApiKeyImpl,
         onCopyApiKey = {

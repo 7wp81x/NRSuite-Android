@@ -81,6 +81,7 @@ fun NetworkModeScreen(
     profile: NetworkProfile,
     starting: Boolean,
     stopping: Boolean,
+    remoteRebooting: Boolean = false,
     apiKeyId: String,
     targetDeviceIds: List<String> = emptyList(),
     activeTargetDeviceId: String? = null,
@@ -88,6 +89,7 @@ fun NetworkModeScreen(
     onProfileChange: (NetworkProfile) -> Unit,
     onStart: (NetworkProfile) -> Unit,
     onStop: () -> Unit,
+    onRebootRemote: () -> Unit = {},
     onRotateApiKey: () -> Unit,
     onClearApiKey: () -> Unit,
     onCopyApiKey: () -> Unit,
@@ -347,6 +349,27 @@ fun NetworkModeScreen(
                     OutlinedButton(onClick = onCopyApiKey) {
                         Icon(Icons.Default.ContentCopy, contentDescription = "Copy API key", modifier = Modifier.size(16.dp))
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onRebootRemote,
+                    enabled = connected && status.running && !remoteRebooting,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (remoteRebooting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (remoteRebooting) "Rebooting remote device…" else "Reboot Remote Device")
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(

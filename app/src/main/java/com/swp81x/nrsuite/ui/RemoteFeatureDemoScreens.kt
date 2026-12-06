@@ -49,6 +49,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -70,6 +71,7 @@ import com.swp81x.nrsuite.NrSuiteApplication
 import com.swp81x.nrsuite.RemotePortalFeature
 import com.swp81x.nrsuite.clearEvilTwinPasswordsImpl
 import com.swp81x.nrsuite.clearRemotePortalEventsImpl
+import com.swp81x.nrsuite.clearRemoteWifiScanImpl
 import com.swp81x.nrsuite.core.eapol.EapolHandshake
 import com.swp81x.nrsuite.core.network.RemoteHandshakeArtifact
 import com.swp81x.nrsuite.core.network.RemotePortalEventEntry
@@ -83,6 +85,7 @@ import com.swp81x.nrsuite.refreshRemotePortalStatusImpl
 import com.swp81x.nrsuite.refreshRemoteWifiScanImpl
 import com.swp81x.nrsuite.remotePortalPollDelayMs
 import com.swp81x.nrsuite.selectRemoteHtmlTemplateImpl
+import com.swp81x.nrsuite.stageRemoteHandshakeTarget
 import com.swp81x.nrsuite.startRemotePortalImpl
 import com.swp81x.nrsuite.startRemoteWifiScanImpl
 import com.swp81x.nrsuite.stopRemotePortalImpl
@@ -115,6 +118,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.io.File
 
 @Composable
 internal fun RemotePortalDemoScreen(modifier: Modifier = Modifier) {
@@ -125,10 +129,14 @@ internal fun RemotePortalDemoScreen(modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun RemoteEvilTwinDemoScreen(modifier: Modifier = Modifier) {
+internal fun RemoteEvilTwinDemoScreen(
+    modifier: Modifier = Modifier,
+    onOpenHandshakeCapture: () -> Unit = {},
+) {
     RemotePortalFeatureScreen(
         feature = RemotePortalFeature.EVIL_TWIN,
         modifier = modifier,
+        onOpenHandshakeCapture = onOpenHandshakeCapture,
     )
 }
 
@@ -136,6 +144,7 @@ internal fun RemoteEvilTwinDemoScreen(modifier: Modifier = Modifier) {
 private fun RemotePortalFeatureScreen(
     feature: RemotePortalFeature,
     modifier: Modifier = Modifier,
+    onOpenHandshakeCapture: () -> Unit = {},
 ) {
     val appContext = LocalContext.current.applicationContext
     val viewModel = remember(appContext) {
@@ -144,6 +153,7 @@ private fun RemotePortalFeatureScreen(
     val remote = LocalRemoteStatus.current
     val status by viewModel.remotePortalStatus.collectAsState()
     val busy by viewModel.remotePortalBusy.collectAsState()
+    val activeRemoteFeature by viewModel.remotePortalActiveFeature.collectAsState()
     val profile by viewModel.networkModeProfile.collectAsState()
     val scanState by viewModel.remoteWifiScan.collectAsState()
     val scanBusy by viewModel.remoteWifiScanBusy.collectAsState()
@@ -164,6 +174,8 @@ private fun RemotePortalFeatureScreen(
     val portalHandshake by viewModel.portalHandshake.collectAsState()
     val saveHandshakePcap by viewModel.evilTwinSavePcap.collectAsState()
     val remoteHandshakeArtifact by viewModel.remoteHandshakeArtifact.collectAsState()
+    val capturedHandshakes by viewModel.autoHandshake.captures.collectAsState()
+    val autoOpenWifiSettings by viewModel.remoteAutoOpenWifiSettings.collectAsState()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
@@ -180,6 +192,9 @@ private fun RemotePortalFeatureScreen(
     var confirmStart by rememberSaveable { mutableStateOf(false) }
     var confirmStop by rememberSaveable { mutableStateOf(false) }
     var attachHandshake by rememberSaveable(feature) { mutableStateOf(false) }
+    var showNoHandshakeDialog by rememberSaveable { mutableStateOf(false) }
+    var hasSeenRemoteReachable by rememberSaveable { mutableStateOf(false) }
+    var autoOpenedWifiSettings by rememberSaveable { mutableStateOf(false) }
 
     val remoteHtmlFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -203,14 +218,41 @@ private fun RemotePortalFeatureScreen(
         }
     }
 
-    LaunchedEffect(feature) {
-        while (isActive) {
+    LaunchedEffect(feature, activeRemoteFeature) {
+        // Only the owning feature refreshes the shared Remote portal snapshot.
+        // Opening the other feature must not show or collect its live logs.
+        if (activeRemoteFeature == null || activeRemoteFeature == feature) {
             viewModel.refreshRemotePortalStatusImpl(feature)
-            delay(viewModel.remotePortalPollDelayMs())
         }
     }
-    LaunchedEffect(status.running) {
-        if (status.running) configExpanded = false
+    LaunchedEffect(feature, activeRemoteFeature, status.running, status.transitionPending, busy) {
+        val ownsAndRunning = status.running && activeRemoteFeature == feature
+        if (activeRemoteFeature != null && activeRemoteFeature != feature) return@LaunchedEffect
+        if (!ownsAndRunning && !status.transitionPending && !busy) return@LaunchedEffect
+        while (isActive &&
+            (activeRemoteFeature == null || activeRemoteFeature == feature) &&
+            (ownsAndRunning || status.transitionPending || busy)
+        ) {
+            delay(viewModel.remotePortalPollDelayMs())
+            viewModel.refreshRemotePortalStatusImpl(feature)
+        }
+    }
+    LaunchedEffect(status.reachable, status.transitionPending, autoOpenWifiSettings) {
+        if (status.reachable) {
+            hasSeenRemoteReachable = true
+            autoOpenedWifiSettings = false
+        } else if (hasSeenRemoteReachable && autoOpenWifiSettings && !autoOpenedWifiSettings) {
+            autoOpenedWifiSettings = true
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_WIFI_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { viewModel.clearRemoteWifiScanImpl() }
     }
 
     val selectedTemplate = templates.firstOrNull { it.name == remoteTemplateName }
@@ -226,15 +268,53 @@ private fun RemotePortalFeatureScreen(
             }
         }
     }
-    val remoteEventLogLines = remember(remoteEvents) {
-        remoteEvents.map { remoteEventLogLine(it) }
+    val matchingRemoteHandshake = remoteHandshakeArtifact?.takeIf { artifact ->
+        artifact.valid &&
+            artifact.bssid.equals(targetBssid, ignoreCase = true) &&
+            File(artifact.localPath).isFile
+    }
+    val matchingSavedHandshake = capturedHandshakes.firstOrNull { entry ->
+        entry.bssid.equals(targetBssid, ignoreCase = true) && File(entry.pcapPath).isFile
+    }
+    val handshakeAvailable = matchingRemoteHandshake != null || matchingSavedHandshake != null
+    val effectiveAttachHandshakeId = matchingRemoteHandshake?.handshakeId
+        ?.takeIf { it.isNotBlank() }
+        ?: matchingSavedHandshake?.let {
+            "local_${it.bssid.replace(":", "").lowercase()}"
+        }.orEmpty()
+    val otherRemoteSession = activeRemoteFeature?.takeIf { it != feature }
+    val featureOwnsSession = activeRemoteFeature == feature
+    val featureRunning = status.running && featureOwnsSession
+    val featureTransitioning = status.transitionPending && featureOwnsSession
+    val showFeatureStatus = featureRunning || featureTransitioning ||
+        (busy && otherRemoteSession == null && featureOwnsSession)
+    val remoteReady = remote.kind == RemoteStatusKind.READY
+    val remoteReachable = remoteReady || status.reachable
+    val featureVisitors = if (featureOwnsSession) status.visitors else emptyList()
+    val featureVisitorCount = if (featureOwnsSession) status.visitorCount else 0
+    val featureEvents = if (featureOwnsSession) remoteEvents else emptyList()
+    val featureStatus = status.copy(
+        running = featureRunning,
+        transitionPending = featureTransitioning,
+        visitors = featureVisitors,
+        visitorCount = featureVisitorCount,
+    )
+    val remoteEventLogLines = remember(featureEvents) {
+        featureEvents.map { remoteEventLogLine(it) }
     }
     val tabs = listOf(
         "Overview",
         "Logs (${remoteEventLogLines.size})",
-        "Visitors (${status.visitorCount})",
+        "Visitors ($featureVisitorCount)",
         "HTML Templates",
     )
+
+    LaunchedEffect(featureRunning) {
+        if (featureRunning) {
+            targetExpanded = false
+            configExpanded = false
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(
@@ -251,6 +331,14 @@ private fun RemotePortalFeatureScreen(
                 enabled = dnsHijackEnabled,
                 onEnabledChange = viewModel::setPortalDnsHijackEnabled,
             )
+            if (otherRemoteSession != null) {
+                Text(
+                    text = "A Remote ${otherRemoteSession.label} session is active. " +
+                        "Stop it before starting ${feature.label}.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StatusAmber,
+                )
+            }
             Spacer(Modifier.height(6.dp))
             RoundedTabRow(
                 selectedIndex = selectedTab,
@@ -268,31 +356,35 @@ private fun RemotePortalFeatureScreen(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        RemoteApiStatusCard(
-                            status = status,
-                            apiUrl = profile.apiUrl,
-                            remoteReady = remote.kind == RemoteStatusKind.READY,
-                            busy = busy,
-                            onRefresh = {
-                                scope.launch { viewModel.refreshRemotePortalStatusImpl(feature) }
-                            },
-                            onOpenWifiSettings = {
-                                context.startActivity(
-                                    Intent(Settings.ACTION_WIFI_SETTINGS)
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                )
-                            },
-                        )
-
                         if (feature == RemotePortalFeature.EVIL_TWIN) {
-                            RemoteEvilTwinStatusCard(
-                                status = status,
-                                metrics = evilTwinMetrics,
-                                handshake = portalHandshake,
-                                connected = remote.kind == RemoteStatusKind.READY,
-                            )
+                            if (showFeatureStatus) {
+                                RemoteEvilTwinStatusCard(
+                                    status = featureStatus,
+                                    metrics = evilTwinMetrics,
+                                    handshake = portalHandshake,
+                                    connected = remoteReachable,
+                                    onOpenWifiSettings = {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(Settings.ACTION_WIFI_SETTINGS)
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                            )
+                                        }
+                                    },
+                                )
+                            }
                             RemoteEvilTwinOverview(
-                                status = status,
+                                status = featureStatus,
+                                remoteApiReady = remoteReachable,
+                                scanEnabled = otherRemoteSession == null,
+                                onOpenWifiSettings = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_WIFI_SETTINGS)
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                        )
+                                    }
+                                },
                                 busy = busy,
                                 scanning = scanState.scanning,
                                 scanBusy = scanBusy,
@@ -330,26 +422,45 @@ private fun RemotePortalFeatureScreen(
                                 },
                                 idleKickSeconds = idleKickSeconds,
                                 onIdleKickSecondsChange = { idleKickSeconds = it },
-                                handshakeAvailable = remoteHandshakeArtifact?.bssid
-                                    ?.equals(targetBssid, ignoreCase = true) == true,
-                                handshakeLabel = remoteHandshakeArtifact?.handshakeId.orEmpty(),
+                                handshakeAvailable = handshakeAvailable,
                                 attachHandshake = attachHandshake,
                                 onAttachHandshakeChange = { attachHandshake = it },
+                                onCaptureHandshake = { showNoHandshakeDialog = true },
                             )
-                            if (status.running || evilTwinResults.isNotEmpty()) {
+                            if (evilTwinResults.isNotEmpty()) {
                                 RemoteEvilTwinCapturedPasswordsCard(
                                     results = evilTwinResults,
                                     onClear = viewModel::clearEvilTwinPasswordsImpl,
                                     clipboard = clipboard,
                                 )
                             }
-                            if (portalCredentials.isNotEmpty()) {
-                                Spacer(Modifier.height(10.dp))
-                                CapturedCredentialsZone(credentials = portalCredentials)
-                            }
                         } else {
+                            if (showFeatureStatus) {
+                                RemoteCaptivePortalStatusCard(
+                                    status = featureStatus,
+                                    metrics = portalMetrics,
+                                    connected = remoteReachable,
+                                    onOpenWifiSettings = {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(Settings.ACTION_WIFI_SETTINGS)
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                            )
+                                        }
+                                    },
+                                )
+                            }
                             RemoteCaptivePortalOverview(
-                                status = status,
+                                status = featureStatus,
+                                remoteApiReady = remoteReachable,
+                                onOpenWifiSettings = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_WIFI_SETTINGS)
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                        )
+                                    }
+                                },
                                 busy = busy,
                                 configExpanded = configExpanded,
                                 onConfigToggle = { configExpanded = !configExpanded },
@@ -374,8 +485,8 @@ private fun RemotePortalFeatureScreen(
                                 onIdleKickSecondsChange = { idleKickSeconds = it },
                             )
                             ResultZone(
-                                connected = remote.kind == RemoteStatusKind.READY,
-                                running = status.running,
+                                connected = remoteReachable,
+                                running = featureRunning,
                                 starting = busy && status.transitionPending,
                                 htmlSize = status.templateSize,
                                 htmlComplete = status.templateComplete,
@@ -389,7 +500,6 @@ private fun RemotePortalFeatureScreen(
                                 CapturedCredentialsZone(credentials = portalCredentials)
                             }
                         }
-                        RemoteAuthorizedUseWarning()
                         Spacer(Modifier.height(80.dp))
                     }
                 }
@@ -405,13 +515,12 @@ private fun RemotePortalFeatureScreen(
                             logs = remoteEventLogLines,
                             onClear = viewModel::clearRemotePortalEventsImpl,
                         )
-                        RemoteAuthorizedUseWarning()
                         Spacer(Modifier.height(80.dp))
                     }
                 }
                 2 -> {
                     PortalVisitorsTab(
-                        visitors = status.visitors,
+                        visitors = featureVisitors,
                         onClearVisitors = {},
                         onKickVisitor = viewModel::kickRemotePortalVisitorImpl,
                         modifier = Modifier.weight(1f),
@@ -423,7 +532,7 @@ private fun RemotePortalFeatureScreen(
                         templates = templates,
                         message = templateMessage,
                         messageIsError = templateMessageIsError,
-                        enabled = !status.running && !remoteTemplateUploading,
+                        enabled = !featureRunning && !remoteTemplateUploading,
                         selectedName = remoteTemplateName,
                         onImport = {
                             templateImportPicker.launch(
@@ -446,11 +555,15 @@ private fun RemotePortalFeatureScreen(
             }
         }
 
-        if (profile.expectedDeviceId.isNotBlank() && profile.apiUrl.isNotBlank()) {
+        if (profile.expectedDeviceId.isNotBlank() &&
+            profile.apiUrl.isNotBlank() &&
+            remoteReachable &&
+            otherRemoteSession == null
+        ) {
             ModuleActionFab(
                 onClick = {
                     when {
-                        status.running || status.transitionPending -> confirmStop = true
+                        featureRunning || featureTransitioning -> confirmStop = true
                         remoteTemplateName == null -> Toast.makeText(
                             context,
                             "Choose an HTML template or file first.",
@@ -472,8 +585,8 @@ private fun RemotePortalFeatureScreen(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(16.dp),
-                enabled = !busy && (status.running || !scanState.scanning),
-                statusAction = if (status.running) NrStatusAction.STOP else NrStatusAction.START,
+                enabled = !busy && (featureRunning || !scanState.scanning),
+                statusAction = if (featureRunning) NrStatusAction.STOP else NrStatusAction.START,
             ) {
                 if (busy) {
                     CircularProgressIndicator(
@@ -483,8 +596,8 @@ private fun RemotePortalFeatureScreen(
                     )
                 } else {
                     Icon(
-                        imageVector = if (status.running) Icons.Default.Stop else Icons.Default.PlayArrow,
-                        contentDescription = if (status.running) "Stop remote session" else "Start remote session",
+                        imageVector = if (featureRunning) Icons.Default.Stop else Icons.Default.PlayArrow,
+                        contentDescription = if (featureRunning) "Stop remote session" else "Start remote session",
                     )
                 }
             }
@@ -521,10 +634,9 @@ private fun RemotePortalFeatureScreen(
                             handshakeId = if (
                                 feature == RemotePortalFeature.EVIL_TWIN &&
                                 attachHandshake &&
-                                remoteHandshakeArtifact?.bssid
-                                    ?.equals(targetBssid, ignoreCase = true) == true
+                                handshakeAvailable
                             ) {
-                                remoteHandshakeArtifact?.handshakeId.orEmpty()
+                                effectiveAttachHandshakeId
                             } else {
                                 ""
                             },
@@ -556,93 +668,155 @@ private fun RemotePortalFeatureScreen(
             },
         )
     }
+
+    if (showNoHandshakeDialog) {
+        AlertDialog(
+            onDismissRequest = { showNoHandshakeDialog = false },
+            title = {
+                Text(
+                    if (handshakeAvailable) {
+                        "Handshake available for this target"
+                    } else {
+                        "No handshake for this target"
+                    },
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        if (handshakeAvailable) {
+                            "A captured handshake is available for ${targetBssid}. " +
+                                "Use the stored handshake, recapture it, or continue without one."
+                        } else {
+                            "There is no downloaded handshake matching " +
+                                "${targetBssid.ifBlank { "the selected target" }}. " +
+                                "Capture one or continue without one. Submitted credentials will " +
+                                "remain pending until a matching handshake is attached."
+                        },
+                    )
+                    if (handshakeAvailable) {
+                        TextButton(
+                            onClick = {
+                                showNoHandshakeDialog = false
+                                attachHandshake = false
+                                viewModel.stageRemoteHandshakeTarget(
+                                    ssid = ssid,
+                                    bssid = targetBssid,
+                                    channel = channel,
+                                )
+                                onOpenHandshakeCapture()
+                            },
+                        ) { Text("Recapture handshake") }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showNoHandshakeDialog = false
+                        if (handshakeAvailable) {
+                            attachHandshake = true
+                        } else {
+                            attachHandshake = false
+                            viewModel.stageRemoteHandshakeTarget(
+                                ssid = ssid,
+                                bssid = targetBssid,
+                                channel = channel,
+                            )
+                            onOpenHandshakeCapture()
+                        }
+                    },
+                ) { Text(if (handshakeAvailable) "Use stored" else "Capture handshake") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showNoHandshakeDialog = false
+                        attachHandshake = false
+                    },
+                ) {
+                    Text("Continue without")
+                }
+            },
+        )
+    }
 }
 
 @Composable
-private fun RemoteApiStatusCard(
-    status: com.swp81x.nrsuite.core.network.RemotePortalStatus,
-    apiUrl: String,
-    remoteReady: Boolean,
-    busy: Boolean,
-    onRefresh: () -> Unit,
+private fun RemoteApiInlineStatus(
+    remoteApiReady: Boolean,
     onOpenWifiSettings: () -> Unit,
 ) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    val needsAttention = status.transitionPending || !status.reachable ||
-        status.lastError.isNotBlank() || (!remoteReady && !status.reachable)
-    LaunchedEffect(needsAttention) {
-        if (needsAttention) expanded = true
+    val statusColor = if (remoteApiReady) RemoteStatusCyan else StatusNeutral
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Spacer(Modifier.size(8.dp).background(statusColor, CircleShape))
+        Spacer(Modifier.width(7.dp))
+        Text(
+            text = if (remoteApiReady) "Remote API ready" else "Remote API offline",
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            color = statusColor,
+            modifier = Modifier.weight(1f),
+        )
+        if (!remoteApiReady) {
+            TextButton(onClick = onOpenWifiSettings) {
+                Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Wi-Fi settings")
+            }
+        }
     }
-    val statusColor = when {
-        status.running && status.reachable -> StatusGreen
-        status.transitionPending -> StatusAmber
-        status.reachable -> RemoteStatusCyan
-        else -> StatusNeutral
-    }
-    val statusText = when {
-        status.transitionPending -> "Transition / reconnect required"
-        status.running && status.operatorRegistered -> "Running · operator registered"
-        status.running -> "Running · operator not registered"
-        status.reachable -> "Remote API ready"
-        else -> "Remote API offline"
-    }
+}
+
+@Composable
+private fun RemoteCaptivePortalStatusCard(
+    status: com.swp81x.nrsuite.core.network.RemotePortalStatus,
+    metrics: PortalSessionMetrics,
+    connected: Boolean,
+    onOpenWifiSettings: () -> Unit,
+) {
+    if (!status.running && !status.transitionPending) return
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(12.dp),
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Spacer(Modifier.size(9.dp).background(statusColor, CircleShape))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = statusText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = statusColor,
-                    modifier = Modifier.weight(1f),
-                )
-                if (busy || status.transitionPending) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = RemoteStatusCyan,
-                    )
-                }
-                IconButton(onClick = onRefresh, enabled = !busy) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refresh Remote API", tint = RemoteStatusCyan)
-                }
-                IconButton(onClick = { expanded = !expanded }) {
-                    Icon(
-                        imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = if (expanded) "Collapse remote details" else "Expand remote details",
-                    )
-                }
-            }
+        Column(Modifier.padding(14.dp)) {
             Text(
-                text = "API: ${apiUrl.ifBlank { "not configured" }}",
+                text = "Captive Portal status",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(8.dp))
+            StatusIndicator(
+                label = when {
+                    !connected -> "Remote API offline"
+                    status.transitionPending -> "Portal transitioning"
+                    status.running -> "Captive Portal running"
+                    else -> "Stopped"
+                },
+                color = when {
+                    !connected -> StatusNeutral
+                    status.transitionPending -> StatusAmber
+                    status.running -> StatusGreen
+                    else -> StatusNeutral
+                },
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Views ${metrics.pageViews} · clients ${metrics.clientsAssociated} · " +
+                    "posts ${metrics.capturedPosts}",
                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                 color = NrOnSurfaceVariant,
             )
-            if (expanded) {
-                Spacer(Modifier.height(8.dp))
-                if (status.message.isNotBlank()) {
-                    Text(
-                        text = status.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (status.reachable) NrOnSurfaceVariant else StatusAmber,
-                    )
-                }
-                if (status.lastError.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(status.lastError, style = MaterialTheme.typography.bodySmall, color = StatusRed)
-                }
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(onClick = onOpenWifiSettings, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Open Wi-Fi Connections")
-                }
+            Spacer(Modifier.height(4.dp))
+            TextButton(onClick = onOpenWifiSettings) {
+                Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Open Wi-Fi settings")
             }
         }
     }
@@ -651,6 +825,8 @@ private fun RemoteApiStatusCard(
 @Composable
 private fun RemoteCaptivePortalOverview(
     status: com.swp81x.nrsuite.core.network.RemotePortalStatus,
+    remoteApiReady: Boolean,
+    onOpenWifiSettings: () -> Unit,
     busy: Boolean,
     configExpanded: Boolean,
     onConfigToggle: () -> Unit,
@@ -701,7 +877,12 @@ private fun RemoteCaptivePortalOverview(
             }
             NrAnimatedVisibility(visible = configExpanded) {
                 Column {
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
+                    RemoteApiInlineStatus(
+                        remoteApiReady = remoteApiReady,
+                        onOpenWifiSettings = onOpenWifiSettings,
+                    )
+                    Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = ssid,
                         onValueChange = onSsidChange,
@@ -749,6 +930,9 @@ private fun RemoteCaptivePortalOverview(
 @Composable
 private fun RemoteEvilTwinOverview(
     status: com.swp81x.nrsuite.core.network.RemotePortalStatus,
+    remoteApiReady: Boolean,
+    scanEnabled: Boolean,
+    onOpenWifiSettings: () -> Unit,
     busy: Boolean,
     scanning: Boolean,
     scanBusy: Boolean,
@@ -777,9 +961,9 @@ private fun RemoteEvilTwinOverview(
     idleKickSeconds: Int,
     onIdleKickSecondsChange: (Int) -> Unit,
     handshakeAvailable: Boolean,
-    handshakeLabel: String,
     attachHandshake: Boolean,
     onAttachHandshakeChange: (Boolean) -> Unit,
+    onCaptureHandshake: () -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -810,115 +994,128 @@ private fun RemoteEvilTwinOverview(
                     )
                 }
             }
-            if (targetExpanded && !status.running) {
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onScan,
-                    enabled = !scanBusy && !scanning,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    ScanButtonContent(scanning = scanning, idleLabel = "Scan WiFi for targets")
-                }
-                if (scanError.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(scanError, style = MaterialTheme.typography.bodySmall, color = StatusRed)
-                }
-                if (networks.isEmpty() && !scanning) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Tap \"Scan WiFi for targets\" to find nearby access points.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NrOnSurfaceVariant,
+            NrAnimatedVisibility(visible = targetExpanded && !status.running) {
+                Column {
+                    Spacer(Modifier.height(8.dp))
+                    RemoteApiInlineStatus(
+                        remoteApiReady = remoteApiReady,
+                        onOpenWifiSettings = onOpenWifiSettings,
                     )
-                }
-                if (networks.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    ScanTargetList(
-                        networks = networks,
-                        selectedBssids = setOf(targetBssid),
-                        onToggle = onUseNetwork,
-                        enabled = !status.running && !scanning && !scanBusy,
-                    )
-                }
-            }
-            if (targetExpanded) {
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Channel", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                    WifiChannelSummaryPill(channel)
-                }
-                Spacer(Modifier.height(6.dp))
-                WifiChannelStepper(
-                    value = channel,
-                    enabled = !status.running && !busy,
-                    onChannelChange = onChannelChange,
-                    allowedChannels = allowedChannels.ifEmpty { WIFI_AUTO_CHANNELS },
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Attach captured handshake", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            text = if (handshakeAvailable) {
-                                handshakeLabel.ifBlank { "Captured handshake available" }
-                            } else {
-                                "No captured handshake for this target."
-                            },
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                            ),
-                            color = NrOnSurfaceVariant,
-                        )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onScan,
+                        enabled = scanEnabled && !scanBusy && !scanning,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        ScanButtonContent(scanning = scanning, idleLabel = "Scan WiFi for targets")
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Switch(
-                        checked = attachHandshake && handshakeAvailable,
-                        onCheckedChange = onAttachHandshakeChange,
-                        enabled = !status.running && handshakeAvailable,
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Export handshake PCAP", style = MaterialTheme.typography.bodyMedium)
+                    if (scanError.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(scanError, style = MaterialTheme.typography.bodySmall, color = StatusRed)
+                    }
+                    if (networks.isEmpty() && !scanning) {
+                        Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Captured EAPOL frames are synced over the authenticated Remote API when enabled.",
+                            text = "Tap \"Scan WiFi for targets\" to find nearby access points.",
                             style = MaterialTheme.typography.bodySmall,
                             color = NrOnSurfaceVariant,
                         )
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Switch(
-                        checked = saveHandshakePcap,
-                        onCheckedChange = onSaveHandshakePcapChange,
-                        enabled = !status.running,
+                    if (networks.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        ScanTargetList(
+                            networks = networks,
+                            selectedBssids = setOf(targetBssid),
+                            onToggle = onUseNetwork,
+                            enabled = scanEnabled && !status.running && !scanning && !scanBusy,
+                        )
+                    }
+                }
+            }
+            NrAnimatedVisibility(visible = targetExpanded) {
+                Column {
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Channel", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                        WifiChannelSummaryPill(channel)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    WifiChannelStepper(
+                        value = channel,
+                        enabled = !status.running && !busy,
+                        onChannelChange = onChannelChange,
+                        allowedChannels = allowedChannels.ifEmpty { WIFI_AUTO_CHANNELS },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Attach captured handshake", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = if (handshakeAvailable) {
+                                    "Captured handshake ready"
+                                } else {
+                                    "No captured handshake for this target."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (handshakeAvailable) StatusGreen else NrOnSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = attachHandshake && handshakeAvailable,
+                            onCheckedChange = { checked ->
+                                if (!checked) {
+                                    onAttachHandshakeChange(false)
+                                } else if (targetBssid.isNotBlank()) {
+                                    onCaptureHandshake()
+                                }
+                            },
+                            enabled = !status.running && targetBssid.isNotBlank(),
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Export handshake PCAP", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = "Captured EAPOL frames are synced over the authenticated Remote API when enabled.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NrOnSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = saveHandshakePcap,
+                            onCheckedChange = onSaveHandshakePcapChange,
+                            enabled = !status.running,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    HtmlUploadSection(
+                        selectedName = selectedHtmlName,
+                        selectedSizeBytes = selectedHtmlSize,
+                        uploading = htmlUploading,
+                        progress = htmlProgress,
+                        completed = htmlComplete,
+                        enabled = !status.running && !busy,
+                        templates = templates,
+                        onSelectTemplate = onSelectTemplate,
+                        onChoose = onChooseHtml,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    RemoteIdleKickChips(
+                        idleKickSeconds = idleKickSeconds,
+                        enabled = !status.running && !busy,
+                        onChange = onIdleKickSecondsChange,
                     )
                 }
-                Spacer(Modifier.height(8.dp))
-                HtmlUploadSection(
-                    selectedName = selectedHtmlName,
-                    selectedSizeBytes = selectedHtmlSize,
-                    uploading = htmlUploading,
-                    progress = htmlProgress,
-                    completed = htmlComplete,
-                    enabled = !status.running && !busy,
-                    templates = templates,
-                    onSelectTemplate = onSelectTemplate,
-                    onChoose = onChooseHtml,
-                )
             }
-            Spacer(Modifier.height(10.dp))
-            RemoteIdleKickChips(
-                idleKickSeconds = idleKickSeconds,
-                enabled = !status.running && !busy,
-                onChange = onIdleKickSecondsChange,
-            )
         }
     }
 }
@@ -1022,12 +1219,9 @@ private fun RemoteEvilTwinStatusCard(
     metrics: PortalSessionMetrics,
     handshake: EapolHandshake,
     connected: Boolean,
+    onOpenWifiSettings: () -> Unit,
 ) {
-    if (!status.running && !status.captureActive && !status.handshakeReady &&
-        status.captureError.isBlank() &&
-        !handshake.m1 && !handshake.m2 && !handshake.m3 && !handshake.m4) {
-        return
-    }
+    if (!status.running && !status.transitionPending) return
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1042,12 +1236,14 @@ private fun RemoteEvilTwinStatusCard(
             Spacer(Modifier.height(8.dp))
             StatusIndicator(
                 label = when {
-                    !connected -> "No device connected"
+                    !connected -> "Remote API offline"
+                    status.transitionPending -> "Evil Twin transitioning"
                     status.running -> "Evil Twin running"
                     else -> "Stopped"
                 },
                 color = when {
                     !connected -> StatusNeutral
+                    status.transitionPending -> StatusAmber
                     status.running -> StatusGreen
                     else -> StatusNeutral
                 },
@@ -1060,23 +1256,18 @@ private fun RemoteEvilTwinStatusCard(
                 RemoteEapolBadge("M4", handshake.m4)
             }
             Spacer(Modifier.height(8.dp))
-            val captureText = when {
-                status.handshakeReady ->
-                    "Handshake PCAP ready · ${status.handshakeFileSize} bytes"
-                status.captureActive ->
-                    "Capture armed · waiting for target M1/M2"
-                status.captureError.isNotBlank() ->
-                    "Capture: ${status.captureError}"
-                else -> "No handshake capture yet"
+            val attachedText = when {
+                status.handshakeAttached ->
+                    "Attached handshake · ${status.handshakeId.ifBlank { "ready" }}"
+                handshake.m1 || handshake.m2 || handshake.m3 || handshake.m4 ->
+                    "Handshake material loaded for offline verification"
+                status.running -> "No handshake attached"
+                else -> "No active Evil Twin session"
             }
             Text(
-                text = captureText,
+                text = attachedText,
                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                color = when {
-                    status.handshakeReady -> StatusGreen
-                    status.captureError.isNotBlank() -> StatusAmber
-                    else -> NrOnSurfaceVariant
-                },
+                color = if (status.handshakeAttached || handshake.m1) StatusGreen else NrOnSurfaceVariant,
             )
             if (status.handshakeSsid.isNotBlank() || status.handshakeStation.isNotBlank()) {
                 Text(
@@ -1095,6 +1286,12 @@ private fun RemoteEvilTwinStatusCard(
                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                 color = NrOnSurfaceVariant,
             )
+            Spacer(Modifier.height(4.dp))
+            TextButton(onClick = onOpenWifiSettings) {
+                Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Open Wi-Fi settings")
+            }
         }
     }
 }

@@ -199,6 +199,14 @@ internal val RADIO_CONFLICT_MODULE_IDS = setOf(
 
 /** Feature cards shown under Networking > Client Mode. Expand as AP+STA tools land. */
 internal val CLIENT_MODE_FEATURE_MODULE_IDS = listOf<String>()
+internal const val EXTERNAL_RADIO_MODULES_ENABLED = false
+internal val EXTERNAL_RADIO_MODULE_IDS = setOf(
+    "nrf24",
+    "nrf24_config",
+    "nrf24_jammer_detection",
+    "cc1101",
+    "cc1101_config",
+)
 internal val IR_CATEGORY_MODULE_IDS =
     listOf("ir", "ir_receiver", "ir_search", "ir_jammer")
 

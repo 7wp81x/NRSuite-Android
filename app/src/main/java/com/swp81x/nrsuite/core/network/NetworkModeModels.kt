@@ -39,6 +39,11 @@ data class NetworkModeStatus(
     val apiUp: Boolean = false,
     val webModeActive: Boolean = false,
     val apiUrl: String = "",
+    val heapBytes: Int = 0,
+    val heapMinFreeBytes: Int = 0,
+    val heapMaxAllocBytes: Int = 0,
+    val uptimeMs: Long = 0L,
+    val resetReason: String = "",
     val error: String? = null,
 )
 
@@ -77,6 +82,10 @@ data class RemotePortalStatus(
     val reachable: Boolean = false,
     val running: Boolean = false,
     val transitionPending: Boolean = false,
+    val mode: String = "",
+    val sessionId: Long = 0L,
+    val apiEventsLastId: Long = 0L,
+    val apiSubmissionsLastId: Long = 0L,
     val operatorRegistered: Boolean = false,
     val idleKickSeconds: Int = 120,
     val visitorCount: Int = 0,
@@ -101,6 +110,11 @@ data class RemotePortalStatus(
     val handshakeStation: String = "",
     val handshakeSsid: String = "",
     val captureError: String = "",
+    val heapBytes: Int = 0,
+    val heapMinFreeBytes: Int = 0,
+    val heapMaxAllocBytes: Int = 0,
+    val uptimeMs: Long = 0L,
+    val resetReason: String = "",
     val updatedAtMs: Long = 0L,
 )
 
@@ -142,6 +156,10 @@ data class RemoteHandshakeCaptureStatus(
     val reachable: Boolean = false,
     val captureActive: Boolean = false,
     val handshakeReady: Boolean = false,
+    val m1Seen: Boolean = false,
+    val m2Seen: Boolean = false,
+    val m3Seen: Boolean = false,
+    val m4Seen: Boolean = false,
     val sessionId: Long = 0L,
     val handshakeId: String = "",
     val ssid: String = "",
@@ -158,6 +176,11 @@ data class RemoteHandshakeCaptureStatus(
     val startedAtMs: Long = 0L,
     val remainingMs: Long = 0L,
     val message: String = "",
+    val heapBytes: Int = 0,
+    val heapMinFreeBytes: Int = 0,
+    val heapMaxAllocBytes: Int = 0,
+    val uptimeMs: Long = 0L,
+    val resetReason: String = "",
     val updatedAtMs: Long = 0L,
 )
 
@@ -169,4 +192,6 @@ data class RemoteHandshakeArtifact(
     val fileSize: Int,
     val localPath: String,
     val capturedAtMs: Long,
+    val valid: Boolean = true,
+    val validationMessage: String = "",
 )

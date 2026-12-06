@@ -3666,6 +3666,37 @@ class MainViewModel(internal val app: Application) {
  * pipeline for both USB event delivery and remote API polling.
  */
 internal fun MainViewModel.handleCaptiveDataEventImpl(event: JSONObject) {
+    val data = event.optJSONObject("data")
+    val stableData = data?.keys()?.asSequence()?.sorted()?.joinToString("&") { key ->
+        "$key=${data.optString(key)}"
+    }.orEmpty()
+    val fingerprint = listOf(
+        event.optString("ip", ""),
+        event.optString("request_type", ""),
+        event.optString("timestamp", ""),
+        stableData,
+    ).joinToString("|")
+    val now = System.currentTimeMillis()
+    val duplicate = synchronized(captiveEventDedupeLock) {
+        val staleBefore = now - 10_000L
+        recentCaptiveEventFingerprints.entries.removeAll { it.value < staleBefore }
+        if (recentCaptiveEventFingerprints.containsKey(fingerprint)) {
+            true
+        } else {
+            recentCaptiveEventFingerprints[fingerprint] = now
+            while (recentCaptiveEventFingerprints.size > 64) {
+                recentCaptiveEventFingerprints.remove(
+                    recentCaptiveEventFingerprints.keys.first(),
+                )
+            }
+            false
+        }
+    }
+    if (duplicate) {
+        appendLog("Ignored duplicate captive_data event from both USB and Remote API.")
+        return
+    }
+
     if (_portalMode.value == "evil_twin") {
         _evilTwinMetrics.update {
             it.copy(capturedPosts = it.capturedPosts + 1)
@@ -3677,7 +3708,6 @@ internal fun MainViewModel.handleCaptiveDataEventImpl(event: JSONObject) {
     }
     val ip = event.optString("ip", "unknown")
     val userAgent = event.optString("user_agent", "")
-    val data = event.optJSONObject("data")
     val fields = data?.keys()?.asSequence()?.joinToString(", ") { key ->
         "$key=${data.optString(key)}"
     } ?: ""

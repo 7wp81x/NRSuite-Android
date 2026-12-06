@@ -451,7 +451,8 @@ internal fun MainViewModel.startFirmwareFlashImpl(
             _firmwareFlashDeviceState.value = _firmwareFlashDeviceState.value?.copy(
                 phase = FirmwareFlashDevicePhase.FLASHED,
             )
-            _firmwareFlashStatus.value = "Flash complete. The device is rebooting; reconnect after it disappears."
+            _firmwareFlashStatus.value =
+                "Flash complete. Reconnect over USB to restore Remote Mode settings and re-pair the API key."
             appendLog("Firmware flash complete (${bytes.size} bytes at 0x0).", level = LogLevel.SUCCESS)
             addHistory("firmware", "Flashed ${bytes.size} bytes at 0x0", HistoryLevel.SUCCESS)
             NrSuiteNotifications.notifyTaskAlert(

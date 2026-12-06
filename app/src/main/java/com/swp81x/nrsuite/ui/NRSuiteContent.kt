@@ -146,7 +146,6 @@ import com.swp81x.nrsuite.core.ir.IrRemoteSource
 import com.swp81x.nrsuite.core.ir.IrTransmitBackend
 import com.swp81x.nrsuite.core.log.NrSuiteMemoryLogger
 import com.swp81x.nrsuite.core.session.ConnectionState
-import com.swp81x.nrsuite.core.nrf24.shouldShowNrf24Card
 import com.swp81x.nrsuite.core.terminal.TerminalConnectionState
 import com.swp81x.nrsuite.core.terminal.shouldAttemptTerminalAutoconnect
 import com.swp81x.nrsuite.core.update.AppUpdateDownloadState
@@ -670,6 +669,14 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     connected?.networkRunning == true && connected.networkMode == "sta"
                 "portal" -> portalRunning && portalMode == "portal"
                 "evil_twin" -> portalRunning && portalMode == "evil_twin"
+                "remote_handshake_capture" ->
+                    remoteHandshakeCapture.captureActive || remoteHandshakeCaptureBusy
+                "remote_portal" ->
+                    remotePortalStatus.running &&
+                        remotePortalActiveFeature == RemotePortalFeature.CAPTIVE_PORTAL
+                "remote_evil_twin" ->
+                    remotePortalStatus.running &&
+                        remotePortalActiveFeature == RemotePortalFeature.EVIL_TWIN
                 "ble" -> bleSessionActive
                 "ble_pin_bruteforce" -> blePinBruteforce.running
                 "ble_scanner" -> bleScannerScanRunning || bleScannerScanStarting
@@ -689,11 +696,10 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
         )
     }
     }.filterNot { module ->
-        // External modules are hidden when a connected firmware build does not
-        // advertise them. With no device attached, keep the card visible so the
-        // user can see the device requirement.
-        module.id in setOf("nrf24", "nrf24_config") &&
-            !shouldShowNrf24Card(isDeviceConnected, deviceFeatures)
+        // NRF24/CC1101 are unfinished external-radio modules and are not
+        // advertised by any current firmware build. Keep the implementation
+        // available for development, but hide it from release UI.
+        !EXTERNAL_RADIO_MODULES_ENABLED && module.id in EXTERNAL_RADIO_MODULE_IDS
     }
 
     var selectedTab by rememberSaveable { mutableStateOf(AppTab.HOME) }
@@ -1625,7 +1631,11 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             }
 
             activeModuleId == "remote_handshake_capture" -> {
-                RemoteHandshakeCaptureScreen(modifier = Modifier)
+                RemoteHandshakeCaptureScreen(
+                    modifier = Modifier,
+                    onOpenCracker = { activeModuleId = "wpa_cracker" },
+                    onOpenEvilTwin = { activeModuleId = "remote_evil_twin" },
+                )
             }
 
             activeModuleId == "remote_portal" -> {
@@ -1633,7 +1643,12 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             }
 
             activeModuleId == "remote_evil_twin" -> {
-                RemoteEvilTwinDemoScreen(modifier = Modifier)
+                RemoteEvilTwinDemoScreen(
+                    modifier = Modifier,
+                    onOpenHandshakeCapture = {
+                        activeModuleId = "remote_handshake_capture"
+                    },
+                )
             }
 
             activeModuleId == "wifi_config" -> {

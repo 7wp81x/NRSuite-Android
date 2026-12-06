@@ -10,6 +10,7 @@ import com.swp81x.nrsuite.core.eapol.EapolHandshake
 import com.swp81x.nrsuite.core.pcap.PcapReader
 import com.swp81x.nrsuite.core.eapol.EapolHandshakeTracker
 import com.swp81x.nrsuite.core.capture.targetCaptureFileName
+import com.swp81x.nrsuite.core.handshake.CapturedHandshakeEntry
 import com.swp81x.nrsuite.core.network.RemoteHandshakeArtifact
 import com.swp81x.nrsuite.core.network.RemoteHandshakeCaptureStatus
 import com.swp81x.nrsuite.core.network.RemotePortalEventEntry
@@ -191,11 +192,16 @@ private fun parseRemoteHandshakeCaptureStatus(
 ): RemoteHandshakeCaptureStatus? {
     val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
     if (!json.optBoolean("ok", false)) return null
+    val sessionId = json.optLong("session_id", 0L)
     return RemoteHandshakeCaptureStatus(
         reachable = true,
         captureActive = json.optBoolean("capture_session_active", false),
-        handshakeReady = json.optBoolean("handshake_ready", false),
-        sessionId = json.optLong("session_id", 0L),
+        handshakeReady = json.optBoolean("handshake_ready", false) && sessionId != 0L,
+        m1Seen = json.optBoolean("m1_seen", false),
+        m2Seen = json.optBoolean("m2_seen", false),
+        m3Seen = json.optBoolean("m3_seen", false),
+        m4Seen = json.optBoolean("m4_seen", false),
+        sessionId = sessionId,
         handshakeId = json.optString("handshake_id", ""),
         ssid = json.optString("ssid", ""),
         bssid = json.optString("bssid", ""),
@@ -210,8 +216,58 @@ private fun parseRemoteHandshakeCaptureStatus(
         deauth = json.optBoolean("deauth", false),
         startedAtMs = json.optLong("started_at_ms", 0L),
         remainingMs = json.optLong("remaining_ms", 0L),
+        heapBytes = json.optInt("heap", 0),
+        heapMinFreeBytes = json.optInt("heap_min_free", 0),
+        heapMaxAllocBytes = json.optInt("heap_max_alloc", 0),
+        uptimeMs = json.optLong("uptime", 0L),
+        resetReason = json.optString("reset_reason", ""),
         updatedAtMs = System.currentTimeMillis(),
     )
+}
+
+private const val REMOTE_PORTAL_CURSOR_PREFS = "remote_portal_cursors"
+
+private fun MainViewModel.remotePortalCursorDeviceKey(): String =
+    _networkModeProfile.value.expectedDeviceId
+        .ifBlank { _activeNetworkDeviceId.value.orEmpty() }
+        .ifBlank { currentNetworkDeviceIdImpl().orEmpty() }
+        .trim()
+        .uppercase()
+        .ifBlank { "default" }
+
+private fun MainViewModel.loadRemotePortalCursor(): Triple<String, Long, Long>? {
+    val raw = app.getSharedPreferences(
+        REMOTE_PORTAL_CURSOR_PREFS,
+        android.content.Context.MODE_PRIVATE,
+    ).getString(remotePortalCursorDeviceKey(), null) ?: return null
+    return runCatching {
+        val json = JSONObject(raw)
+        Triple(
+            json.optString("session_key", ""),
+            json.optLong("event_id", 0L),
+            json.optLong("submission_id", 0L),
+        )
+    }.getOrNull()
+}
+
+private fun MainViewModel.saveRemotePortalCursor() {
+    if (remotePortalSessionKey.isBlank()) return
+    val payload = JSONObject().apply {
+        put("session_key", remotePortalSessionKey)
+        put("event_id", remotePortalLastProcessedEventId)
+        put("submission_id", remotePortalLastProcessedSubmissionId)
+    }.toString()
+    app.getSharedPreferences(
+        REMOTE_PORTAL_CURSOR_PREFS,
+        android.content.Context.MODE_PRIVATE,
+    ).edit().putString(remotePortalCursorDeviceKey(), payload).apply()
+}
+
+private fun MainViewModel.clearRemotePortalCursor() {
+    app.getSharedPreferences(
+        REMOTE_PORTAL_CURSOR_PREFS,
+        android.content.Context.MODE_PRIVATE,
+    ).edit().remove(remotePortalCursorDeviceKey()).apply()
 }
 
 private fun parseRemotePortalStatus(body: String): RemotePortalStatus? {
@@ -227,6 +283,10 @@ private fun parseRemotePortalStatus(body: String): RemotePortalStatus? {
         reachable = true,
         running = json.optBoolean("portal_running", false),
         transitionPending = json.optBoolean("portal_transition_pending", false),
+        mode = json.optString("portal_mode", ""),
+        sessionId = json.optLong("portal_session_id", 0L),
+        apiEventsLastId = json.optLong("api_events_last_id", 0L),
+        apiSubmissionsLastId = json.optLong("api_submissions_last_id", 0L),
         operatorRegistered = json.optBoolean("operator_registered", false),
         idleKickSeconds = json.optInt("idle_kick_seconds", 120),
         visitorCount = json.optInt("visitor_count", 0),
@@ -239,6 +299,11 @@ private fun parseRemotePortalStatus(body: String): RemotePortalStatus? {
         lastError = json.optString("portal_last_error", ""),
         handshakeAttached = json.optBoolean("handshake_attached", false),
         handshakeId = json.optString("handshake_id", ""),
+        heapBytes = json.optInt("heap", 0),
+        heapMinFreeBytes = json.optInt("heap_min_free", 0),
+        heapMaxAllocBytes = json.optInt("heap_max_alloc", 0),
+        uptimeMs = json.optLong("uptime", 0L),
+        resetReason = json.optString("reset_reason", ""),
         updatedAtMs = System.currentTimeMillis(),
     )
 }
@@ -304,34 +369,75 @@ private fun MainViewModel.processRemotePortalSubmissions(
 private suspend fun MainViewModel.refreshRemotePortalCaptureImpl(
     connection: RemotePortalConnection,
 ) {
+    // Poll only events newer than the last cursor. Re-fetching the whole ring
+    // every few seconds creates large temporary JSON documents on the ESP32
+    // and is a major heap-pressure source when several clients submit at once.
     val eventsResponse = remotePortalHttpRequest(
         connection,
         "GET",
         "/api/v1/portal/events",
-        "since=0&limit=20",
+        "since=$remotePortalLastProcessedEventId&limit=8",
     )
     if (eventsResponse != null && eventsResponse.code in 200..299) {
-        _remotePortalEvents.value = parseRemotePortalEvents(eventsResponse.body)
+        val newEvents = parseRemotePortalEvents(eventsResponse.body)
+        if (newEvents.isNotEmpty()) {
+            remotePortalLastProcessedEventId =
+                maxOf(remotePortalLastProcessedEventId, newEvents.maxOf { it.id })
+            _remotePortalEvents.value = (_remotePortalEvents.value + newEvents)
+                .distinctBy { it.id }
+                .takeLast(50)
+        }
     }
 
     val submissionsResponse = remotePortalHttpRequest(
         connection,
         "GET",
         "/api/v1/portal/submissions",
-        "since=0&limit=20",
+        "since=$remotePortalLastProcessedSubmissionId&limit=8",
     )
     if (submissionsResponse != null && submissionsResponse.code in 200..299) {
         val submissions = parseRemotePortalSubmissions(submissionsResponse.body)
-        _remotePortalSubmissions.value = submissions
-        processRemotePortalSubmissions(submissions)
+        if (submissions.isNotEmpty()) {
+            _remotePortalSubmissions.value = (_remotePortalSubmissions.value + submissions)
+                .distinctBy { it.id }
+                .takeLast(50)
+            processRemotePortalSubmissions(submissions)
+        }
     }
+    saveRemotePortalCursor()
 }
 
 internal fun MainViewModel.finishRemoteEvilTwinCaptureImpl() {
     remoteCaptureSessionId = 0L
     remoteHandshakeDownloadedToken = ""
     remoteCaptureLastHandshakeSignature = ""
+    remoteCapturePcapFile = null
+    _evilTwinCapturePath.value = null
+    _portalHandshake.value = EapolHandshake()
+    _portalWpaHandshake.value = WpaHandshake()
+    _remotePortalStatus.update {
+        it.copy(
+            captureActive = false,
+            handshakeReady = false,
+            beaconIncluded = false,
+            captureSessionId = 0L,
+            captureFramesSeen = 0,
+            captureDropped = 0,
+            handshakeFileSize = 0,
+            handshakeBssid = "",
+            handshakeStation = "",
+            handshakeSsid = "",
+            captureError = "",
+        )
+    }
 }
+
+private data class RemoteHandshakeAnalysis(
+    val eapolHandshake: EapolHandshake?,
+    val completeHandshake: WpaHandshake?,
+    val ssid: String?,
+    val bssid: String?,
+)
 
 private suspend fun MainViewModel.syncRemoteEvilTwinCaptureImpl(
     connection: RemotePortalConnection,
@@ -385,7 +491,9 @@ private suspend fun MainViewModel.syncRemoteEvilTwinCaptureImpl(
         val captureToken = "$sessionId|$fileSize|$bssid|$station"
         if (remoteHandshakeDownloadedToken == captureToken) return@withLock
 
-        val downloaded = downloadRemoteHandshakePcap(connection, sessionId)
+        val downloaded = runCatching {
+            downloadRemoteHandshakePcap(connection, sessionId)
+        }.getOrNull()
         if (downloaded == null) {
             appendRemotePortalLogImpl(
                 "Could not download the handshake PCAP from the device.",
@@ -450,54 +558,61 @@ private suspend fun MainViewModel.syncRemoteEvilTwinCaptureImpl(
     }
 }
 
-private data class RemoteHandshakeAnalysis(
-    val eapolHandshake: EapolHandshake?,
-    val completeHandshake: WpaHandshake?,
-    val ssid: String?,
-    val bssid: String?,
-)
+
 
 private suspend fun MainViewModel.downloadRemoteHandshakePcap(
     connection: RemotePortalConnection,
     sessionId: Long,
-): File? = withContext(Dispatchers.IO) {
+): File = withContext(Dispatchers.IO) {
     val target = File(app.cacheDir, "remote_handshake_${sessionId}.pcap")
-    runCatching {
+    try {
         var offset = 0
         var totalSize = 0
         target.outputStream().buffered().use { output ->
             while (true) {
-                val response = remotePortalHttpRequest(
-                    connection,
-                    "GET",
-                    "/api/v1/remote/capture/file",
-                    "offset=$offset&limit=2048",
-                    timeoutMs = 8_000,
-                )
-                if (response == null || response.code !in 200..299) {
-                    error("handshake file request failed")
+                var response: RemoteHttpResult? = null
+                for (attempt in 0 until 3) {
+                    response = remotePortalHttpRequest(
+                        connection,
+                        "GET",
+                        "/api/v1/remote/capture/file",
+                        "offset=$offset&limit=2048",
+                        timeoutMs = 8_000,
+                    )
+                    if (response?.code in 200..299) break
+                    if (attempt < 2) kotlinx.coroutines.delay(750)
                 }
-                val json = JSONObject(response.body)
-                if (!json.optBoolean("ok", false)) error("handshake file rejected")
+                val result = response
+                    ?: error("handshake file request timed out at offset $offset")
+                if (result.code !in 200..299) {
+                    val detail = result.body.take(240).replace('\n', ' ')
+                    error("handshake file HTTP ${result.code} at offset $offset: $detail")
+                }
+                val json = runCatching { JSONObject(result.body) }.getOrElse {
+                    error("handshake file returned invalid JSON at offset $offset")
+                }
+                if (!json.optBoolean("ok", false)) {
+                    error("handshake file rejected at offset $offset")
+                }
                 totalSize = json.optInt("total_size", totalSize)
                 val encoded = json.optString("data", "")
                 val bytes = Base64.decode(encoded, Base64.DEFAULT)
                 if (bytes.isEmpty() && !json.optBoolean("eof", false)) {
-                    error("empty handshake chunk")
+                    error("empty handshake chunk at offset $offset")
                 }
                 if (bytes.isNotEmpty()) output.write(bytes)
                 offset += bytes.size
                 if (json.optBoolean("eof", false)) break
-                if (offset > 4 * 1024 * 1024) error("handshake file too large")
+                if (offset > 4 * 1024 * 1024) error("handshake file exceeds 4 MiB")
             }
         }
         check(target.length() > 24L && (totalSize == 0 || target.length() == totalSize.toLong())) {
-            "handshake file size mismatch"
+            "handshake file size mismatch (got ${target.length()}, expected $totalSize)"
         }
         target
-    }.getOrElse {
+    } catch (failure: Throwable) {
         runCatching { target.delete() }
-        null
+        throw failure
     }
 }
 
@@ -621,17 +736,89 @@ internal suspend fun MainViewModel.refreshRemotePortalStatusImpl(feature: Remote
         }
     }
 
-    if (parsed.running) {
+    val wasTransitioning = _remotePortalStatus.value.transitionPending
+    val parsedModeFeature = when (parsed.mode) {
+        RemotePortalFeature.EVIL_TWIN.apiMode -> RemotePortalFeature.EVIL_TWIN
+        RemotePortalFeature.CAPTIVE_PORTAL.apiMode -> RemotePortalFeature.CAPTIVE_PORTAL
+        else -> null
+    }
+    // The device is authoritative about which feature owns the live session.
+    // This matters after a force-stop/restart: opening Captive Portal first
+    // must not relabel an already-running Evil Twin session as Captive Portal.
+    if (parsedModeFeature != null && (parsed.running || parsed.transitionPending)) {
+        _remotePortalActiveFeature.value = parsedModeFeature
+        _portalMode.value = parsedModeFeature.apiMode
+    } else if (parsed.running && _remotePortalActiveFeature.value == null) {
+        // Backward compatibility for older firmware that did not expose mode.
+        _remotePortalActiveFeature.value = feature
         _portalMode.value = feature.apiMode
     }
+    if (!parsed.running && !parsed.transitionPending) {
+        _remotePortalActiveFeature.value = null
+        _portalMode.value = null
+    }
+    if (parsed.running && parsedModeFeature != null && parsed.sessionId != 0L) {
+        val sessionKey = "${parsedModeFeature.apiMode}:${parsed.sessionId}"
+        if (remotePortalSessionKey != sessionKey) {
+            remotePortalSessionKey = sessionKey
+            val saved = loadRemotePortalCursor()
+            if (saved?.first == sessionKey) {
+                remotePortalLastProcessedEventId = saved.second
+                remotePortalLastProcessedSubmissionId = saved.third
+            } else {
+                remotePortalLastProcessedEventId = 0L
+                remotePortalLastProcessedSubmissionId = 0L
+            }
+        }
+    } else if (!parsed.running && !parsed.transitionPending) {
+        remotePortalSessionKey = ""
+        remotePortalLastProcessedEventId = 0L
+        remotePortalLastProcessedSubmissionId = 0L
+        clearRemotePortalCursor()
+    }
+    val featureOwnsSession = _remotePortalActiveFeature.value == feature
     _remotePortalStatus.value = parsed.copy(
         reachable = true,
-        message = if (parsed.running) "Remote portal session active." else "",
+        message = when {
+            parsed.running && featureOwnsSession -> "Remote portal session active."
+            parsed.running -> "A Remote session is active on another feature."
+            else -> ""
+        },
     )
-    refreshRemotePortalCaptureImpl(connection)
-    if (feature == RemotePortalFeature.EVIL_TWIN) {
-        syncRemoteEvilTwinCaptureImpl(connection)
+    if (featureOwnsSession && (parsed.running || parsed.transitionPending || wasTransitioning)) {
+        refreshRemotePortalCaptureImpl(connection)
+        if (feature == RemotePortalFeature.EVIL_TWIN) {
+            syncRemoteEvilTwinCaptureImpl(connection)
+        }
+    } else if (!parsed.running) {
+        remotePortalLastProcessedEventId = 0L
+        remotePortalLastProcessedSubmissionId = 0L
     }
+}
+
+internal fun MainViewModel.stageRemoteHandshakeTarget(
+    ssid: String,
+    bssid: String,
+    channel: Int,
+) {
+    pendingRemoteHandshakeSsid = ssid.trim()
+    pendingRemoteHandshakeBssid = bssid.trim().uppercase()
+    pendingRemoteHandshakeChannel = channel.coerceIn(1, 14)
+    hasPendingRemoteHandshakeTarget = pendingRemoteHandshakeBssid.isNotBlank()
+}
+
+internal fun MainViewModel.takePendingRemoteHandshakeTarget(): Triple<String, String, Int>? {
+    if (!hasPendingRemoteHandshakeTarget) return null
+    hasPendingRemoteHandshakeTarget = false
+    val target = Triple(
+        pendingRemoteHandshakeSsid,
+        pendingRemoteHandshakeBssid,
+        pendingRemoteHandshakeChannel,
+    )
+    pendingRemoteHandshakeSsid = ""
+    pendingRemoteHandshakeBssid = ""
+    pendingRemoteHandshakeChannel = 6
+    return target
 }
 
 internal fun MainViewModel.startRemoteHandshakeCaptureImpl(
@@ -654,6 +841,9 @@ internal fun MainViewModel.startRemoteHandshakeCaptureImpl(
     }
     val safeTimeout = timeoutMs.coerceIn(5_000, 120_000)
     _remoteHandshakeCaptureBusy.value = true
+    _remoteHandshakeArtifact.value = null
+    remoteHandshakeAutoDownloadArmed = false
+    expectedRemoteHandshakeSessionId = 0L
     _remoteHandshakeCapture.value = RemoteHandshakeCaptureStatus(
         reachable = true,
         captureActive = true,
@@ -682,8 +872,17 @@ internal fun MainViewModel.startRemoteHandshakeCaptureImpl(
                 query,
             )
             if (response?.code in 200..299) {
+                val sessionId = runCatching {
+                    JSONObject(response?.body.orEmpty()).optLong("session_id", 0L)
+                }.getOrDefault(0L)
+                expectedRemoteHandshakeSessionId = sessionId
+                remoteHandshakeAutoDownloadArmed = sessionId > 0L
+                if (sessionId > 0L) {
+                    _remoteHandshakeCapture.update { it.copy(sessionId = sessionId) }
+                }
                 appendRemotePortalLogImpl(
-                    "Remote handshake capture started for $cleanBssid (${safeTimeout / 1000}s).",
+                    "Remote handshake capture started for $cleanBssid " +
+                        "(${safeTimeout / 1000}s, session=$sessionId).",
                 )
                 _toastMessage.value =
                     "Capture started. Reconnect to the management AP after it returns."
@@ -691,6 +890,8 @@ internal fun MainViewModel.startRemoteHandshakeCaptureImpl(
                     pollRemoteHandshakeCaptureImpl(connection, safeTimeout)
                 }
             } else {
+                remoteHandshakeAutoDownloadArmed = false
+                expectedRemoteHandshakeSessionId = 0L
                 val error = response?.let {
                     remotePortalError(it.body, "Remote capture failed (HTTP ${it.code}).")
                 } ?: "Remote capture start timed out."
@@ -739,13 +940,16 @@ private suspend fun MainViewModel.pollRemoteHandshakeCaptureImpl(
             message = when {
                 parsed.captureActive -> "Capturing handshake…"
                 parsed.handshakeReady -> "Handshake ready."
-                parsed.captureLastError.isNotBlank() -> parsed.captureLastError
-                else -> "Capture finished."
+                else -> "Capture finished without a handshake."
             },
         )
         if (!parsed.captureActive) {
-            if (parsed.handshakeReady) {
-                downloadRemoteHandshakeCaptureImpl()
+            val expected = expectedRemoteHandshakeSessionId
+            if (parsed.handshakeReady && expected > 0L && parsed.sessionId == expected) {
+                downloadRemoteHandshakeCaptureImpl(automatic = true)
+            } else if (parsed.handshakeReady) {
+                remoteHandshakeAutoDownloadArmed = false
+                expectedRemoteHandshakeSessionId = 0L
             }
             break
         }
@@ -777,8 +981,16 @@ internal fun MainViewModel.refreshRemoteHandshakeCaptureImpl() {
             ?.let { parseRemoteHandshakeCaptureStatus(it.body) }
         if (parsed != null) {
             _remoteHandshakeCapture.value = parsed
-            if (!parsed.captureActive && parsed.handshakeReady) {
-                downloadRemoteHandshakeCaptureImpl()
+            val expected = expectedRemoteHandshakeSessionId
+            if (!parsed.captureActive && parsed.handshakeReady &&
+                expected > 0L && parsed.sessionId == expected
+            ) {
+                downloadRemoteHandshakeCaptureImpl(automatic = true)
+            } else if (!parsed.captureActive && parsed.handshakeReady &&
+                expected > 0L && parsed.sessionId != expected
+            ) {
+                remoteHandshakeAutoDownloadArmed = false
+                expectedRemoteHandshakeSessionId = 0L
             }
         } else {
             _remoteHandshakeCapture.update {
@@ -792,36 +1004,123 @@ internal fun MainViewModel.refreshRemoteHandshakeCaptureImpl() {
     }
 }
 
-internal fun MainViewModel.downloadRemoteHandshakeCaptureImpl() {
+internal fun MainViewModel.downloadRemoteHandshakeCaptureImpl(
+    force: Boolean = false,
+    automatic: Boolean = false,
+) {
     if (_remoteHandshakeDownloading.value) return
     val status = _remoteHandshakeCapture.value
     if (!status.handshakeReady || status.sessionId == 0L) return
+    if (automatic) {
+        if (!remoteHandshakeAutoDownloadArmed) return
+        val expected = expectedRemoteHandshakeSessionId
+        if (expected == 0L || status.sessionId == 0L || status.sessionId != expected) return
+    }
+    val existing = _remoteHandshakeArtifact.value
+    if (!force && existing != null && File(existing.localPath).isFile) {
+        if (automatic) {
+            remoteHandshakeAutoDownloadArmed = false
+            expectedRemoteHandshakeSessionId = 0L
+        } else {
+            _toastMessage.value = "Handshake PCAP is already saved. Use Download again to overwrite."
+        }
+        return
+    }
     val connection = remotePortalConnection() ?: return
     _remoteHandshakeDownloading.value = true
     scope.launch {
         try {
-            val downloaded = downloadRemoteHandshakePcap(connection, status.sessionId)
-            if (downloaded == null) {
-                _toastMessage.value = "Could not download the remote handshake PCAP."
+            val downloadId = status.sessionId
+            val downloaded = runCatching {
+                downloadRemoteHandshakePcap(connection, downloadId)
+            }.getOrElse { failure ->
+                val message = "Could not download the remote handshake PCAP: " +
+                    (failure.message ?: failure.javaClass.simpleName)
+                _toastMessage.value = message
+                appendRemotePortalLogImpl(message)
                 return@launch
             }
+            val analysis = analyzeRemoteHandshakePcap(downloaded)
+            val capturedAtMs = System.currentTimeMillis()
+            val finalSsid = status.ssid.ifBlank { analysis?.ssid.orEmpty() }
+            val finalBssid = status.bssid.ifBlank { analysis?.bssid.orEmpty() }
+            val artifactValid = analysis?.completeHandshake != null
+            val validationMessage = if (artifactValid) {
+                ""
+            } else {
+                "Downloaded PCAP does not contain a complete M1/M2 handshake."
+            }
             val directory = File(app.filesDir, "Pcap/Handshakes").apply { mkdirs() }
-            val fileName = targetCaptureFileName(status.ssid, status.bssid, handshake = true)
+            val fileName = targetCaptureFileName(finalSsid, finalBssid, handshake = true)
             val destination = File(directory, fileName)
             downloaded.copyTo(destination, overwrite = true)
             downloaded.delete()
             exportPcapToRootIfConfigured(destination, force = true, subdirectory = "Handshakes")
             _remoteHandshakeArtifact.value = RemoteHandshakeArtifact(
                 handshakeId = status.handshakeId,
-                ssid = status.ssid,
-                bssid = status.bssid,
+                ssid = finalSsid,
+                bssid = finalBssid,
                 station = status.station,
-                fileSize = status.fileSize,
+                fileSize = status.fileSize.takeIf { it > 0 } ?: destination.length().toInt(),
                 localPath = destination.absolutePath,
-                capturedAtMs = System.currentTimeMillis(),
+                capturedAtMs = capturedAtMs,
+                valid = artifactValid,
+                validationMessage = validationMessage,
             )
-            _toastMessage.value = "Handshake saved as $fileName."
-            appendRemotePortalLogImpl("Remote handshake saved as $fileName.")
+            if (artifactValid && finalBssid.isNotBlank()) {
+                upsertCapturedHandshakeImpl(
+                    CapturedHandshakeEntry(
+                        bssid = finalBssid,
+                        ssid = finalSsid,
+                        channel = status.channel.coerceIn(1, 14),
+                        pcapPath = destination.absolutePath,
+                        capturedAt = timestampNow(),
+                    ),
+                )
+            }
+
+            // The local copy is now authoritative. Remove the device-side PCAP
+            // so the next status check cannot present it as an old capture.
+            val deletedRemoteCopy = remotePortalHttpRequest(
+                connection,
+                "POST",
+                "/api/v1/remote/capture/delete",
+                timeoutMs = 3_000,
+            )?.code in 200..299
+            _remoteHandshakeCapture.update {
+                it.copy(
+                    captureActive = false,
+                    handshakeReady = false,
+                    sessionId = 0L,
+                    handshakeId = "",
+                    reachable = true,
+                    message = if (deletedRemoteCopy) {
+                        "Capture complete. Handshake saved and device copy cleared."
+                    } else {
+                        "Capture complete. Handshake saved, but the device copy could not be cleared."
+                    },
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+            }
+            remoteHandshakeAutoDownloadArmed = false
+            expectedRemoteHandshakeSessionId = 0L
+            _toastMessage.value = if (artifactValid) {
+                "Handshake saved as $fileName."
+            } else {
+                "PCAP saved as $fileName, but it could not be validated."
+            }
+            appendRemotePortalLogImpl(
+                if (artifactValid) {
+                    "Remote handshake saved as $fileName."
+                } else {
+                    "Remote PCAP saved as $fileName: $validationMessage"
+                },
+            )
+            if (!deletedRemoteCopy) {
+                appendRemotePortalLogImpl(
+                    "Device handshake file cleanup failed; it will be replaced by the next capture.",
+                )
+            }
         } finally {
             _remoteHandshakeDownloading.value = false
         }
@@ -865,6 +1164,9 @@ internal fun MainViewModel.startRemotePortalImpl(
     _remotePortalEvents.value = emptyList()
     _remotePortalSubmissions.value = emptyList()
     remotePortalLastProcessedSubmissionId = 0L
+    remotePortalLastProcessedEventId = 0L
+    remotePortalSessionKey = ""
+    clearRemotePortalCursor()
     val portalModeName = if (feature == RemotePortalFeature.EVIL_TWIN) "evil_twin" else "portal"
     _portalMode.value = portalModeName
     _portalSsid.value = cleanSsid
@@ -884,8 +1186,47 @@ internal fun MainViewModel.startRemotePortalImpl(
     }
     _portalHandshake.value = EapolHandshake()
     _portalWpaHandshake.value = WpaHandshake()
+    val cleanHandshakeId = handshakeId.trim()
     scope.launch {
         try {
+            if (feature == RemotePortalFeature.EVIL_TWIN && cleanHandshakeId.isNotBlank()) {
+                val remoteArtifact = _remoteHandshakeArtifact.value?.takeIf {
+                    it.handshakeId == cleanHandshakeId &&
+                        it.bssid.equals(cleanBssid, ignoreCase = true) &&
+                        File(it.localPath).isFile
+                }
+                val localEntry = autoHandshake.captures.value.firstOrNull {
+                    it.bssid.equals(cleanBssid, ignoreCase = true) && File(it.pcapPath).isFile
+                }
+                val artifactPath = remoteArtifact?.localPath ?: localEntry?.pcapPath
+                if (artifactPath.isNullOrBlank()) {
+                    _toastMessage.value =
+                        "The selected handshake artifact is no longer available. Capture or download it again."
+                    return@launch
+                }
+                val artifactFile = File(artifactPath)
+                if (!artifactFile.isFile) {
+                    _toastMessage.value = "The attached handshake PCAP file is missing."
+                    return@launch
+                }
+                val attachedAnalysis = analyzeRemoteHandshakePcap(artifactFile)
+                val attachedComplete = attachedAnalysis?.completeHandshake
+                if (attachedComplete == null) {
+                    _toastMessage.value =
+                        "The attached handshake PCAP could not be parsed as a complete WPA handshake."
+                    appendRemotePortalLogImpl(
+                        "${feature.label}: attached handshake $cleanHandshakeId could not be parsed.",
+                    )
+                    return@launch
+                }
+                _portalHandshake.value =
+                    attachedAnalysis.eapolHandshake ?: EapolHandshake()
+                _portalWpaHandshake.value = attachedComplete
+                remoteCapturePcapFile = artifactFile
+                appendRemotePortalLogImpl(
+                    "${feature.label}: attached handshake $cleanHandshakeId.",
+                )
+            }
             val hasSelectedHtml = _remoteHtmlSelectedUri.value != null ||
                 _remoteHtmlTemplateId.value != null
             if (!hasSelectedHtml) {
@@ -914,8 +1255,8 @@ internal fun MainViewModel.startRemotePortalImpl(
                     .append(idleKickSeconds.coerceIn(0, 600))
                 append("&show_notice=").append(if (showNotice) "true" else "false")
                 append("&dns_hijack=").append(if (dnsHijack) "true" else "false")
+                append("&mode=").append(queryEncode(feature.apiMode))
                 if (cleanBssid.isNotBlank()) append("&bssid=").append(queryEncode(cleanBssid))
-                val cleanHandshakeId = handshakeId.trim()
                 if (cleanHandshakeId.isNotBlank()) {
                     append("&handshake_id=").append(queryEncode(cleanHandshakeId))
                 }
@@ -928,6 +1269,7 @@ internal fun MainViewModel.startRemotePortalImpl(
             )
             if (response?.code in 200..299) {
                 remotePortalSessionActive = true
+                _remotePortalActiveFeature.value = feature
                 _remotePortalStatus.update {
                     it.copy(
                         reachable = true,
@@ -940,8 +1282,7 @@ internal fun MainViewModel.startRemotePortalImpl(
                 }
                 if (feature == RemotePortalFeature.EVIL_TWIN) {
                     remoteHandshakeDownloadedToken = ""
-                    remoteCapturePcapFile = null
-                    _evilTwinCapturePath.value = null
+                    _evilTwinCapturePath.value = remoteCapturePcapFile?.absolutePath
                     activePortalTargetBssid = cleanBssid
                 }
                 synchronized(credentialLock) {
@@ -957,7 +1298,7 @@ internal fun MainViewModel.startRemotePortalImpl(
                         channel = channel.coerceIn(1, 13),
                         startedAt = timestampNow(),
                         endedAt = null,
-                        pcapPath = null,
+                        pcapPath = remoteCapturePcapFile?.absolutePath,
                         credentials = emptyList(),
                     )
                 }
@@ -1026,6 +1367,24 @@ internal fun MainViewModel.stopRemotePortalImpl(feature: RemotePortalFeature) {
                     // to run before closing the credential session.
                     delay(5_000)
                     finishActiveCredentialSession()
+                    finishRemoteEvilTwinCaptureImpl()
+                    if (_remotePortalActiveFeature.value == feature) {
+                        _remotePortalActiveFeature.value = null
+                    }
+                    // Remote portal/Evil Twin events belong to the active
+                    // feature only. Never leave one feature's live log visible
+                    // when the other feature is opened or after a stop.
+                    _remotePortalEvents.value = emptyList()
+                    _remotePortalSubmissions.value = emptyList()
+                    remotePortalLastProcessedSubmissionId = 0L
+                    remotePortalLastProcessedEventId = 0L
+                    remotePortalSessionKey = ""
+                    clearRemotePortalCursor()
+                    // Preserve captured credentials/results after a stop so the
+                    // operator can still review them. The next start clears
+                    // these lists before the new session begins.
+                    _portalVisitors.value = emptyList()
+                    _evilTwinVisitors.value = emptyList()
                 }
             } else if (response != null) {
                 val error = remotePortalError(response.body, "Remote stop failed (HTTP ${response.code}).")
@@ -1178,19 +1537,23 @@ internal fun MainViewModel.startRemoteWifiScanImpl() {
                 }
                 return@launch
             }
+            var consecutiveMisses = 0
             repeat(15) {
                 delay(1_000)
                 val loaded = loadRemoteScanResults(connection)
                 if (loaded == null) {
+                    consecutiveMisses += 1
+                    if (consecutiveMisses < 3) return@repeat
                     _remoteWifiScan.update {
                         it.copy(
                             scanning = false,
-                            error = "Lost Remote API connection during scan.",
+                            error = "Lost Remote API connection during scan after 3 retries.",
                             updatedAtMs = System.currentTimeMillis(),
                         )
                     }
                     return@launch
                 }
+                consecutiveMisses = 0
                 _remoteWifiScan.value = loaded
                 if (!loaded.scanning) return@launch
             }
@@ -1216,12 +1579,17 @@ internal fun MainViewModel.refreshRemoteWifiScanImpl() {
     _remoteWifiScanBusy.value = true
     scope.launch {
         try {
-            val loaded = loadRemoteScanResults(connection)
+            var loaded: RemoteWifiScanState? = null
+            for (attempt in 0 until 4) {
+                loaded = loadRemoteScanResults(connection)
+                if (loaded != null) break
+                if (attempt < 3) delay(750L * (attempt + 1))
+            }
             if (loaded == null) {
                 _remoteWifiScan.update {
                     it.copy(
                         scanning = false,
-                        error = "Could not load remote scan results.",
+                        error = "Could not load remote scan results after 4 attempts.",
                         updatedAtMs = System.currentTimeMillis(),
                     )
                 }
@@ -1383,4 +1751,9 @@ private suspend fun MainViewModel.uploadRemoteHtmlTemplateSuspend(
         renderedFile?.delete()
         _remoteHtmlTemplateUploading.value = false
     }
+}
+
+
+internal fun MainViewModel.clearRemoteWifiScanImpl() {
+    _remoteWifiScan.value = RemoteWifiScanState()
 }

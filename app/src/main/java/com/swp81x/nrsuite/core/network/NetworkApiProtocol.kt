@@ -38,6 +38,13 @@ fun networkApiStopUrl(baseUrl: String): String? {
     return base + NETWORK_API_STOP_PATH
 }
 
+fun networkApiRebootUrl(baseUrl: String): String? {
+    val base = normalizeNetworkApiBaseUrl(baseUrl)
+    if (base.isBlank()) return null
+    if (!base.startsWith("http://") && !base.startsWith("https://")) return null
+    return base + "/api/v1/device/reboot"
+}
+
 fun validateNetworkApiStatusPayload(
     json: JSONObject,
     expectedDeviceId: String,
