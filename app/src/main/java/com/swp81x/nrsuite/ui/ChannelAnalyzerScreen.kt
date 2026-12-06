@@ -1,10 +1,10 @@
 package com.swp81x.nrsuite.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -248,7 +248,6 @@ fun ChannelAnalyzerScreen(
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(containerColor = NrSurface),
-                            border = BorderStroke(0.5.dp, NrOutline),
                             shape = RoundedCornerShape(12.dp),
                         ) {
                             Row(
@@ -434,11 +433,6 @@ private fun ChannelSpectrumChart(
                         fontWeight = FontWeight.SemiBold,
                         color = NrOnSurface,
                     )
-                    Text(
-                        text = "Overlapping AP signal profiles by channel. Tap a channel to inspect it.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NrOnSurfaceVariant,
-                    )
                 }
                 TextButton(
                     onClick = { zoom = (zoom - 0.25f).coerceAtLeast(0.75f) },
@@ -473,6 +467,11 @@ private fun ChannelSpectrumChart(
                         modifier = Modifier
                             .width(chartWidth)
                             .height(200.dp)
+                            .pointerInput(Unit) {
+                                detectTransformGestures { _, _, zoomChange, _ ->
+                                    zoom = (zoom * zoomChange).coerceIn(0.75f, 4f)
+                                }
+                            }
                             .pointerInput(channels) {
                                 detectTapGestures { offset ->
                                     val leftPadding = 18.dp.toPx()

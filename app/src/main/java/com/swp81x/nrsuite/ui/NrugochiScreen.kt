@@ -48,8 +48,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -121,7 +123,8 @@ fun NrugochiScreen(
     onResetStats: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var selectedTab by remember { mutableStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var seenCaptureCount by rememberSaveable { mutableIntStateOf(captures.size) }
     var configExpanded by remember { mutableStateOf(true) }
 
     var allChannels by remember { mutableStateOf(true) }
@@ -160,6 +163,11 @@ fun NrugochiScreen(
 
 
     val stopping = state.running && state.phase == AutoHandshakePhase.STOPPING
+    val unreadCaptures = (captures.size - seenCaptureCount).coerceAtLeast(0)
+
+    LaunchedEffect(selectedTab, captures.size) {
+        if (selectedTab == 1) seenCaptureCount = captures.size
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
@@ -169,11 +177,34 @@ fun NrugochiScreen(
             item { NrugochiBodyCard(state) }
             item { Spacer(Modifier.height(8.dp)) }
             item {
-                RoundedTabRow(
-                    selectedIndex = selectedTab,
-                    tabs = listOf("NRuGochi", "Captured"),
-                    onSelect = { selectedTab = it },
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("NRuGochi", "Captured").forEachIndexed { index, label ->
+                        Box {
+                            NrFilterChip(
+                                selected = selectedTab == index,
+                                onClick = {
+                                    selectedTab = index
+                                    if (index == 1) seenCaptureCount = captures.size
+                                },
+                                label = label,
+                            )
+                            if (index == 1 && unreadCaptures > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .background(StatusRed, RoundedCornerShape(50))
+                                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                                ) {
+                                    Text(
+                                        text = unreadCaptures.coerceAtMost(99).toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onError,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
             if (selectedTab == 0) {
                 item { Spacer(Modifier.height(8.dp)) }
@@ -222,7 +253,7 @@ fun NrugochiScreen(
                     }
                     item { Spacer(Modifier.height(10.dp)) }
                 }
-                item { NrugochiTargetsCard(state) }
+                item { NrugochiTargetsCard(state, captures.size) }
                 item { Spacer(Modifier.height(10.dp)) }
                 item { NrugochiLiveCard(state) }
                 item { Spacer(Modifier.height(10.dp)) }
@@ -369,14 +400,6 @@ private fun NrugochiBodyCard(state: AutoHandshakeUiState) {
                 NrugochiStat("CH", state.currentChannel?.toString() ?: "--", Modifier.weight(1f))
                 NrugochiStat("TODAY", state.stats.todayCaptures.toString(), Modifier.weight(1f))
                 NrugochiStat("TOTAL", state.stats.totalCaptures.toString(), Modifier.weight(1f))
-            }
-            if (!state.stats.lastBssid.isNullOrBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Last: ${state.stats.lastBssid}  ${state.stats.lastCapturedAt.orEmpty()}",
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = NrOnSurfaceVariant,
-                )
             }
         }
     }
@@ -690,7 +713,8 @@ private fun NrugochiPwnModeCard(
                             OutlinedTextField(
                                 value = newPassword,
                                 onValueChange = { newPassword = it },
-                                label = { Text("WPA/WPA2 password (8-63 chars)") },
+                                label = { Text("Password") },
+                                placeholder = { Text("8–63 characters") },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f),
                             )
@@ -701,6 +725,8 @@ private fun NrugochiPwnModeCard(
                                     newPassword = ""
                                 },
                                 enabled = pwnMode.passwords.size < PwnModeStore.MAX_PASSWORDS,
+                                modifier = Modifier.height(52.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp),
                             ) {
                                 Text("Add")
                             }
@@ -953,66 +979,78 @@ private fun NrugochiCapturedTab(
 }
 
 @Composable
-private fun NrugochiTargetsCard(state: AutoHandshakeUiState) {
+private fun NrugochiTargetsCard(
+    state: AutoHandshakeUiState,
+    capturedCount: Int,
+) {
     val visibleTargets = remember(state.targets) {
         state.targets.filter { it.status != AutoHandshakeTargetStatus.UNSUPPORTED }
     }
+    var expanded by rememberSaveable { mutableStateOf(false) }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = NrSurface),
         shape = RoundedCornerShape(12.dp),
     ) {
-        Column(Modifier.padding(14.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Recon targets",
+                    text = "Recon summary",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
                 if (visibleTargets.isNotEmpty()) {
+                    TextButton(onClick = { expanded = !expanded }) {
+                        Text(if (expanded) "Hide targets" else "View targets")
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
                     Text(
-                        text = visibleTargets.size.toString(),
+                        text = "Nearby APs",
                         style = MaterialTheme.typography.labelSmall,
                         color = NrOnSurfaceVariant,
-                        modifier = Modifier
-                            .background(NrSurfaceVariant, RoundedCornerShape(50))
-                            .border(0.5.dp, NrOutline, RoundedCornerShape(50))
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                    Text(
+                        text = visibleTargets.size.toString(),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "Handshakes captured",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                    Text(
+                        text = capturedCount.toString(),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
                     )
                 }
             }
-            Spacer(Modifier.height(6.dp))
-            if (visibleTargets.isEmpty()) {
-                Text(
-                    text = if (state.targets.isEmpty()) {
-                        "Waiting for the first scan. Channels are ranked by AP density, then APs by RSSI."
-                    } else {
-                        "No supported WPA2-PSK targets are currently in range."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NrOnSurfaceVariant,
-                )
-            } else {
+            if (expanded && visibleTargets.isNotEmpty()) {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 260.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(
-                        items = visibleTargets,
-                        key = { it.bssidKey },
-                    ) { target ->
+                    items(visibleTargets, key = { it.bssidKey }) { target ->
                         NrugochiTargetRow(target)
                     }
                 }
                 if (state.targets.size > visibleTargets.size) {
-                    Spacer(Modifier.height(6.dp))
                     Text(
                         text = "${state.targets.size - visibleTargets.size} unsupported target(s) hidden.",
                         style = MaterialTheme.typography.labelSmall,

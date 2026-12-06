@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.PlayArrow
@@ -28,6 +29,8 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -171,7 +174,12 @@ fun BeaconScreen(
                     ssidCount = parsedSsids.size,
                     ssids = parsedSsids.take(4),
                     selectedListName = selectedListName,
+                    savedListNames = sortedListNames,
                     validationError = ssidValidationError,
+                    onSelectList = { name ->
+                        ssidsText = savedLists[name].orEmpty().joinToString("\n")
+                        selectedListName = name
+                    },
                     onEdit = { selectedTab = 1 },
                 )
 
@@ -536,32 +544,67 @@ private fun CurrentSsidsCard(
     ssidCount: Int,
     ssids: List<String>,
     selectedListName: String?,
+    savedListNames: List<String>,
     validationError: String?,
+    onSelectList: (String) -> Unit,
     onEdit: () -> Unit,
 ) {
+    var listMenuExpanded by remember { mutableStateOf(false) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = NrSurface),
         shape = RoundedCornerShape(12.dp),
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = selectedListName ?: "Current SSIDs",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "$ssidCount/32 SSIDs",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                        color = if (validationError != null) StatusAmber else NrOnSurfaceVariant,
-                    )
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Beacon list",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(Modifier.weight(1f)) {
+                    OutlinedButton(
+                        onClick = { listMenuExpanded = true },
+                        enabled = savedListNames.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = selectedListName ?: "Choose saved list",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            imageVector = Icons.Default.ArrowDropDown,
+                            contentDescription = "Choose beacon list",
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = listMenuExpanded,
+                        onDismissRequest = { listMenuExpanded = false },
+                    ) {
+                        savedListNames.forEach { name ->
+                            DropdownMenuItem(
+                                text = { Text(name) },
+                                onClick = {
+                                    onSelectList(name)
+                                    listMenuExpanded = false
+                                },
+                            )
+                        }
+                    }
                 }
-                OutlinedButton(onClick = onEdit) { Text("Edit") }
+                OutlinedButton(onClick = onEdit) { Text("Manage") }
             }
+            Text(
+                text = "$ssidCount/32 SSIDs",
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                color = if (validationError != null) StatusAmber else NrOnSurfaceVariant,
+            )
             if (ssids.isEmpty()) {
                 Text(
                     text = "No SSIDs configured.",
