@@ -79,11 +79,6 @@ fun SensorConfigScreen(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Text(
-                    text = "Hardware settings shared by sensor modules.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NrOnSurfaceVariant,
-                )
             }
             OutlinedButton(
                 onClick = onRefresh,

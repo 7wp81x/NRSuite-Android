@@ -305,11 +305,6 @@ private fun BleProfileTargetCard(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
-            Text(
-                text = "Scan for nearby BLE devices, stop, then choose one to profile.",
-                style = MaterialTheme.typography.bodySmall,
-                color = NrOnSurfaceVariant,
-            )
             Spacer(Modifier.height(8.dp))
 
             OutlinedButton(

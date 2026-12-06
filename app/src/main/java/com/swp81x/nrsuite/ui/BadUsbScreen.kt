@@ -411,11 +411,6 @@ private fun ConfigZone(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Text(
-                        text = "Native USB HID DuckyScript",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NrOnSurfaceVariant,
-                    )
                 }
                 IconButton(onClick = onToggle) {
                     Icon(

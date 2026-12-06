@@ -103,12 +103,6 @@ internal fun Pcap22000Screen(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Merge classic PCAP captures into one Hashcat .22000 file. " +
-                        "Duplicate exchanges are removed automatically and the best handshake is kept.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NrOnSurfaceVariant,
-                )
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onAddPcaps, enabled = !state.analyzing) {

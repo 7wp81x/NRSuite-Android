@@ -264,11 +264,6 @@ private fun HiddenApConfigCard(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Text(
-                        text = "Passive hidden AP detection",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NrOnSurfaceVariant,
-                    )
                 }
                 IconButton(onClick = onToggle) {
                     Icon(

@@ -429,11 +429,6 @@ private fun Ld2450ConfigZone(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Text(
-                        text = "Display, heartbeat, and alert options",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NrOnSurfaceVariant,
-                    )
                 }
                 IconButton(onClick = onToggle) {
                     Icon(

@@ -149,15 +149,17 @@ fun HandshakeCaptureScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                             )
-                            Text(
-                                text = if (sniffing) {
-                                    if (complete) "Handshake complete" else "Listening for target handshake"
-                                } else {
-                                    "Passive or deauth-assisted target capture"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NrOnSurfaceVariant,
-                            )
+                            if (sniffing) {
+                                Text(
+                                    text = if (complete) {
+                                        "Handshake complete"
+                                    } else {
+                                        "Listening for target handshake"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = NrOnSurfaceVariant,
+                                )
+                            }
                         }
                         IconButton(onClick = { configExpanded = !configExpanded }) {
                             Icon(

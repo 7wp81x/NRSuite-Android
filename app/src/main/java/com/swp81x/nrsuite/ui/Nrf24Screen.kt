@@ -320,11 +320,6 @@ private fun SpectrumBarCard(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Text(
-                        text = "RPD + carrier activity · 126 nRF24 channels",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NrOnSurfaceVariant,
-                    )
                 }
                 Text(
                     text = when {

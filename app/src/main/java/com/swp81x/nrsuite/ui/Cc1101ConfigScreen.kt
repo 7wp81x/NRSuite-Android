@@ -113,11 +113,6 @@ fun Cc1101ConfigScreen(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Text(
-                    text = "433 MHz Sub-GHz radio on the shared external header.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NrOnSurfaceVariant,
-                )
             }
             OutlinedButton(onClick = onRefresh, enabled = connected && featureSupported && !busy) {
                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))

@@ -531,11 +531,6 @@ private fun NrugochiConfigCard(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text("Skip already captured MACs", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            text = "If a BSSID already has HS_*.pcap, skip it automatically.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = NrOnSurfaceVariant,
-                        )
                     }
                     Switch(
                         checked = skipCapturedMacs,
@@ -560,12 +555,6 @@ private fun NrugochiConfigCard(
                         value = deauthFramesPerAp,
                         enabled = fieldsEnabled,
                         onValueChange = onDeauthFramesChange,
-                    )
-                    Text(
-                        text = "Frames sent to each eligible AP on every channel pass. " +
-                            "The default is 8; a single frame is often ignored, especially on 5 GHz.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NrOnSurfaceVariant,
                     )
                     Spacer(Modifier.height(6.dp))
                     NumberField(

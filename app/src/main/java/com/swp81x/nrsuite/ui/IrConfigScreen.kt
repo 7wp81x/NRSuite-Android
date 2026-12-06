@@ -136,11 +136,6 @@ fun IrConfigScreen(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Auto uses ESP32 IR when firmware support is available, otherwise Phone IR.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NrOnSurfaceVariant,
-                )
                 Spacer(Modifier.height(10.dp))
                 Box {
                     OutlinedButton(

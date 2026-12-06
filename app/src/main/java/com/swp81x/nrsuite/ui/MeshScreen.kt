@@ -822,11 +822,6 @@ private fun MeshNetworkTab(
                 fontWeight = FontWeight.SemiBold,
                 color = NrOnSurface,
             )
-            Text(
-                text = "Role and activation are managed by app control and master election.",
-                style = MaterialTheme.typography.bodySmall,
-                color = NrOnSurfaceVariant,
-            )
             Spacer(Modifier.height(4.dp))
             Text(
                 text = "Mesh channel",

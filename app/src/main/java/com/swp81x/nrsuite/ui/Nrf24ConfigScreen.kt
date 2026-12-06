@@ -162,11 +162,6 @@ fun Nrf24ConfigScreen(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Text(
-                    text = "External radio and GPIO profile.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NrOnSurfaceVariant,
-                )
             }
             OutlinedButton(
                 onClick = onRefresh,
