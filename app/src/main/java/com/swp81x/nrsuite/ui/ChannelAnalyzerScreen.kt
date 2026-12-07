@@ -204,7 +204,7 @@ fun ChannelAnalyzerScreen(
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
-                                text = "Channel Analyzer",
+                                text = "WiFi Signal Graph",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = NrOnSurface,
@@ -504,16 +504,38 @@ private fun ChannelSpectrumChart(
     onSelectChannel: (Int) -> Unit,
     onSelectAp: (AnalyzerAp) -> Unit,
 ) {
-    val channels = remember(bandFilter) {
+    val observed5GChannels = remember(aps) {
+        aps.asSequence()
+            .map { it.channel }
+            .filter { it in WIFI_5G_CHANNELS }
+            .distinct()
+            .sorted()
+            .toList()
+    }
+    val channels = remember(bandFilter, observed5GChannels) {
         when (bandFilter) {
             1 -> (1..13).toList()
-            2 -> WIFI_5G_CHANNELS
-            else -> (1..13).toList() + WIFI_5G_CHANNELS
+            2 -> observed5GChannels
+            else -> (1..13).toList() + observed5GChannels
         }
     }
+    if (channels.isEmpty()) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = NrSurface),
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Text(
+                text = "No 5 GHz APs found in the latest scan.",
+                style = MaterialTheme.typography.bodySmall,
+                color = NrOnSurfaceVariant,
+                modifier = Modifier.padding(14.dp),
+            )
+        }
+        return
+    }
     var zoom by rememberSaveable { mutableFloatStateOf(1f) }
-    val scrollState = rememberScrollState()
-    val scope = rememberCoroutineScope()
+    var scrollX by rememberSaveable { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val primary = MaterialTheme.colorScheme.primary
     val gridColor = NrOutline.copy(alpha = 0.45f)
@@ -526,43 +548,44 @@ private fun ChannelSpectrumChart(
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val viewportWidthPx = with(density) { maxWidth.toPx() }
         val baseWidthPx = with(density) { baseWidthDp.toPx() }
-        val fitZoom = (viewportWidthPx / baseWidthPx).coerceIn(0.10f, 1f)
-        val minZoom = fitZoom
-        val chartWidthDp = maxOf(maxWidth, baseWidthDp * zoom)
-        val chartWidthPx = with(density) { chartWidthDp.toPx() }
-        val maxScroll = (chartWidthPx - viewportWidthPx).roundToInt().coerceAtLeast(0)
+        val minZoom = 0.25f
+        fun widthPxForZoom(value: Float): Float = baseWidthPx * value
 
-        fun zoomAtChartX(newZoom: Float, focusChartX: Float) {
+        fun maxScrollForZoom(value: Float): Int =
+            (widthPxForZoom(value) - viewportWidthPx).roundToInt().coerceAtLeast(0)
+
+        fun applyTransform(newZoom: Float, centroidX: Float, panX: Float) {
             val clamped = newZoom.coerceIn(minZoom, 4f)
-            if (clamped == zoom) return
             val oldZoom = zoom
-            val focusViewportX = focusChartX - scrollState.value
-            val newWidthPx = maxOf(viewportWidthPx, baseWidthPx * clamped)
-            val targetScroll = (focusChartX * (clamped / oldZoom) - focusViewportX)
-                .roundToInt()
-                .coerceIn(0, (newWidthPx - viewportWidthPx).roundToInt().coerceAtLeast(0))
+            val focusViewportX = centroidX - scrollX
+            val zoomedScroll = centroidX * (clamped / oldZoom) - focusViewportX
+            val target = (zoomedScroll - panX).roundToInt()
             zoom = clamped
-            scope.launch { scrollState.scrollTo(targetScroll) }
+            scrollX = target.coerceIn(0, maxScrollForZoom(clamped))
         }
 
         fun zoomToSelectedOrCenter(newZoom: Float) {
             val clamped = newZoom.coerceIn(minZoom, 4f)
             val index = selectedIndex
             if (index != null && channels.size > 1) {
-                val newWidthPx = maxOf(viewportWidthPx, baseWidthPx * clamped)
+                val newWidthPx = widthPxForZoom(clamped)
                 val sidePadding = with(density) { 18.dp.toPx() }
                 val fraction = index / (channels.size - 1f)
                 val selectedX = sidePadding + fraction * (newWidthPx - sidePadding * 2f)
-                val targetScroll = (selectedX - viewportWidthPx / 2f)
-                    .roundToInt()
-                    .coerceIn(0, (newWidthPx - viewportWidthPx).roundToInt().coerceAtLeast(0))
                 zoom = clamped
-                scope.launch { scrollState.scrollTo(targetScroll) }
+                scrollX = (selectedX - viewportWidthPx / 2f)
+                    .roundToInt()
+                    .coerceIn(0, maxScrollForZoom(clamped))
             } else {
-                zoomAtChartX(clamped, scrollState.value + viewportWidthPx / 2f)
+                val focusChartX = scrollX + viewportWidthPx / 2f
+                val focusViewportX = viewportWidthPx / 2f
+                val target = focusChartX * (clamped / zoom) - focusViewportX
+                zoom = clamped
+                scrollX = target.roundToInt().coerceIn(0, maxScrollForZoom(clamped))
             }
         }
 
+        val chartWidthDp = baseWidthDp * zoom
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = NrSurface),
@@ -593,13 +616,6 @@ private fun ChannelSpectrumChart(
                         onClick = { zoomToSelectedOrCenter(zoom + 0.25f) },
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
                     ) { Text("+") }
-                    TextButton(
-                        onClick = {
-                            zoom = fitZoom
-                            scope.launch { scrollState.scrollTo(0) }
-                        },
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
-                    ) { Text("Fit") }
                 }
                 Text(
                     text = "Each color represents an AP · drag to pan · pinch to zoom · tap to select.",
@@ -616,18 +632,14 @@ private fun ChannelSpectrumChart(
                         modifier = Modifier
                             .width(chartWidthDp)
                             .height(200.dp)
-                            .offset { IntOffset(-scrollState.value, 0) }
+                            .offset { IntOffset(-scrollX, 0) }
                             .pointerInput(Unit) {
                                 detectTransformGestures { centroid, pan, zoomChange, _ ->
-                                    if (pan.x != 0f) {
-                                        val target = (scrollState.value - pan.x)
-                                            .roundToInt()
-                                            .coerceIn(0, maxScroll)
-                                        scope.launch { scrollState.scrollTo(target) }
-                                    }
-                                    if (zoomChange != 1f) {
-                                        zoomAtChartX(zoom * zoomChange, centroid.x)
-                                    }
+                                    applyTransform(
+                                        newZoom = zoom * zoomChange,
+                                        centroidX = centroid.x,
+                                        panX = pan.x,
+                                    )
                                 }
                             }
                             .pointerInput(channels, aps) {

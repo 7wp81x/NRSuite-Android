@@ -335,7 +335,7 @@ internal val modules = listOf(
     ModuleCardSpec(
         id = "channel_analyzer",
         title = "WiFi Signal Graph",
-        description = "Visualize AP density, signal overlap, and security/WPS distribution across Wi-Fi channels.",
+        description = "Channel graph and nearby AP overview.",
         icon = Icons.Default.BarChart,
         category = "WiFi Recon",
         radio = "2.4 / 5 GHz",
