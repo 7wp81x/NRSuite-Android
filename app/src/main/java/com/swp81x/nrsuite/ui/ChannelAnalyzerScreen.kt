@@ -40,6 +40,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,8 +59,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.roundToInt
+import com.swp81x.nrsuite.core.wifi.WIFI_5G_CHANNELS
 import com.swp81x.nrsuite.core.wifi.bandForWifiChannel
 import com.swp81x.nrsuite.ui.components.NetworkTargetRow
 import com.swp81x.nrsuite.ui.components.NrFilterChip
@@ -85,6 +89,16 @@ private data class AnalyzerAp(
     val ouiBlacklisted: Boolean,
 )
 
+private val AnalyzerApPalette = listOf(
+    Color(0xFF4FC3F7), Color(0xFF81C784), Color(0xFFFFB74D),
+    Color(0xFFBA68C8), Color(0xFF4DB6AC), Color(0xFFFF8A65),
+    Color(0xFF7986CB), Color(0xFFDCE775), Color(0xFFF06292),
+    Color(0xFF64B5F6), Color(0xFFA1887F), Color(0xFF90A4AE),
+)
+
+private fun analyzerApColor(bssid: String): Color =
+    AnalyzerApPalette[(bssid.hashCode() and 0x7fffffff) % AnalyzerApPalette.size]
+
 private data class ChannelStat(
     val channel: Int,
     val accessPoints: Int,
@@ -103,6 +117,8 @@ fun ChannelAnalyzerScreen(
 ) {
     var bandFilter by rememberSaveable { mutableIntStateOf(0) }
     var selectedChannel by rememberSaveable { mutableStateOf<Int?>(null) }
+    var selectedBssid by rememberSaveable { mutableStateOf<String?>(null) }
+    var showSelectedOnly by rememberSaveable { mutableStateOf(false) }
 
     val aps = remember(networks) {
         networks.mapNotNull { network ->
@@ -151,6 +167,12 @@ fun ChannelAnalyzerScreen(
     val stats2g = stats.filter { it.channel <= 14 }
     val stats5g = stats.filter { it.channel > 14 }
     val selectedStat = stats.firstOrNull { it.channel == selectedChannel }
+    val selectedAp = aps.firstOrNull { it.bssid == selectedBssid }
+    val displayedAps = if (showSelectedOnly) {
+        filteredAps.filter { it.channel == selectedChannel }
+    } else {
+        filteredAps
+    }
     val maxAps = stats.maxOfOrNull { it.accessPoints }?.coerceAtLeast(1) ?: 1
     val strongestRssi = aps.maxOfOrNull { it.rssi }
 
@@ -240,11 +262,50 @@ fun ChannelAnalyzerScreen(
                 }
                 else -> {
                     ChannelSpectrumChart(
-                        aps = aps,
+                        aps = filteredAps,
+                        bandFilter = bandFilter,
                         selectedChannel = selectedChannel,
-                        onSelectChannel = { selectedChannel = it },
+                        selectedBssid = selectedBssid,
+                        onSelectChannel = { channel ->
+                            selectedChannel = channel
+                            selectedBssid = null
+                        },
+                        onSelectAp = { ap ->
+                            selectedChannel = ap.channel
+                            selectedBssid = ap.bssid
+                        },
                     )
-                    selectedStat?.let { stat ->
+                    selectedAp?.let { ap ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = NrSurface),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(10.dp)
+                                        .background(analyzerApColor(ap.bssid), RoundedCornerShape(50)),
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = ap.ssid,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = "${ap.bssid} · ch ${ap.channel} · ${ap.rssi} dBm · ${ap.security}",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                        color = NrOnSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    } ?: selectedStat?.let { stat ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(containerColor = NrSurface),
@@ -292,32 +353,56 @@ fun ChannelAnalyzerScreen(
                                     color = NrOnSurface,
                                 )
                                 Text(
-                                    text = "${filteredAps.size}/${aps.size}",
+                                    text = "${displayedAps.size}/${aps.size}",
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                                     color = NrOnSurfaceVariant,
                                 )
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                                 NrFilterChip(
-                                    selected = bandFilter == 0,
-                                    onClick = { bandFilter = 0 },
+                                    selected = !showSelectedOnly && bandFilter == 0,
+                                    onClick = {
+                                        showSelectedOnly = false
+                                        bandFilter = 0
+                                    },
                                     label = "All",
                                 )
                                 NrFilterChip(
-                                    selected = bandFilter == 1,
-                                    onClick = { bandFilter = 1 },
+                                    selected = showSelectedOnly,
+                                    onClick = { showSelectedOnly = true },
+                                    label = "Selected",
+                                    enabled = selectedChannel != null,
+                                )
+                                NrFilterChip(
+                                    selected = !showSelectedOnly && bandFilter == 1,
+                                    onClick = {
+                                        showSelectedOnly = false
+                                        bandFilter = 1
+                                    },
                                     label = "2.4 GHz",
                                 )
                                 NrFilterChip(
-                                    selected = bandFilter == 2,
-                                    onClick = { bandFilter = 2 },
+                                    selected = !showSelectedOnly && bandFilter == 2,
+                                    onClick = {
+                                        showSelectedOnly = false
+                                        bandFilter = 2
+                                    },
                                     label = "5 GHz",
                                     enabled = stats5g.isNotEmpty(),
                                 )
                             }
-                            if (filteredAps.isEmpty()) {
+                            if (displayedAps.isEmpty()) {
                                 Text(
-                                    text = "No APs match this band filter.",
+                                    text = if (showSelectedOnly) {
+                                        "No APs on the selected channel."
+                                    } else {
+                                        "No APs match this band filter."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = NrOnSurfaceVariant,
                                 )
@@ -328,7 +413,7 @@ fun ChannelAnalyzerScreen(
                                         .heightIn(max = 320.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    items(filteredAps, key = { it.bssid }) { ap ->
+                                    items(displayedAps, key = { it.bssid }) { ap ->
                                         NetworkTargetRow(
                                             ssid = ap.ssid,
                                             bssid = ap.bssid,
@@ -339,9 +424,14 @@ fun ChannelAnalyzerScreen(
                                             vendor = ap.vendor,
                                             ouiWhitelisted = ap.ouiWhitelisted,
                                             ouiBlacklisted = ap.ouiBlacklisted,
-                                            selected = selectedChannel == ap.channel,
-                                            showSelectionIndicator = false,
-                                            onClick = { selectedChannel = ap.channel },
+                                            selected = selectedBssid == ap.bssid,
+                                            showSelectionIndicator = true,
+                                            onClick = {
+                                                selectedChannel = ap.channel
+                                                selectedBssid = ap.bssid
+                                                showSelectedOnly = true
+                                            },
+                                            accentColor = analyzerApColor(ap.bssid),
                                         )
                                     }
                                 }
@@ -404,15 +494,23 @@ private fun SummaryMetric(
 @Composable
 private fun ChannelSpectrumChart(
     aps: List<AnalyzerAp>,
+    bandFilter: Int,
     selectedChannel: Int?,
+    selectedBssid: String?,
     onSelectChannel: (Int) -> Unit,
+    onSelectAp: (AnalyzerAp) -> Unit,
 ) {
-    val channels = remember(aps) { aps.map { it.channel }.distinct().sorted() }
-    if (channels.isEmpty()) return
+    val channels = remember(bandFilter) {
+        when (bandFilter) {
+            1 -> (1..13).toList()
+            2 -> WIFI_5G_CHANNELS
+            else -> (1..13).toList() + WIFI_5G_CHANNELS
+        }
+    }
     var zoom by rememberSaveable { mutableFloatStateOf(1f) }
     val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
     val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
     val gridColor = NrOutline.copy(alpha = 0.45f)
     val channelLabelColor = NrOnSurfaceVariant.toArgb()
 
@@ -448,10 +546,11 @@ private fun ChannelSpectrumChart(
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
                 ) { Text("+") }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SpectrumLegendDot(color = primary, label = "2.4 GHz")
-                SpectrumLegendDot(color = secondary, label = "5 GHz")
-            }
+            Text(
+                text = "Each color represents an AP · tap a profile or row to select it.",
+                style = MaterialTheme.typography.labelSmall,
+                color = NrOnSurfaceVariant,
+            )
 
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val chartWidth = maxOf(
@@ -468,11 +567,20 @@ private fun ChannelSpectrumChart(
                             .width(chartWidth)
                             .height(200.dp)
                             .pointerInput(Unit) {
-                                detectTransformGestures { _, _, zoomChange, _ ->
-                                    zoom = (zoom * zoomChange).coerceIn(0.75f, 4f)
+                                detectTransformGestures { centroid, _, zoomChange, _ ->
+                                    val oldZoom = zoom
+                                    val newZoom = (zoom * zoomChange).coerceIn(0.75f, 4f)
+                                    if (newZoom != oldZoom) {
+                                        val focusX = scrollState.value + centroid.x
+                                        val targetScroll = (focusX * (newZoom / oldZoom) - centroid.x)
+                                            .roundToInt()
+                                            .coerceAtLeast(0)
+                                        zoom = newZoom
+                                        scope.launch { scrollState.scrollTo(targetScroll) }
+                                    }
                                 }
                             }
-                            .pointerInput(channels) {
+                            .pointerInput(channels, aps) {
                                 detectTapGestures { offset ->
                                     val leftPadding = 18.dp.toPx()
                                     val rightPadding = 18.dp.toPx()
@@ -489,7 +597,21 @@ private fun ChannelSpectrumChart(
                                             .roundToInt()
                                             .coerceIn(channels.indices)
                                     }
-                                    onSelectChannel(channels[index])
+                                    val channel = channels[index]
+                                    val top = 12.dp.toPx()
+                                    val bottom = size.height - 30.dp.toPx()
+                                    val plotHeight = bottom - top
+                                    val candidates = aps.filter { it.channel == channel }
+                                    val nearestAp = candidates.minByOrNull { ap ->
+                                        val amplitude = ((ap.rssi + 100f) / 68f).coerceIn(0.16f, 1f)
+                                        val peakY = bottom - amplitude * plotHeight
+                                        abs(peakY - offset.y)
+                                    }
+                                    if (nearestAp != null) {
+                                        onSelectAp(nearestAp)
+                                    } else {
+                                        onSelectChannel(channel)
+                                    }
                                 }
                             },
                     ) {
@@ -519,12 +641,11 @@ private fun ChannelSpectrumChart(
 
                         if (selectedIndex != null) {
                             val x = if (channels.size > 1) left + selectedIndex * step else (left + right) / 2f
-                            val bandWidth = drawStep.coerceAtLeast(34.dp.toPx())
-                            drawRoundRect(
-                                color = primary.copy(alpha = 0.10f),
-                                topLeft = Offset(x - bandWidth / 2f, top),
-                                size = Size(bandWidth, plotHeight),
-                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()),
+                            drawLine(
+                                color = primary.copy(alpha = 0.40f),
+                                start = Offset(x, top),
+                                end = Offset(x, bottom),
+                                strokeWidth = 1.5.dp.toPx(),
                             )
                         }
 
@@ -538,7 +659,8 @@ private fun ChannelSpectrumChart(
                             val halfWidth = drawStep * 0.95f
                             val amplitude = ((ap.rssi + 100f) / 68f).coerceIn(0.16f, 1f)
                             val peakY = bottom - amplitude * plotHeight
-                            val color = if (ap.channel <= 14) primary else secondary
+                            val color = analyzerApColor(ap.bssid)
+                            val isSelectedAp = ap.bssid == selectedBssid
                             val samples = 22
                             val curve = Path()
                             val fill = Path()
@@ -561,7 +683,7 @@ private fun ChannelSpectrumChart(
                                 path = fill,
                                 brush = Brush.verticalGradient(
                                     colors = listOf(
-                                        color.copy(alpha = 0.20f),
+                                        color.copy(alpha = if (isSelectedAp) 0.32f else 0.20f),
                                         color.copy(alpha = 0.02f),
                                     ),
                                     startY = top,
@@ -570,12 +692,12 @@ private fun ChannelSpectrumChart(
                             )
                             drawPath(
                                 path = curve,
-                                color = color.copy(alpha = 0.78f),
-                                style = Stroke(width = 1.5.dp.toPx()),
+                                color = color.copy(alpha = if (isSelectedAp) 1f else 0.78f),
+                                style = Stroke(width = if (isSelectedAp) 2.8.dp.toPx() else 1.5.dp.toPx()),
                             )
                             drawCircle(
                                 color = color,
-                                radius = 2.4.dp.toPx(),
+                                radius = if (isSelectedAp) 3.6.dp.toPx() else 2.4.dp.toPx(),
                                 center = Offset(centerX, peakY),
                             )
                         }

@@ -62,6 +62,7 @@ fun NetworkTargetRow(
     enabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    accentColor: androidx.compose.ui.graphics.Color? = null,
 ) {
     val securityTint = securityColor(security)
     val ouiTint = ouiStatusColor(
@@ -70,7 +71,7 @@ fun NetworkTargetRow(
         blacklisted = ouiBlacklisted,
     )
     val signalTint = signalQualityColor(rssi)
-    val selectedAccent = MaterialTheme.colorScheme.primary
+    val selectedAccent = accentColor ?: MaterialTheme.colorScheme.primary
 
     Card(
         modifier = modifier
