@@ -536,58 +536,53 @@ private fun ChannelSpectrumChart(
         }
         return
     }
+
     var zoom by rememberSaveable { mutableFloatStateOf(1f) }
     var scrollX by rememberSaveable { mutableIntStateOf(0) }
     val density = LocalDensity.current
+    val baseSpacingPx = with(density) { 64.dp.toPx() }
     val primary = MaterialTheme.colorScheme.primary
     val gridColor = NrOutline.copy(alpha = 0.45f)
     val channelLabelColor = NrOnSurfaceVariant.toArgb()
-    val baseWidthDp = ((channels.size + 2).coerceAtLeast(4) * 64).dp
-    val selectedIndex = selectedChannel?.let { channel ->
-        channels.indexOf(channel).takeIf { it >= 0 }
-    }
+    val selectedIndex = selectedChannel?.let { channels.indexOf(it).takeIf { index -> index >= 0 } }
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val viewportWidthPx = with(density) { maxWidth.toPx() }
-        val baseWidthPx = with(density) { baseWidthDp.toPx() }
-        val minZoom = 0.5f
-        fun widthPxForZoom(value: Float): Float = baseWidthPx * value
-
+        fun spacingForZoom(value: Float): Float = baseSpacingPx * value
+        fun contentWidthForZoom(value: Float): Float = spacingForZoom(value) * (channels.size + 1f)
         fun maxScrollForZoom(value: Float): Int =
-            (widthPxForZoom(value) - viewportWidthPx).roundToInt().coerceAtLeast(0)
+            (contentWidthForZoom(value) - viewportWidthPx).roundToInt().coerceAtLeast(0)
 
-        fun applyViewportTransform(newZoom: Float, centroidViewportX: Float, panX: Float) {
-            val clamped = newZoom.coerceIn(minZoom, 4f)
-            val focusChartX = scrollX + centroidViewportX
-            val zoomedScroll = focusChartX * (clamped / zoom) - centroidViewportX
-            val target = (zoomedScroll - panX).roundToInt()
+        fun zoomTo(newZoom: Float, focusScreenX: Float) {
+            val clamped = newZoom.coerceIn(0.5f, 4f)
+            val oldSpacing = spacingForZoom(zoom)
+            val focusSlot = (scrollX + focusScreenX) / oldSpacing
+            val newSpacing = spacingForZoom(clamped)
+            val newScroll = (newSpacing * focusSlot - focusScreenX)
+                .roundToInt()
+                .coerceIn(0, maxScrollForZoom(clamped))
             zoom = clamped
-            scrollX = target.coerceIn(0, maxScrollForZoom(clamped))
+            scrollX = newScroll
         }
 
         fun zoomToSelectedOrCenter(newZoom: Float) {
-            val clamped = newZoom.coerceIn(minZoom, 4f)
+            val clamped = newZoom.coerceIn(0.5f, 4f)
             val index = selectedIndex
-            if (index != null && channels.size > 1) {
-                val newWidthPx = widthPxForZoom(clamped)
-                val newStep = newWidthPx / (channels.size + 1f)
-                val selectedX = newStep * (index + 1f)
+            if (index != null) {
+                val newSpacing = spacingForZoom(clamped)
+                val selectedX = newSpacing * (index + 1f)
                 zoom = clamped
                 scrollX = (selectedX - viewportWidthPx / 2f)
                     .roundToInt()
                     .coerceIn(0, maxScrollForZoom(clamped))
             } else {
-                val focusChartX = scrollX + viewportWidthPx / 2f
-                val target = focusChartX * (clamped / zoom) - viewportWidthPx / 2f
-                zoom = clamped
-                scrollX = target.roundToInt().coerceIn(0, maxScrollForZoom(clamped))
+                zoomTo(clamped, viewportWidthPx / 2f)
             }
         }
 
-        val chartWidthDp = baseWidthDp * zoom
-        val chartWidthPx = with(density) { chartWidthDp.toPx() }
+        val latestZoom = rememberUpdatedState(zoom)
         val latestScrollX = rememberUpdatedState(scrollX)
-        val latestChartWidthPx = rememberUpdatedState(chartWidthPx)
+
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = NrSurface),
@@ -628,39 +623,44 @@ private fun ChannelSpectrumChart(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(200.dp)
                         .clipToBounds()
-                        .pointerInput(Unit) {
+                        .pointerInput(channels.size) {
                             detectTransformGestures { centroid, pan, zoomChange, _ ->
-                                applyViewportTransform(
-                                    newZoom = zoom * zoomChange,
-                                    centroidViewportX = centroid.x,
-                                    panX = pan.x,
-                                )
+                                val oldZoom = latestZoom.value
+                                val oldScroll = latestScrollX.value
+                                val clamped = (oldZoom * zoomChange).coerceIn(0.5f, 4f)
+                                val oldSpacing = spacingForZoom(oldZoom)
+                                val focusSlot = (oldScroll + centroid.x) / oldSpacing
+                                val newSpacing = spacingForZoom(clamped)
+                                val target = (newSpacing * focusSlot - centroid.x - pan.x)
+                                    .roundToInt()
+                                zoom = clamped
+                                scrollX = target.coerceIn(0, maxScrollForZoom(clamped))
                             }
                         }
                         .pointerInput(channels, aps) {
                             detectTapGestures { viewportOffset ->
-                                val chartX = latestScrollX.value + viewportOffset.x
-                                val currentWidth = latestChartWidthPx.value
-                                val channelStep = currentWidth / (channels.size + 1f)
-                                val index = if (channelStep <= 0f) {
-                                    0
-                                } else {
-                                    (chartX / channelStep - 1f)
-                                        .roundToInt()
-                                        .coerceIn(channels.indices)
-                                }
+                                val currentZoom = latestZoom.value
+                                val currentScroll = latestScrollX.value
+                                val spacing = spacingForZoom(currentZoom)
+                                val chartX = currentScroll + viewportOffset.x
+                                val index = (chartX / spacing - 1f)
+                                    .roundToInt()
+                                    .coerceIn(channels.indices)
                                 val channel = channels[index]
-                                val chartHeight = with(density) { 200.dp.toPx() }
                                 val top = with(density) { 12.dp.toPx() }
-                                val bottom = chartHeight - with(density) { 30.dp.toPx() }
+                                val bottom = with(density) { 200.dp.toPx() - 30.dp.toPx() }
                                 val plotHeight = bottom - top
-                                val candidates = aps.filter { it.channel == channel }
-                                val nearestAp = candidates.minByOrNull { ap ->
-                                    val amplitude = ((ap.rssi + 100f) / 68f).coerceIn(0.16f, 1f)
-                                    val peakY = bottom - amplitude * plotHeight
-                                    abs(peakY - viewportOffset.y)
-                                }
+                                val nearestAp = aps
+                                    .asSequence()
+                                    .filter { it.channel == channel }
+                                    .minByOrNull { ap ->
+                                        val amplitude = ((ap.rssi + 100f) / 68f)
+                                            .coerceIn(0.16f, 1f)
+                                        val peakY = bottom - amplitude * plotHeight
+                                        abs(peakY - viewportOffset.y)
+                                    }
                                 if (nearestAp != null) {
                                     onSelectAp(nearestAp)
                                 } else {
@@ -669,55 +669,42 @@ private fun ChannelSpectrumChart(
                             }
                         },
                 ) {
-                    Canvas(
-                        modifier = Modifier
-                            .requiredWidth(chartWidthDp)
-                            .height(200.dp)
-                            .offset { IntOffset(-scrollX, 0) },
-                    ) {
-                        val channelStep = size.width / (channels.size + 1f)
-                        val left = channelStep
-                        val right = size.width - channelStep
+                    Canvas(Modifier.fillMaxSize()) {
+                        val spacing = spacingForZoom(zoom)
+                        val currentScroll = scrollX
                         val top = 12.dp.toPx()
                         val bottom = size.height - 30.dp.toPx()
                         val plotHeight = bottom - top
-                        val step = channelStep
-                        val drawStep = channelStep
                         val channelIndex = channels.withIndex().associate { it.value to it.index }
                         val selectedIndexForDraw = selectedChannel?.let(channelIndex::get)
+                        val leftEdge = spacing - currentScroll
+                        val rightEdge = spacing * channels.size - currentScroll
 
                         repeat(5) { stripe ->
                             val y = top + plotHeight * stripe / 4f
                             drawLine(
                                 color = gridColor,
-                                start = Offset(left, y),
-                                end = Offset(right, y),
+                                start = Offset(leftEdge, y),
+                                end = Offset(rightEdge, y),
                                 strokeWidth = 1.dp.toPx(),
                             )
                         }
 
                         if (selectedIndexForDraw != null) {
-                            val x = if (channels.size > 1) {
-                                left + selectedIndexForDraw * step
-                            } else {
-                                (left + right) / 2f
-                            }
+                            val selectedX = spacing * (selectedIndexForDraw + 1f) - currentScroll
                             drawLine(
                                 color = primary.copy(alpha = 0.40f),
-                                start = Offset(x, top),
-                                end = Offset(x, bottom),
+                                start = Offset(selectedX, top),
+                                end = Offset(selectedX, bottom),
                                 strokeWidth = 1.5.dp.toPx(),
                             )
                         }
 
                         aps.forEach { ap ->
                             val index = channelIndex[ap.channel] ?: return@forEach
-                            val centerX = if (channels.size > 1) {
-                                left + index * step
-                            } else {
-                                (left + right) / 2f
-                            }
-                            val halfWidth = drawStep * 0.95f
+                            val centerX = spacing * (index + 1f) - currentScroll
+                            if (centerX < -spacing || centerX > size.width + spacing) return@forEach
+                            val halfWidth = spacing * 0.95f
                             val amplitude = ((ap.rssi + 100f) / 68f).coerceIn(0.16f, 1f)
                             val peakY = bottom - amplitude * plotHeight
                             val color = analyzerApColor(ap.bssid)
@@ -729,7 +716,7 @@ private fun ChannelSpectrumChart(
                             for (sample in 0..samples) {
                                 val t = sample / samples.toFloat()
                                 val x = centerX - halfWidth + (halfWidth * 2f * t)
-                                val normalized = (x - centerX) / (drawStep * 0.48f)
+                                val normalized = (x - centerX) / (spacing * 0.48f)
                                 val y = bottom - (bottom - peakY) * exp(-0.5f * normalized * normalized)
                                 if (sample == 0) {
                                     curve.moveTo(x, y)
@@ -754,7 +741,9 @@ private fun ChannelSpectrumChart(
                             drawPath(
                                 path = curve,
                                 color = color.copy(alpha = if (isSelectedAp) 1f else 0.78f),
-                                style = Stroke(width = if (isSelectedAp) 2.8.dp.toPx() else 1.5.dp.toPx()),
+                                style = Stroke(
+                                    width = if (isSelectedAp) 2.8.dp.toPx() else 1.5.dp.toPx(),
+                                ),
                             )
                             drawCircle(
                                 color = color,
@@ -770,14 +759,16 @@ private fun ChannelSpectrumChart(
                             color = channelLabelColor
                         }
                         channels.forEachIndexed { index, channel ->
-                            drawContext.canvas.nativeCanvas.drawText(
-                                "CH $channel",
-                                left + index * step,
-                                bottom + 20.dp.toPx(),
-                                labelPaint,
-                            )
+                            val x = spacing * (index + 1f) - currentScroll
+                            if (x >= -spacing && x <= size.width + spacing) {
+                                drawContext.canvas.nativeCanvas.drawText(
+                                    "CH $channel",
+                                    x,
+                                    bottom + 20.dp.toPx(),
+                                    labelPaint,
+                                )
+                            }
                         }
-
                     }
                 }
             }
