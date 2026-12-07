@@ -472,7 +472,7 @@ private fun NrugochiConfigCard(
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "NRuGochi configuration",
+                        text = "Configuration",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )

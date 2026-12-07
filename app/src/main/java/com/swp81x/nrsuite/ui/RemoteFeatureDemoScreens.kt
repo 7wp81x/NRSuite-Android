@@ -872,12 +872,14 @@ private fun RemoteCaptivePortalOverview(
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Portal configuration", fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = "Portal running",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NrOnSurfaceVariant,
-                    )
+                    Text("Portal setup", fontWeight = FontWeight.SemiBold)
+                    if (status.running) {
+                        Text(
+                            text = "Portal running",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NrOnSurfaceVariant,
+                        )
+                    }
                 }
                 IconButton(onClick = onConfigToggle) {
                     Icon(

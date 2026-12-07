@@ -260,7 +260,7 @@ private fun HiddenApConfigCard(
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "Hidden AP Revealer configuration",
+                        text = "Detection settings",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )

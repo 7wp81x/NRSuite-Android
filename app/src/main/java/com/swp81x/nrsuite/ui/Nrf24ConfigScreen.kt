@@ -158,7 +158,7 @@ fun Nrf24ConfigScreen(
         ) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = "NRF24 configuration",
+                    text = "Radio settings",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )

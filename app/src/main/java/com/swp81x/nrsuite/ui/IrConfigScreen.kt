@@ -131,7 +131,7 @@ fun IrConfigScreen(
         ) {
             Column(Modifier.padding(14.dp)) {
                 Text(
-                    text = "IR transmit backend",
+                    text = "IR backend",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -687,7 +687,7 @@ fun IrConfigScreen(
         ) {
             Column(Modifier.padding(14.dp)) {
                 Text(
-                    text = "IR remote loop settings",
+                    text = "Loop settings",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )

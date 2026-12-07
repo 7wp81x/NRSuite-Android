@@ -179,7 +179,7 @@ fun NetworkModeScreen(
             shape = RoundedCornerShape(12.dp),
         ) {
             Column(Modifier.padding(14.dp)) {
-                Text("Mode configuration", fontWeight = FontWeight.SemiBold)
+                Text("Mode setup", fontWeight = FontWeight.SemiBold)
                 Text(
                     text = "Device: ${profile.expectedDeviceId.ifBlank { "not paired" }}",
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
@@ -319,7 +319,7 @@ fun NetworkModeScreen(
         ) {
             Column(Modifier.padding(14.dp)) {
                 Text(
-                    text = "Persistent Remote API",
+                    text = "Remote API",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )

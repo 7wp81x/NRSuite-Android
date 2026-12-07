@@ -109,7 +109,7 @@ fun Cc1101ConfigScreen(
         ) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = "CC1101 configuration",
+                    text = "Radio settings",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )

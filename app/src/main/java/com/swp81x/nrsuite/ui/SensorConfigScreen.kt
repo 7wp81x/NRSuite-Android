@@ -75,7 +75,7 @@ fun SensorConfigScreen(
         ) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = "Sensor configuration",
+                    text = "Sensor settings",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )

@@ -425,7 +425,7 @@ private fun Ld2450ConfigZone(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "Radar configuration",
+                        text = "Radar settings",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )

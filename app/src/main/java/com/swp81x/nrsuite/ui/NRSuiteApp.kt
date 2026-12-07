@@ -168,7 +168,14 @@ internal enum class AppTab(val label: String) {
     LOGS("Logs"),
 }
 
-internal val WIFI_RECON_MODULE_IDS = listOf("wifi", "sniff", "handshake_capture_usb", "probe_monitor", "channel_analyzer", "hidden_ap")
+internal val WIFI_RECON_MODULE_IDS = listOf(
+    "wifi",
+    "channel_analyzer",
+    "sniff",
+    "handshake_capture_usb",
+    "probe_monitor",
+    "hidden_ap",
+)
 internal val WIFI_ATTACK_MODULE_IDS =
     listOf("wps_pixie_live", "evil_twin", "portal", "nrugochi", "deauth", "beacon")
 internal val WIFI_DEFEND_MODULE_IDS =
@@ -178,7 +185,7 @@ internal val WIFI_ALL_MODULE_IDS =
 
 internal val WIFI_REMOTE_TAB_MODULE_IDS = listOf("remote_mode_config")
 internal val REMOTE_RECON_MODULE_IDS = listOf("remote_handshake_capture")
-internal val REMOTE_ATTACK_MODULE_IDS = listOf("remote_portal", "remote_evil_twin")
+internal val REMOTE_ATTACK_MODULE_IDS = listOf("remote_evil_twin", "remote_portal")
 internal val REMOTE_DEFEND_MODULE_IDS = listOf<String>()
 
 /** Remote-specific surfaces use the semantic remote accent, not the host category accent. */
@@ -256,20 +263,20 @@ internal val modules = listOf(
     ),
 
     ModuleCardSpec(
-        id = "remote_portal",
-        title = "Captive Portal",
-        description = "Run and monitor a captive portal over the authenticated Remote API.",
-        icon = Icons.Default.Language,
+        id = "remote_evil_twin",
+        title = "Evil Twin",
+        description = "Run Evil Twin and capture handshakes over the authenticated Remote API.",
+        icon = Icons.Default.ContentCopy,
         category = "WiFi",
         radio = "2.4GHz",
         available = true,
     ),
 
     ModuleCardSpec(
-        id = "remote_evil_twin",
-        title = "Evil Twin",
-        description = "Run Evil Twin and capture handshakes over the authenticated Remote API.",
-        icon = Icons.Default.ContentCopy,
+        id = "remote_portal",
+        title = "Captive Portal",
+        description = "Run and monitor a captive portal over the authenticated Remote API.",
+        icon = Icons.Default.Language,
         category = "WiFi",
         radio = "2.4GHz",
         available = true,
@@ -327,8 +334,8 @@ internal val modules = listOf(
 
     ModuleCardSpec(
         id = "channel_analyzer",
-        title = "Channel Analyzer",
-        description = "Compare AP density, signal, security, and WPS usage across channels.",
+        title = "WiFi Signal Graph",
+        description = "Visualize AP density, signal overlap, and security/WPS distribution across Wi-Fi channels.",
         icon = Icons.Default.BarChart,
         category = "WiFi Recon",
         radio = "2.4 / 5 GHz",
