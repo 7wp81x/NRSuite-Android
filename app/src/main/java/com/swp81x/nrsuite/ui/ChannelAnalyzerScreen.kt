@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -540,7 +541,7 @@ private fun ChannelSpectrumChart(
     val primary = MaterialTheme.colorScheme.primary
     val gridColor = NrOutline.copy(alpha = 0.45f)
     val channelLabelColor = NrOnSurfaceVariant.toArgb()
-    val baseWidthDp = ((channels.size + 2).coerceAtLeast(4) * 54).dp
+    val baseWidthDp = ((channels.size + 2).coerceAtLeast(4) * 64).dp
     val selectedIndex = selectedChannel?.let { channel ->
         channels.indexOf(channel).takeIf { it >= 0 }
     }
@@ -630,7 +631,7 @@ private fun ChannelSpectrumChart(
                 ) {
                     Canvas(
                         modifier = Modifier
-                            .width(chartWidthDp)
+                            .requiredWidth(chartWidthDp)
                             .height(200.dp)
                             .offset { IntOffset(-scrollX, 0) }
                             .pointerInput(Unit) {
