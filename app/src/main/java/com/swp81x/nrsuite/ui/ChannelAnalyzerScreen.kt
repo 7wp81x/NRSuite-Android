@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -54,10 +56,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -510,90 +514,129 @@ private fun ChannelSpectrumChart(
     var zoom by rememberSaveable { mutableFloatStateOf(1f) }
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
     val primary = MaterialTheme.colorScheme.primary
     val gridColor = NrOutline.copy(alpha = 0.45f)
     val channelLabelColor = NrOnSurfaceVariant.toArgb()
+    val baseWidthDp = ((channels.size + 2).coerceAtLeast(4) * 54).dp
+    val selectedIndex = selectedChannel?.let { channel ->
+        channels.indexOf(channel).takeIf { it >= 0 }
+    }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = NrSurface),
-        shape = RoundedCornerShape(12.dp),
-    ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val viewportWidthPx = with(density) { maxWidth.toPx() }
+        val baseWidthPx = with(density) { baseWidthDp.toPx() }
+        val fitZoom = (viewportWidthPx / baseWidthPx).coerceIn(0.10f, 1f)
+        val minZoom = fitZoom
+        val chartWidthDp = maxOf(maxWidth, baseWidthDp * zoom)
+        val chartWidthPx = with(density) { chartWidthDp.toPx() }
+        val maxScroll = (chartWidthPx - viewportWidthPx).roundToInt().coerceAtLeast(0)
+
+        fun zoomAtChartX(newZoom: Float, focusChartX: Float) {
+            val clamped = newZoom.coerceIn(minZoom, 4f)
+            if (clamped == zoom) return
+            val oldZoom = zoom
+            val focusViewportX = focusChartX - scrollState.value
+            val newWidthPx = maxOf(viewportWidthPx, baseWidthPx * clamped)
+            val targetScroll = (focusChartX * (clamped / oldZoom) - focusViewportX)
+                .roundToInt()
+                .coerceIn(0, (newWidthPx - viewportWidthPx).roundToInt().coerceAtLeast(0))
+            zoom = clamped
+            scope.launch { scrollState.scrollTo(targetScroll) }
+        }
+
+        fun zoomToSelectedOrCenter(newZoom: Float) {
+            val clamped = newZoom.coerceIn(minZoom, 4f)
+            val index = selectedIndex
+            if (index != null && channels.size > 1) {
+                val newWidthPx = maxOf(viewportWidthPx, baseWidthPx * clamped)
+                val sidePadding = with(density) { 18.dp.toPx() }
+                val fraction = index / (channels.size - 1f)
+                val selectedX = sidePadding + fraction * (newWidthPx - sidePadding * 2f)
+                val targetScroll = (selectedX - viewportWidthPx / 2f)
+                    .roundToInt()
+                    .coerceIn(0, (newWidthPx - viewportWidthPx).roundToInt().coerceAtLeast(0))
+                zoom = clamped
+                scope.launch { scrollState.scrollTo(targetScroll) }
+            } else {
+                zoomAtChartX(clamped, scrollState.value + viewportWidthPx / 2f)
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = NrSurface),
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
                         text = "Signal overlap",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = NrOnSurface,
+                        modifier = Modifier.weight(1f),
                     )
+                    TextButton(
+                        onClick = { zoomToSelectedOrCenter(zoom - 0.25f) },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
+                    ) { Text("−") }
+                    Text(
+                        text = "${"%.2f".format(zoom)}×",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = NrOnSurfaceVariant,
+                    )
+                    TextButton(
+                        onClick = { zoomToSelectedOrCenter(zoom + 0.25f) },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
+                    ) { Text("+") }
+                    TextButton(
+                        onClick = {
+                            zoom = fitZoom
+                            scope.launch { scrollState.scrollTo(0) }
+                        },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
+                    ) { Text("Fit") }
                 }
-                TextButton(
-                    onClick = { zoom = (zoom - 0.25f).coerceAtLeast(0.75f) },
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-                ) { Text("−") }
                 Text(
-                    text = "${"%.2f".format(zoom)}×",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    text = "Each color represents an AP · drag to pan · pinch to zoom · tap to select.",
+                    style = MaterialTheme.typography.labelSmall,
                     color = NrOnSurfaceVariant,
                 )
-                TextButton(
-                    onClick = { zoom = (zoom + 0.25f).coerceAtMost(4f) },
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-                ) { Text("+") }
-            }
-            Text(
-                text = "Each color represents an AP · tap a profile or row to select it.",
-                style = MaterialTheme.typography.labelSmall,
-                color = NrOnSurfaceVariant,
-            )
 
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val chartWidth = maxOf(
-                    maxWidth,
-                    (channels.size.coerceAtLeast(4) * 54).dp * zoom,
-                )
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(scrollState),
+                        .clipToBounds(),
                 ) {
                     Canvas(
                         modifier = Modifier
-                            .width(chartWidth)
+                            .width(chartWidthDp)
                             .height(200.dp)
+                            .offset { IntOffset(-scrollState.value, 0) }
                             .pointerInput(Unit) {
-                                detectTransformGestures { centroid, _, zoomChange, _ ->
-                                    val oldZoom = zoom
-                                    val newZoom = (zoom * zoomChange).coerceIn(0.75f, 4f)
-                                    if (newZoom != oldZoom) {
-                                        val focusX = scrollState.value + centroid.x
-                                        val targetScroll = (focusX * (newZoom / oldZoom) - centroid.x)
+                                detectTransformGestures { centroid, pan, zoomChange, _ ->
+                                    if (pan.x != 0f) {
+                                        val target = (scrollState.value - pan.x)
                                             .roundToInt()
-                                            .coerceAtLeast(0)
-                                        zoom = newZoom
-                                        scope.launch { scrollState.scrollTo(targetScroll) }
+                                            .coerceIn(0, maxScroll)
+                                        scope.launch { scrollState.scrollTo(target) }
+                                    }
+                                    if (zoomChange != 1f) {
+                                        zoomAtChartX(zoom * zoomChange, centroid.x)
                                     }
                                 }
                             }
                             .pointerInput(channels, aps) {
                                 detectTapGestures { offset ->
-                                    val leftPadding = 18.dp.toPx()
-                                    val rightPadding = 18.dp.toPx()
-                                    val usableWidth = size.width - leftPadding - rightPadding
-                                    val step = if (channels.size > 1) {
-                                        usableWidth / (channels.size - 1)
-                                    } else {
-                                        0f
-                                    }
-                                    val index = if (step <= 0f) {
+                                    val channelStep = size.width / (channels.size + 1f)
+                                    val index = if (channelStep <= 0f) {
                                         0
                                     } else {
-                                        ((offset.x - leftPadding) / step)
+                                        (offset.x / channelStep - 1f)
                                             .roundToInt()
                                             .coerceIn(channels.indices)
                                     }
@@ -615,19 +658,16 @@ private fun ChannelSpectrumChart(
                                 }
                             },
                     ) {
-                        val left = 18.dp.toPx()
-                        val right = size.width - 18.dp.toPx()
+                        val channelStep = size.width / (channels.size + 1f)
+                        val left = channelStep
+                        val right = size.width - channelStep
                         val top = 12.dp.toPx()
                         val bottom = size.height - 30.dp.toPx()
                         val plotHeight = bottom - top
-                        val step = if (channels.size > 1) {
-                            (right - left) / (channels.size - 1)
-                        } else {
-                            0f
-                        }
-                        val drawStep = if (step > 0f) step else size.width * 0.28f
+                        val step = channelStep
+                        val drawStep = channelStep
                         val channelIndex = channels.withIndex().associate { it.value to it.index }
-                        val selectedIndex = selectedChannel?.let(channelIndex::get)
+                        val selectedIndexForDraw = selectedChannel?.let(channelIndex::get)
 
                         repeat(5) { stripe ->
                             val y = top + plotHeight * stripe / 4f
@@ -639,8 +679,12 @@ private fun ChannelSpectrumChart(
                             )
                         }
 
-                        if (selectedIndex != null) {
-                            val x = if (channels.size > 1) left + selectedIndex * step else (left + right) / 2f
+                        if (selectedIndexForDraw != null) {
+                            val x = if (channels.size > 1) {
+                                left + selectedIndexForDraw * step
+                            } else {
+                                (left + right) / 2f
+                            }
                             drawLine(
                                 color = primary.copy(alpha = 0.40f),
                                 start = Offset(x, top),
@@ -709,14 +753,35 @@ private fun ChannelSpectrumChart(
                             color = channelLabelColor
                         }
                         channels.forEachIndexed { index, channel ->
-                            val x = if (channels.size > 1) left + index * step else (left + right) / 2f
                             drawContext.canvas.nativeCanvas.drawText(
                                 "CH $channel",
-                                x,
+                                left + index * step,
                                 bottom + 20.dp.toPx(),
                                 labelPaint,
                             )
                         }
+
+                        // Boundary gutters keep first/last AP profiles from looking clipped.
+                        val boundaryPaint = android.graphics.Paint(labelPaint).apply {
+                            color = channelLabelColor and 0x60FFFFFF
+                        }
+                        drawContext.canvas.nativeCanvas.drawText(
+                            "CH 0",
+                            left - step / 2f,
+                            bottom + 20.dp.toPx(),
+                            boundaryPaint,
+                        )
+                        val endLabel = if (channels.last() in 1..13) {
+                            "CH ${channels.last() + 1}"
+                        } else {
+                            "—"
+                        }
+                        drawContext.canvas.nativeCanvas.drawText(
+                            endLabel,
+                            right + step / 2f,
+                            bottom + 20.dp.toPx(),
+                            boundaryPaint,
+                        )
                     }
                 }
             }
