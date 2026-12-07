@@ -45,6 +45,8 @@ fun ModuleStatusCard(
     modifier: Modifier = Modifier,
     extraContent: @Composable (ColumnScope.() -> Unit)? = null,
 ) {
+    if (state == ModuleStatusState.DISCONNECTED) return
+
     val iconColor = when (state) {
         ModuleStatusState.DISCONNECTED -> StatusNeutral
         ModuleStatusState.READY -> MaterialTheme.colorScheme.primary

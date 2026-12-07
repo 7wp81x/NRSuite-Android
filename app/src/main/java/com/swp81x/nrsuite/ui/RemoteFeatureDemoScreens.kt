@@ -874,7 +874,7 @@ private fun RemoteCaptivePortalOverview(
                 Column(Modifier.weight(1f)) {
                     Text("Portal configuration", fontWeight = FontWeight.SemiBold)
                     Text(
-                        text = if (status.running) "Portal running" else "Soft AP + DNS + HTTP server",
+                        text = "Portal running",
                         style = MaterialTheme.typography.bodySmall,
                         color = NrOnSurfaceVariant,
                     )

@@ -49,6 +49,7 @@ internal fun NetworkModeRoute(
     val starting by viewModel.networkModeStarting.collectAsState()
     val stopping by viewModel.networkModeStopping.collectAsState()
     val remoteRebooting by viewModel.remoteDeviceRebooting.collectAsState()
+    val networkApiCheck by viewModel.networkApiCheck.collectAsState()
     val apiKeyId by viewModel.networkApiKeyId.collectAsState()
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -86,6 +87,7 @@ internal fun NetworkModeRoute(
         starting = starting,
         stopping = stopping,
         remoteRebooting = remoteRebooting,
+        remoteApiReady = networkApiCheck.kind == com.swp81x.nrsuite.core.network.NetworkApiCheckKind.READY,
         apiKeyId = apiKeyId,
         targetDeviceIds = networkProfiles.keys.sorted(),
         activeTargetDeviceId = activeNetworkDeviceId,

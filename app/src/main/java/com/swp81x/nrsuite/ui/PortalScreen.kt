@@ -467,7 +467,7 @@ private fun ConfigZone(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = if (running) "Portal running" else "Soft AP + DNS + HTTP server",
+                        text = "Portal running",
                         style = MaterialTheme.typography.bodySmall,
                         color = NrOnSurfaceVariant,
                     )

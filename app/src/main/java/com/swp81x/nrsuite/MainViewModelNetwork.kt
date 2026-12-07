@@ -936,7 +936,12 @@ private suspend fun networkApiCheckRequest(
             json = json,
             expectedDeviceId = expectedDeviceId,
             expectedKeyId = expectedKeyId,
-        ).copy(uptimeMs = json.optLong("uptime", 0L))
+        ).copy(
+            uptimeMs = json.optLong("uptime", 0L),
+            heapBytes = json.optInt("heap", 0),
+            heapMinFreeBytes = json.optInt("heap_min_free", 0),
+            heapMaxAllocBytes = json.optInt("heap_max_alloc", 0),
+        )
     } catch (_: IOException) {
         NetworkApiCheckResult(
             kind = NetworkApiCheckKind.UNREACHABLE,

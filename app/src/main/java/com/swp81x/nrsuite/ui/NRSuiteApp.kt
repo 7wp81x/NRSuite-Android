@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -257,7 +258,7 @@ internal val modules = listOf(
     ModuleCardSpec(
         id = "remote_portal",
         title = "Captive Portal",
-        description = "Remote API view of the captive portal workflow (preview).",
+        description = "Run and monitor a captive portal over the authenticated Remote API.",
         icon = Icons.Default.Language,
         category = "WiFi",
         radio = "2.4GHz",
@@ -267,7 +268,7 @@ internal val modules = listOf(
     ModuleCardSpec(
         id = "remote_evil_twin",
         title = "Evil Twin",
-        description = "Remote API view of the Evil Twin handshake workflow (preview).",
+        description = "Run Evil Twin and capture handshakes over the authenticated Remote API.",
         icon = Icons.Default.ContentCopy,
         category = "WiFi",
         radio = "2.4GHz",
@@ -737,7 +738,8 @@ internal val modules = listOf(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NRSuiteApp() {
-    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val activityContext = androidx.compose.ui.platform.LocalContext.current
+    val appContext = activityContext.applicationContext
     val viewModel = remember(appContext) {
         (appContext as NrSuiteApplication).controller
     }
@@ -802,6 +804,10 @@ fun NRSuiteApp() {
         clientIp = connected?.networkIp.orEmpty(),
         clientStaConnected = connected?.networkStaConnected == true,
         uptimeMs = networkApiCheck.uptimeMs,
+        heapBytes = networkApiCheck.heapBytes,
+        heapMinFreeBytes = networkApiCheck.heapMinFreeBytes,
+        heapMaxAllocBytes = networkApiCheck.heapMaxAllocBytes,
+        lastCheckedAtMs = networkLastSuccessAtMs,
         apiUrl = activeNetworkProfile.apiUrl,
         canCheck = networkProfiles.isNotEmpty() && !networkManualChecking,
         canStopUsb = usbWebModeActive,
@@ -809,6 +815,12 @@ fun NRSuiteApp() {
         onCheck = { viewModel.manualCheckNetworkTargetsImpl() },
         onStopUsb = { viewModel.stopNetworkModeImpl() },
         onStopRemote = { viewModel.stopRemoteWebModeImpl() },
+        onOpenWifiSettings = {
+            activityContext.startActivity(
+                Intent(Settings.ACTION_WIFI_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        },
     )
     var showStartup by rememberSaveable { mutableStateOf(true) }
     LaunchedEffect(Unit) {

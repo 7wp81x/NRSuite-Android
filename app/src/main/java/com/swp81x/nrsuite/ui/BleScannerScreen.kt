@@ -202,15 +202,11 @@ private fun BleScannerStatusCard(
     active: Boolean,
     deviceCount: Int,
 ) {
-    val color = when {
-        !connected -> StatusNeutral
-        running -> StatusGreen
-        else -> MaterialTheme.colorScheme.primary
-    }
+    if (!connected) return
+    val color = if (running) StatusGreen else MaterialTheme.colorScheme.primary
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = NrSurface),
-        border = BorderStroke(0.5.dp, NrOutline),
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(Modifier.padding(14.dp)) {
@@ -224,19 +220,15 @@ private fun BleScannerStatusCard(
                 Spacer(Modifier.width(8.dp))
                 Column {
                     Text(
-                        text = when {
-                            !connected -> "Disconnected"
-                            running -> "Scanning"
-                            else -> "Idle"
-                        },
+                        text = "BLE Scanner",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = when {
-                            !connected -> ""
-                            running -> "${if (active) "Active" else "Passive"} scan · $deviceCount device(s)"
-                            else -> "BLE device discovery"
+                        text = if (running) {
+                            "${if (active) "Active" else "Passive"} scan · $deviceCount device(s)"
+                        } else {
+                            "Ready to scan for nearby BLE devices."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = NrOnSurfaceVariant,

@@ -22,12 +22,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -425,9 +427,7 @@ private fun CaptureTargetCard(
                 Column(Modifier.weight(1f)) {
                     Text("Target access point", fontWeight = FontWeight.SemiBold)
                     Text(
-                        targetBssid.ifBlank {
-                            if (expanded) "Scan and select an access point" else "Collapsed"
-                        },
+                        text = targetBssid.ifBlank { "No target selected" },
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         color = NrOnSurfaceVariant,
                     )
@@ -755,21 +755,35 @@ private fun RemoteHandshakeStatusCard(
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text(
-                        text = if (artifactValid) "CAPTURE COMPLETE" else "PCAP SAVED",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = successColor,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = if (artifactValid) {
-                            "Handshake downloaded and saved locally."
-                        } else {
-                            "The PCAP was saved, but no complete handshake was validated."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NrOnSurfaceVariant,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (artifactValid) {
+                                Icons.Default.CheckCircle
+                            } else {
+                                Icons.Default.WarningAmber
+                            },
+                            contentDescription = null,
+                            tint = successColor,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = if (artifactValid) "Handshake captured" else "PCAP saved",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = if (artifactValid) {
+                                    "Downloaded and validated locally."
+                                } else {
+                                    "Saved, but no complete handshake was validated."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NrOnSurfaceVariant,
+                            )
+                        }
+                    }
                     savedArtifact?.let { saved ->
                         Text(
                             text = listOf(
@@ -878,11 +892,6 @@ private fun RemoteCaptureMilestone(label: String, present: Boolean, modifier: Mo
                 if (present) StatusGreen.copy(alpha = 0.12f) else NrSurfaceVariant,
                 RoundedCornerShape(8.dp),
             )
-            .border(
-                0.5.dp,
-                if (present) StatusGreen.copy(alpha = 0.45f) else NrOutline,
-                RoundedCornerShape(8.dp),
-            )
             .padding(horizontal = 6.dp, vertical = 7.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
@@ -907,7 +916,6 @@ private fun RemoteMetric(label: String, value: String, modifier: Modifier = Modi
     Column(
         modifier = modifier
             .background(NrSurfaceVariant, RoundedCornerShape(8.dp))
-            .border(0.5.dp, NrOutline, RoundedCornerShape(8.dp))
             .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {

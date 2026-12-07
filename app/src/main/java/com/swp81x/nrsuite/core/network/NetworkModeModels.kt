@@ -67,6 +67,9 @@ data class NetworkApiCheckResult(
     val apiVersion: Int = 0,
     val keyId: String = "",
     val uptimeMs: Long = 0L,
+    val heapBytes: Int = 0,
+    val heapMinFreeBytes: Int = 0,
+    val heapMaxAllocBytes: Int = 0,
     val nrsuiteApiDetected: Boolean = false,
 )
 

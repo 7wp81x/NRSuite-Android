@@ -256,15 +256,10 @@ private fun ClientPresenceStatusCard(
     }
     ModuleStatusCard(
         icon = Icons.Default.PersonSearch,
-        title = when {
-            !connected -> "Disconnected"
-            running -> "Monitoring"
-            else -> "Idle"
-        },
+        title = "Client Presence",
         subtitle = when {
-            !connected -> ""
-            running -> "${mode.name.lowercase().replaceFirstChar { it.uppercase() }} mode · $frameCount frames"
-            else -> "Passive or active client detection"
+            running -> "Monitoring · ${mode.name.lowercase().replaceFirstChar { it.uppercase() }} mode · $frameCount frames"
+            else -> "Ready · start monitoring to detect nearby clients."
         },
         state = state,
     ) {

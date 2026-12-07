@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -31,6 +32,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.swp81x.nrsuite.ui.RemoteStatusKind
 import com.swp81x.nrsuite.ui.RemoteStatusUi
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
@@ -124,6 +128,33 @@ fun WebModeStatusCard(
                     ),
                     color = NrOnSurfaceVariant,
                 )
+                Text(
+                    text = "Heap ${formatBytes(status.heapBytes)} free · " +
+                        "min ${formatBytes(status.heapMinFreeBytes)} · " +
+                        "largest ${formatBytes(status.heapMaxAllocBytes)}",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                    ),
+                    color = NrOnSurfaceVariant,
+                )
+                Text(
+                    text = "Last checked ${formatCheckedAt(status.lastCheckedAtMs)}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                    ),
+                    color = NrOnSurfaceVariant,
+                )
+            }
+            if (status.onOpenWifiSettings != null && status.hasTarget) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { status.onOpenWifiSettings.invoke() },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Open Wi-Fi settings")
+                }
             }
 
             if (status.canStopUsb) {
@@ -158,6 +189,20 @@ fun WebModeStatusCard(
             }
         }
     }
+}
+
+private fun formatBytes(bytes: Int): String {
+    if (bytes <= 0) return "—"
+    return when {
+        bytes >= 1024 * 1024 -> String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0))
+        bytes >= 1024 -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+        else -> "$bytes B"
+    }
+}
+
+private fun formatCheckedAt(epochMs: Long): String {
+    if (epochMs <= 0L) return "—"
+    return SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(epochMs))
 }
 
 private fun formatUptime(uptimeMs: Long): String {

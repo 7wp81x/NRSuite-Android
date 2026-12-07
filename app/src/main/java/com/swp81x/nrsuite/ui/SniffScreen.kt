@@ -151,17 +151,13 @@ fun SniffScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                             )
-                            Text(
-                                text = if (sniffing) {
-                                    "Capture running"
-                                } else if (targetMode) {
-                                    "All frames for the selected AP"
-                                } else {
-                                    "All 802.11 frames · fixed channel or hopping"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NrOnSurfaceVariant,
-                            )
+                            if (sniffing) {
+                                Text(
+                                    text = "Capture running",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = NrOnSurfaceVariant,
+                                )
+                            }
                         }
                         IconButton(onClick = { configExpanded = !configExpanded }) {
                             Icon(

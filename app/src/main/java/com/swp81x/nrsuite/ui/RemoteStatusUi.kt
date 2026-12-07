@@ -22,6 +22,10 @@ data class RemoteStatusUi(
     val clientIp: String = "",
     val clientStaConnected: Boolean = false,
     val uptimeMs: Long = 0L,
+    val heapBytes: Int = 0,
+    val heapMinFreeBytes: Int = 0,
+    val heapMaxAllocBytes: Int = 0,
+    val lastCheckedAtMs: Long = 0L,
     val apiUrl: String = "",
     val canCheck: Boolean = false,
     val canStopUsb: Boolean = false,
@@ -29,6 +33,7 @@ data class RemoteStatusUi(
     val onCheck: (() -> Unit)? = null,
     val onStopUsb: (() -> Unit)? = null,
     val onStopRemote: (() -> Unit)? = null,
+    val onOpenWifiSettings: (() -> Unit)? = null,
 )
 
 val LocalRemoteStatus = compositionLocalOf { RemoteStatusUi() }

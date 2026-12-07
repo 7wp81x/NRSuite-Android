@@ -164,15 +164,11 @@ private fun TrackerStatusCard(
     scanning: Boolean,
     trackerCount: Int,
 ) {
-    val color = when {
-        !connected -> StatusNeutral
-        scanning -> StatusGreen
-        else -> MaterialTheme.colorScheme.primary
-    }
+    if (!connected) return
+    val color = if (scanning) StatusGreen else MaterialTheme.colorScheme.primary
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = NrSurface),
-        border = BorderStroke(0.5.dp, NrOutline),
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(Modifier.padding(14.dp)) {
@@ -186,19 +182,15 @@ private fun TrackerStatusCard(
                 Spacer(Modifier.width(8.dp))
                 Column {
                     Text(
-                        text = when {
-                            !connected -> "Disconnected"
-                            scanning -> "Monitoring"
-                            else -> "Idle"
-                        },
+                        text = "Tracker Detector",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = when {
-                            !connected -> ""
-                            scanning -> "Watching BLE advertisements · $trackerCount candidate(s)"
-                            else -> "Start BLE scan to monitor for trackers"
+                        text = if (scanning) {
+                            "Monitoring · $trackerCount tracker candidate(s)"
+                        } else {
+                            "Ready · start BLE scanning to monitor for trackers."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = NrOnSurfaceVariant,

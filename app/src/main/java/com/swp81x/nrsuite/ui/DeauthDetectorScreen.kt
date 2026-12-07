@@ -259,17 +259,11 @@ private fun DetectorStatusCard(
     }
     ModuleStatusCard(
         icon = Icons.Default.Shield,
-        title = when {
-            alert != null -> "Deauth attack detected"
-            !connected -> "Disconnected"
-            running -> "No attack detected"
-            else -> "Idle"
-        },
+        title = if (alert != null) "Deauth attack detected" else "Deauth Detector",
         subtitle = when {
             alert != null -> "${alert.ssid} · ch ${alert.channel}"
-            !connected -> ""
-            running -> "Monitoring for deauth activity"
-            else -> "Start monitoring to watch for deauth activity"
+            running -> "Monitoring · no current deauth activity"
+            else -> "Ready · start monitoring to watch for deauth activity."
         },
         state = state,
     ) {

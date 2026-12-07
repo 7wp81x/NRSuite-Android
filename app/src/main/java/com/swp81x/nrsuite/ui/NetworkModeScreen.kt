@@ -64,6 +64,7 @@ import com.swp81x.nrsuite.core.wifi.WIFI_AUTO_CHANNELS
 import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.components.StatusIndicator
 import com.swp81x.nrsuite.ui.components.WifiChannelStepper
+import com.swp81x.nrsuite.ui.components.WebModeStatusCard
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.StatusAmber
@@ -81,6 +82,7 @@ fun NetworkModeScreen(
     starting: Boolean,
     stopping: Boolean,
     remoteRebooting: Boolean = false,
+    remoteApiReady: Boolean = false,
     apiKeyId: String,
     targetDeviceIds: List<String> = emptyList(),
     activeTargetDeviceId: String? = null,
@@ -134,7 +136,7 @@ fun NetworkModeScreen(
     }
 
     val openAp = mode == NetworkModeSelection.ACCESS_POINT && password.isEmpty()
-    val hasDeviceContext = connected || status.running || status.apiUp
+    val hasDeviceContext = connected || status.running || status.apiUp || remoteApiReady
 
     Box(modifier = if (embedded) modifier.fillMaxWidth() else modifier.fillMaxSize()) {
     Column(
@@ -148,6 +150,9 @@ fun NetworkModeScreen(
         },
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (embedded) {
+            WebModeStatusCard(status = LocalRemoteStatus.current)
+        }
         if (!hasDeviceContext) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -361,7 +366,7 @@ fun NetworkModeScreen(
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = onRebootRemote,
-                    enabled = connected && status.running && !remoteRebooting,
+                    enabled = !remoteRebooting && (status.running || remoteApiReady),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     if (remoteRebooting) {
