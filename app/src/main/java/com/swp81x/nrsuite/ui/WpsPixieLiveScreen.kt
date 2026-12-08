@@ -41,6 +41,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -66,7 +67,10 @@ import com.swp81x.nrsuite.WpsPixieLiveLogEntry
 import com.swp81x.nrsuite.WpsPixieLiveUiState
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.core.wifi.NetworkTarget
+import com.swp81x.nrsuite.core.wps.WPS_PIXIE_RSSI_CAP_DBM
 import com.swp81x.nrsuite.core.wps.WpsPinSource
+import com.swp81x.nrsuite.core.wps.WpsPixieAutoTarget
+import com.swp81x.nrsuite.core.wps.WpsPixieAutoTargetStatus
 import com.swp81x.nrsuite.core.wps.filterWpsPixieTargets
 import com.swp81x.nrsuite.core.wps.isActionableWpsPixieTarget
 import com.swp81x.nrsuite.ui.components.NetworkTargetRow
@@ -96,10 +100,12 @@ fun WpsPixieLiveRoute(
         state = state,
         onScan = viewModel::scanWpsTargets,
         onWpsOnlyChange = viewModel::setWpsOnlyFilter,
+        onAutoPixieChange = viewModel::setAutoPixieEnabled,
         onSelectTarget = viewModel::selectWpsTarget,
         onCandidatePinChange = viewModel::setWpsCandidatePin,
         onUseGeneratedPin = viewModel::useGeneratedWpsPin,
         onStart = { viewModel.startWpsPixieLiveAttempt() },
+        onStartAuto = viewModel::startAutoPixie,
         onStop = viewModel::stopWpsPixieLiveAttempt,
         onClearLogs = viewModel::clearWpsPixieLiveLog,
         modifier = modifier,
@@ -112,10 +118,12 @@ fun WpsPixieLiveScreen(
     state: WpsPixieLiveUiState,
     onScan: () -> Unit,
     onWpsOnlyChange: (Boolean) -> Unit,
+    onAutoPixieChange: (Boolean) -> Unit,
     onSelectTarget: (NetworkTarget) -> Unit,
     onCandidatePinChange: (String) -> Unit,
     onUseGeneratedPin: () -> Unit,
     onStart: () -> Unit,
+    onStartAuto: () -> Unit,
     onStop: () -> Unit,
     onClearLogs: () -> Unit,
     modifier: Modifier = Modifier,
@@ -127,13 +135,31 @@ fun WpsPixieLiveScreen(
     val candidatePinValid =
         (state.candidatePin.length == 4 || state.candidatePin.length == 8) &&
             state.candidatePin.all { it.isDigit() }
+    val active = state.running || state.autoPixieRunning
+    val autoQueuedCount = state.autoPixieTargets.count {
+        it.status == WpsPixieAutoTargetStatus.QUEUED
+    }
+    val autoPskRecovered = state.autoPixieTargets.any {
+        it.status == WpsPixieAutoTargetStatus.PSK_RECOVERED
+    }
+    val autoFailedCount = state.autoPixieTargets.count {
+        it.status == WpsPixieAutoTargetStatus.FAILED
+    }
+    val autoQueueFinished = state.autoPixieEnabled &&
+        state.autoPixieTargets.isNotEmpty() &&
+        !state.autoPixieRunning &&
+        state.autoPixieTargets.none {
+            it.status == WpsPixieAutoTargetStatus.QUEUED ||
+                it.status == WpsPixieAutoTargetStatus.RUNNING ||
+                it.status == WpsPixieAutoTargetStatus.PIN_RECOVERED
+        }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var configExpanded by rememberSaveable { mutableStateOf(true) }
     var confirmStart by remember { mutableStateOf(false) }
     val logListState = rememberLazyListState()
 
-    LaunchedEffect(state.running) {
-        if (state.running) configExpanded = false
+    LaunchedEffect(active) {
+        if (active) configExpanded = false
     }
     LaunchedEffect(state.progressLog.size, selectedTab) {
         if (selectedTab == 1 && state.progressLog.isNotEmpty()) {
@@ -143,6 +169,16 @@ fun WpsPixieLiveScreen(
 
     val statusLabel = when {
         !connected -> "No device connected"
+        state.autoPixieRunning && state.running && state.stage == "cracking" ->
+            "Auto Pixie · cracking PIN"
+        state.autoPixieRunning -> "Auto Pixie · queue running"
+        state.autoPixieEnabled && state.error != null -> "Auto Pixie unavailable"
+        state.autoPixieEnabled && autoPskRecovered -> "Auto Pixie · PSK recovered"
+        state.autoPixieEnabled && autoQueueFinished && autoFailedCount > 0 ->
+            "Auto Pixie · queue finished"
+        state.autoPixieEnabled && autoQueueFinished -> "Auto Pixie · queue ended"
+        state.autoPixieEnabled && state.autoPixieTargets.isEmpty() -> "Auto Pixie · no targets"
+        state.autoPixieEnabled -> "Auto Pixie ready"
         state.locked -> "AP may be WPS locked"
         state.psk != null -> "PSK recovered"
         state.running && state.stage == "cracking" -> "Cracking PIN"
@@ -157,6 +193,11 @@ fun WpsPixieLiveScreen(
     }
     val statusColor = when {
         !connected -> StatusNeutral
+        state.autoPixieRunning -> StatusGreen
+        state.autoPixieEnabled && autoPskRecovered -> StatusGreen
+        state.autoPixieEnabled && autoQueueFinished && autoFailedCount > 0 -> StatusRed
+        state.autoPixieEnabled && autoQueueFinished -> StatusNeutral
+        state.autoPixieEnabled && state.autoPixieTargets.isEmpty() -> StatusAmber
         state.locked || state.error != null -> StatusRed
         state.psk != null -> StatusGreen
         state.running -> StatusGreen
@@ -185,6 +226,9 @@ fun WpsPixieLiveScreen(
                     scanning = state.scanning,
                     expanded = configExpanded,
                     wpsOnly = state.wpsOnly,
+                    autoPixieEnabled = state.autoPixieEnabled,
+                    autoPixieRunning = state.autoPixieRunning,
+                    autoQueuedCount = autoQueuedCount,
                     targets = displayedTargets,
                     selected = selected,
                     candidatePin = state.candidatePin,
@@ -192,12 +236,20 @@ fun WpsPixieLiveScreen(
                     onToggleExpanded = { configExpanded = !configExpanded },
                     onScan = onScan,
                     onWpsOnlyChange = onWpsOnlyChange,
+                    onAutoPixieChange = onAutoPixieChange,
                     onSelectTarget = onSelectTarget,
                     onCandidatePinChange = onCandidatePinChange,
                     onUseGeneratedPin = onUseGeneratedPin,
                 )
 
-                if (state.running || state.psk != null || state.recoveredPin != null ||
+                if (state.autoPixieEnabled) {
+                    AutoPixieQueueCard(
+                        state = state,
+                        statusLabel = statusLabel,
+                        statusColor = statusColor,
+                        onCopy = { clipboard.setText(AnnotatedString(it)) },
+                    )
+                } else if (state.running || state.psk != null || state.recoveredPin != null ||
                     state.error != null || state.locked || state.material != null
                 ) {
                     ResultCard(
@@ -211,7 +263,7 @@ fun WpsPixieLiveScreen(
             } else {
                 LogsCard(
                     logs = state.progressLog,
-                    running = state.running,
+                    running = active,
                     listState = logListState,
                     onCopy = { clipboard.setText(AnnotatedString(it)) },
                     onClear = onClearLogs,
@@ -223,10 +275,27 @@ fun WpsPixieLiveScreen(
             ModuleActionFab(
                 onClick = {
                     when {
-                        state.running -> onStop()
+                        active -> onStop()
+                        state.autoPixieEnabled -> {
+                            if (autoQueuedCount == 0) {
+                                Toast.makeText(
+                                    context,
+                                    "No eligible WPS targets at or stronger than " +
+                                        "$WPS_PIXIE_RSSI_CAP_DBM dBm.",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            } else {
+                                confirmStart = true
+                            }
+                        }
                         selected == null -> Toast.makeText(
                             context,
                             "Select a WPS target first.",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        selected.rssi < WPS_PIXIE_RSSI_CAP_DBM -> Toast.makeText(
+                            context,
+                            "Target is weaker than the $WPS_PIXIE_RSSI_CAP_DBM dBm hard cap.",
                             Toast.LENGTH_SHORT,
                         ).show()
                         state.locked -> Toast.makeText(
@@ -245,17 +314,55 @@ fun WpsPixieLiveScreen(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(20.dp),
-                statusAction = if (state.running) NrStatusAction.STOP else NrStatusAction.START,
+                statusAction = if (active) NrStatusAction.STOP else NrStatusAction.START,
             ) {
                 Icon(
-                    imageVector = if (state.running) Icons.Default.Stop else Icons.Default.PlayArrow,
-                    contentDescription = if (state.running) "Stop WPS attempt" else "Run WPS attempt",
+                    imageVector = if (active) Icons.Default.Stop else Icons.Default.PlayArrow,
+                    contentDescription = if (active) {
+                        if (state.autoPixieEnabled) "Stop Auto Pixie queue" else "Stop WPS attempt"
+                    } else if (state.autoPixieEnabled) {
+                        "Start Auto Pixie queue"
+                    } else {
+                        "Run WPS attempt"
+                    },
                 )
             }
         }
     }
 
-    if (confirmStart && selected != null) {
+    if (confirmStart && state.autoPixieEnabled) {
+        AlertDialog(
+            onDismissRequest = { confirmStart = false },
+            title = { Text("Run Auto Pixie queue?") },
+            text = {
+                Text(
+                    "Eligible targets: $autoQueuedCount at or stronger than " +
+                        "$WPS_PIXIE_RSSI_CAP_DBM dBm\n" +
+                        "Discovered WPS targets: ${state.autoPixieTargets.size}\n" +
+                        "Skipped targets: ${state.autoPixieTargets.count { it.status == WpsPixieAutoTargetStatus.SKIPPED }}\n\n" +
+                        "Auto Pixie uses only the current scan snapshot, processes one target " +
+                        "at a time strongest-first, and stops after the first PSK recovery. " +
+                        "It will not rescan automatically.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmStart = false
+                        onStartAuto()
+                    },
+                    enabled = autoQueuedCount > 0,
+                ) {
+                    Text("Run queue")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmStart = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    } else if (confirmStart && selected != null) {
         AlertDialog(
             onDismissRequest = { confirmStart = false },
             title = { Text("Run WPS Pixie Dust attempt?") },
@@ -309,6 +416,9 @@ private fun TargetConfigCard(
     scanning: Boolean,
     expanded: Boolean,
     wpsOnly: Boolean,
+    autoPixieEnabled: Boolean,
+    autoPixieRunning: Boolean,
+    autoQueuedCount: Int,
     targets: List<NetworkTarget>,
     selected: NetworkTarget?,
     candidatePin: String,
@@ -316,13 +426,14 @@ private fun TargetConfigCard(
     onToggleExpanded: () -> Unit,
     onScan: () -> Unit,
     onWpsOnlyChange: (Boolean) -> Unit,
+    onAutoPixieChange: (Boolean) -> Unit,
     onSelectTarget: (NetworkTarget) -> Unit,
     onCandidatePinChange: (String) -> Unit,
     onUseGeneratedPin: () -> Unit,
 ) {
     var pinEditorExpanded by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(running) {
-        if (running) pinEditorExpanded = false
+    LaunchedEffect(running, autoPixieRunning) {
+        if (running || autoPixieRunning) pinEditorExpanded = false
     }
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -351,14 +462,21 @@ private fun TargetConfigCard(
                         color = NrOnSurface,
                     )
                     Text(
-                        text = selected?.let {
-                            "${it.ssid.ifBlank { "(hidden)" }} · ${it.bssid} · ch ${it.channel}"
-                        } ?: "Select a WPS-enabled target",
+                        text = when {
+                            autoPixieEnabled ->
+                                "Auto queue · $autoQueuedCount queued · $WPS_PIXIE_RSSI_CAP_DBM dBm cap"
+                            selected != null ->
+                                "${selected.ssid.ifBlank { "(hidden)" }} · ${selected.bssid} · ch ${selected.channel}"
+                            else -> "Select a WPS-enabled target"
+                        },
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         color = NrOnSurfaceVariant,
                     )
                 }
-                IconButton(onClick = onToggleExpanded, enabled = !running) {
+                IconButton(
+                    onClick = onToggleExpanded,
+                    enabled = !running && !autoPixieRunning,
+                ) {
                     Icon(
                         imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                         contentDescription = if (expanded) "Collapse target selection" else "Expand target selection",
@@ -370,7 +488,10 @@ private fun TargetConfigCard(
             NrAnimatedVisibility(visible = expanded) {
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onScan, enabled = connected && !scanning && !running) {
+                    OutlinedButton(
+                        onClick = onScan,
+                        enabled = connected && !scanning && !running && !autoPixieRunning,
+                    ) {
                         if (scanning) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
@@ -390,11 +511,56 @@ private fun TargetConfigCard(
                         selected = wpsOnly,
                         onClick = { onWpsOnlyChange(!wpsOnly) },
                         label = "WPS only",
-                        enabled = !running,
+                        enabled = !running && !autoPixieRunning,
                     )
                 }
 
-                if (selected != null) {
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Auto Pixie",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = NrOnSurface,
+                        )
+                        Text(
+                            text = "Current scan only · strongest first · " +
+                                "$WPS_PIXIE_RSSI_CAP_DBM dBm hard cap",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NrOnSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = autoPixieEnabled,
+                        onCheckedChange = onAutoPixieChange,
+                        enabled = !running && !autoPixieRunning && !scanning,
+                    )
+                }
+
+                if (autoPixieEnabled) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = when {
+                            autoPixieRunning && running ->
+                                "Auto Pixie is running the current target. Use Stop to cancel the queue."
+                            autoPixieRunning ->
+                                "Auto Pixie is advancing the queue. Use Stop to cancel."
+                            autoQueuedCount > 0 ->
+                                "$autoQueuedCount eligible target(s) queued. Start from the action button."
+                            else ->
+                                "Queue is finished. Toggle Auto Pixie off and on to rebuild it, " +
+                                    "or scan again."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (autoPixieRunning || autoQueuedCount > 0) StatusGreen else StatusAmber,
+                    )
+                }
+
+                if (selected != null && !autoPixieEnabled) {
                     Spacer(Modifier.height(10.dp))
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -488,7 +654,7 @@ private fun TargetConfigCard(
                     }
                 }
 
-                if (targets.isNotEmpty()) {
+                if (!autoPixieEnabled && targets.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
                     LazyColumn(
                         modifier = Modifier
@@ -516,7 +682,7 @@ private fun TargetConfigCard(
                             )
                         }
                     }
-                } else if (!scanning) {
+                } else if (!scanning && !autoPixieEnabled) {
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = "No matching networks yet. Run a scan to populate this list.",
@@ -525,6 +691,192 @@ private fun TargetConfigCard(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AutoPixieQueueCard(
+    state: WpsPixieLiveUiState,
+    statusLabel: String,
+    statusColor: androidx.compose.ui.graphics.Color,
+    onCopy: (String) -> Unit,
+) {
+    val recovered = state.autoPixieTargets.count {
+        it.status == WpsPixieAutoTargetStatus.PSK_RECOVERED
+    }
+    val failed = state.autoPixieTargets.count {
+        it.status == WpsPixieAutoTargetStatus.FAILED
+    }
+    val skipped = state.autoPixieTargets.count {
+        it.status == WpsPixieAutoTargetStatus.SKIPPED
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Auto Pixie queue",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = NrOnSurface,
+            )
+            StatusIndicator(label = statusLabel, color = statusColor)
+            Text(
+                text = "Current scan snapshot · one target at a time · strongest RSSI first · " +
+                    "$WPS_PIXIE_RSSI_CAP_DBM dBm hard cap",
+                style = MaterialTheme.typography.bodySmall,
+                color = NrOnSurfaceVariant,
+            )
+            Text(
+                text = "$recovered recovered · $failed failed · $skipped skipped",
+                style = MaterialTheme.typography.labelMedium,
+                color = NrOnSurfaceVariant,
+            )
+            if (state.message.isNotBlank()) {
+                Text(
+                    text = state.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (state.error != null) StatusRed else NrOnSurfaceVariant,
+                )
+            }
+            if (state.autoPixieTargets.isEmpty()) {
+                Text(
+                    text = "No actionable WPS targets are available in the current scan snapshot.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StatusAmber,
+                )
+            } else {
+                state.autoPixieTargets.forEach { target ->
+                    AutoPixieTargetCard(target = target, onCopy = onCopy)
+                }
+            }
+            if (state.error != null) {
+                Text(
+                    text = state.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StatusRed,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AutoPixieTargetCard(
+    target: WpsPixieAutoTarget,
+    onCopy: (String) -> Unit,
+) {
+    val statusColor = when (target.status) {
+        WpsPixieAutoTargetStatus.FAILED -> StatusRed
+        WpsPixieAutoTargetStatus.RUNNING,
+        WpsPixieAutoTargetStatus.PIN_RECOVERED,
+        WpsPixieAutoTargetStatus.PSK_RECOVERED -> StatusGreen
+
+        WpsPixieAutoTargetStatus.QUEUED,
+        WpsPixieAutoTargetStatus.SKIPPED -> StatusNeutral
+    }
+    val statusLabel = when (target.status) {
+        WpsPixieAutoTargetStatus.QUEUED -> "Queued"
+        WpsPixieAutoTargetStatus.RUNNING -> "Running"
+        WpsPixieAutoTargetStatus.PIN_RECOVERED -> "PIN recovered"
+        WpsPixieAutoTargetStatus.PSK_RECOVERED -> "PSK recovered"
+        WpsPixieAutoTargetStatus.FAILED -> "Failed"
+        WpsPixieAutoTargetStatus.SKIPPED -> "Skipped"
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant),
+        shape = RoundedCornerShape(10.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = target.target.ssid.ifBlank { "(hidden)" },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = NrOnSurface,
+                    )
+                    Text(
+                        text = "${target.target.bssid} · ch ${target.target.channel} · " +
+                            "${target.target.rssi} dBm",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                        ),
+                        color = NrOnSurfaceVariant,
+                    )
+                }
+                StatusIndicator(label = statusLabel, color = statusColor)
+            }
+            if (target.message.isNotBlank()) {
+                Text(
+                    text = target.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (target.status == WpsPixieAutoTargetStatus.FAILED) {
+                        StatusRed
+                    } else {
+                        NrOnSurfaceVariant
+                    },
+                )
+            }
+            target.pin?.let { pin ->
+                AutoPixieCopyValueRow(
+                    label = "WPS PIN",
+                    value = pin,
+                    copyDescription = "Copy recovered WPS PIN",
+                    onCopy = onCopy,
+                )
+            }
+            target.psk?.let { psk ->
+                AutoPixieCopyValueRow(
+                    label = "PASSWORD",
+                    value = psk,
+                    copyDescription = "Copy recovered WPA password",
+                    onCopy = onCopy,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AutoPixieCopyValueRow(
+    label: String,
+    value: String,
+    copyDescription: String,
+    onCopy: (String) -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = NrOnSurfaceVariant,
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = StatusGreen,
+            )
+        }
+        IconButton(onClick = { onCopy(value) }) {
+            Icon(
+                Icons.Default.ContentCopy,
+                contentDescription = copyDescription,
+                tint = StatusGreen,
+            )
         }
     }
 }
