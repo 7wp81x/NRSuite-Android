@@ -46,3 +46,15 @@ LOCAL_STATIC_LIBRARIES := usb1.0
 LOCAL_LDLIBS := -llog
 
 include $(BUILD_SHARED_LIBRARY)
+
+# ---------------------------------------------------------------------------
+# WPA2-PSK candidate verification hot loop
+# ---------------------------------------------------------------------------
+include $(CLEAR_VARS)
+
+LOCAL_MODULE := nrsuitewpa
+LOCAL_SRC_FILES := wpa_cracker.c
+LOCAL_CFLAGS := -O3 -pthread -Wall -Wextra -Wno-unused-parameter
+LOCAL_LDLIBS := -llog
+
+include $(BUILD_SHARED_LIBRARY)

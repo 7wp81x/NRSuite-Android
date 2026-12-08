@@ -56,6 +56,7 @@ import com.swp81x.nrsuite.core.wpa.CrackerSessionStatus
 import com.swp81x.nrsuite.core.wpa.CrackerSourceType
 import com.swp81x.nrsuite.core.wpa.CrackerTargetSnapshot
 import com.swp81x.nrsuite.core.wpa.CrackerTargetStatus
+import com.swp81x.nrsuite.core.wpa.WpaCrackerBackend
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
@@ -96,6 +97,8 @@ fun WpaCrackerScreen(
     progressFraction: Float,
     progressKnown: Boolean,
     savedSessions: List<CrackerSessionSnapshot>,
+    backend: WpaCrackerBackend,
+    nativeAvailable: Boolean,
     onSourceSelected: (CrackerSourceType) -> Unit,
     onSelectSession: (CredentialSession?) -> Unit,
     onSelectCapturedHandshake: (CapturedHandshakeEntry) -> Unit,
@@ -108,6 +111,7 @@ fun WpaCrackerScreen(
     onSelectAllTargets: (Boolean) -> Unit,
     onChooseWordlist: () -> Unit,
     onClearWordlist: () -> Unit,
+    onBackendSelected: (WpaCrackerBackend) -> Unit,
     onStart: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
@@ -366,6 +370,42 @@ fun WpaCrackerScreen(
                                 Text("Remove")
                             }
                         }
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Engine",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = NrOnSurfaceVariant,
+                        )
+                        NrFilterChip(
+                            selected = backend == WpaCrackerBackend.AUTO,
+                            onClick = { onBackendSelected(WpaCrackerBackend.AUTO) },
+                            label = "Auto",
+                            enabled = !running,
+                        )
+                        NrFilterChip(
+                            selected = backend == WpaCrackerBackend.KOTLIN,
+                            onClick = { onBackendSelected(WpaCrackerBackend.KOTLIN) },
+                            label = "Kotlin",
+                            enabled = !running,
+                        )
+                        NrFilterChip(
+                            selected = backend == WpaCrackerBackend.NATIVE,
+                            onClick = { onBackendSelected(WpaCrackerBackend.NATIVE) },
+                            label = "Native",
+                            enabled = !running && nativeAvailable,
+                        )
+                    }
+                    if (!nativeAvailable) {
+                        Text(
+                            text = "Native engine unavailable; Kotlin fallback will be used.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StatusAmber,
+                        )
                     }
                 }
             }

@@ -19,3 +19,7 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# Keep JNI entry points reachable by their native symbol names.
+-keepclasseswithmembernames class * {
+    native <methods>;
+}

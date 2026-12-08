@@ -1,6 +1,7 @@
 package com.swp81x.nrsuite.core.wpa
 
 import java.io.BufferedReader
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
@@ -13,9 +14,9 @@ import kotlinx.coroutines.channels.ClosedSendChannelException
 /**
  * Offline wordlist runner for WPA2-PSK handshakes.
  *
- * PBKDF2 is the bottleneck, so candidates are distributed across a small pool
- * of worker coroutines. The pool size is intentionally capped to avoid
- * saturating low-end devices and thermal-throttling immediately.
+ * Kotlin keeps ownership of the wordlist, validation, pause/stop, progress,
+ * and result lifecycle. The optional native backend receives only bounded
+ * batches of already-validated passphrases.
  */
 object WpaCracker {
 
@@ -32,6 +33,7 @@ object WpaCracker {
         initialTested: Long = 0L,
         shouldStop: () -> Boolean,
         shouldPause: () -> Boolean = { false },
+        backend: WpaCrackerBackend = WpaCrackerBackend.KOTLIN,
         onProgress: (Progress) -> Unit,
     ): String? {
         if (!handshake.isComplete || ssid.isBlank()) return null
@@ -41,6 +43,8 @@ object WpaCracker {
         val found = AtomicReference<String?>(null)
         val channel = Channel<String>(capacity = WORK_QUEUE_CAPACITY)
         val parallelism = defaultParallelism()
+        val effectiveBackend = resolveBackend(backend)
+        val nativeFailed = AtomicBoolean(false)
 
         try {
             coroutineScope {
@@ -67,29 +71,54 @@ object WpaCracker {
 
                 repeat(parallelism) {
                     launch(Dispatchers.Default) {
-                        for (candidate in channel) {
-                            awaitWhilePaused(shouldStop, shouldPause)
-                            if (shouldStop()) {
-                                channel.close()
-                                break
-                            }
-                            if (found.get() != null) break
+                        val batch = ArrayList<String>(BATCH_SIZE)
+                        try {
+                            for (candidate in channel) {
+                                awaitWhilePaused(shouldStop, shouldPause)
+                                if (shouldStop() || found.get() != null) break
 
-                            val testedNow = tested.incrementAndGet()
-                            if (candidate.length in 8..63) {
-                                val matches = runCatching {
-                                    WpaHandshakeVerifier.verify(handshake, ssid, candidate)
-                                }.getOrDefault(false)
-                                if (matches) {
-                                    found.compareAndSet(null, candidate)
-                                    channel.close()
-                                    break
+                                val testedNow = tested.incrementAndGet()
+                                if (WpaHandshakeVerifier.isValidPassphrase(candidate)) {
+                                    batch.add(candidate)
+                                }
+
+                                if (batch.size >= BATCH_SIZE) {
+                                    val match = verifyCandidates(
+                                        handshake = handshake,
+                                        ssid = ssid,
+                                        candidates = batch,
+                                        backend = effectiveBackend,
+                                        nativeFailed = nativeFailed,
+                                    )
+                                    batch.clear()
+                                    if (match != null) {
+                                        found.compareAndSet(null, match)
+                                        channel.close()
+                                        break
+                                    }
+                                    emitProgress(startNanos, testedNow, onProgress)
+                                }
+
+                                if ((testedNow - initialTested) % PROGRESS_INTERVAL == 0L) {
+                                    emitProgress(startNanos, testedNow, onProgress)
                                 }
                             }
 
-                            if ((testedNow - initialTested) % PROGRESS_INTERVAL == 0L) {
-                                emitProgress(startNanos, testedNow, onProgress)
+                            if (batch.isNotEmpty() && !shouldStop() && found.get() == null) {
+                                val match = verifyCandidates(
+                                    handshake = handshake,
+                                    ssid = ssid,
+                                    candidates = batch,
+                                    backend = effectiveBackend,
+                                    nativeFailed = nativeFailed,
+                                )
+                                if (match != null) {
+                                    found.compareAndSet(null, match)
+                                    channel.close()
+                                }
                             }
+                        } finally {
+                            channel.close()
                         }
                     }
                 }
@@ -102,6 +131,31 @@ object WpaCracker {
 
         emitProgress(startNanos, tested.get(), onProgress)
         return found.get()
+    }
+
+    private fun verifyCandidates(
+        handshake: WpaHandshake,
+        ssid: String,
+        candidates: List<String>,
+        backend: WpaCrackerBackend,
+        nativeFailed: AtomicBoolean,
+    ): String? {
+        if (backend == WpaCrackerBackend.NATIVE && !nativeFailed.get()) {
+            try {
+                return NativeWpaCracker.verifyBatch(handshake, ssid, candidates)
+            } catch (_: Throwable) {
+                // Keep the run alive on the Kotlin path if the native bridge is
+                // unavailable on a particular ABI/device.
+                nativeFailed.set(true)
+            }
+        }
+        return WpaHandshakeVerifier.verifyBatch(handshake, ssid, candidates)
+    }
+
+    private fun resolveBackend(requested: WpaCrackerBackend): WpaCrackerBackend = when {
+        requested == WpaCrackerBackend.KOTLIN -> WpaCrackerBackend.KOTLIN
+        NativeWpaCracker.isAvailable -> WpaCrackerBackend.NATIVE
+        else -> WpaCrackerBackend.KOTLIN
     }
 
     private suspend fun awaitWhilePaused(
@@ -132,6 +186,7 @@ object WpaCracker {
         Runtime.getRuntime().availableProcessors().coerceIn(2, MAX_WORKERS)
 
     private const val WORK_QUEUE_CAPACITY = 64
+    private const val BATCH_SIZE = 64
     private const val PROGRESS_INTERVAL = 25L
     private const val MAX_WORKERS = 4
     private const val PAUSE_POLL_MS = 25L

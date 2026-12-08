@@ -12,7 +12,7 @@ object WpaHandshakeVerifier {
     fun verify(handshake: WpaHandshake, ssid: String, passphrase: String): Boolean {
         if (!handshake.isComplete) return false
         if (handshake.keyDescriptorVersion != 2) return false
-        if (ssid.isBlank() || passphrase.length !in 8..63) return false
+        if (ssid.isBlank() || !isValidPassphrase(passphrase)) return false
 
         val pmk = derivePmk(passphrase, ssid)
         val ptk = derivePtk(
@@ -31,6 +31,15 @@ object WpaHandshakeVerifier {
         val computedMic = hmacSha1(kck, eapol).copyOfRange(0, 16)
         return computedMic.contentEquals(handshake.mic)
     }
+
+    internal fun isValidPassphrase(passphrase: String): Boolean =
+        passphrase.toByteArray(Charsets.UTF_8).size in 8..63
+
+    internal fun verifyBatch(
+        handshake: WpaHandshake,
+        ssid: String,
+        candidates: List<String>,
+    ): String? = candidates.firstOrNull { verify(handshake, ssid, it) }
 
     fun derivePmk(passphrase: String, ssid: String): ByteArray {
         val spec = PBEKeySpec(passphrase.toCharArray(), ssid.toByteArray(Charsets.UTF_8), 4096, 256)

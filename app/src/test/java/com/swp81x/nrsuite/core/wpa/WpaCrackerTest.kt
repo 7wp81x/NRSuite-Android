@@ -54,6 +54,60 @@ class WpaCrackerTest {
         assertEquals(password, found)
     }
 
+    @Test
+    fun `finds a password after more than one kotlin batch`() {
+        val handshake = knownHandshake()
+        val wordlist = buildString {
+            for (index in 0 until 130) {
+                append("wrong-password-")
+                append(index)
+                append('\n')
+            }
+            append("correct-horse\n")
+        }.reader().buffered()
+
+        val found = runBlocking {
+            WpaCracker.crack(
+                handshake = handshake,
+                ssid = "TestNetwork",
+                wordlist = wordlist,
+                shouldStop = { false },
+                backend = WpaCrackerBackend.KOTLIN,
+                onProgress = {},
+            )
+        }
+
+        assertEquals("correct-horse", found)
+    }
+
+    private fun knownHandshake(): WpaHandshake {
+        val bssid = byteArrayOf(
+            0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte(),
+            0xDD.toByte(), 0xEE.toByte(), 0xFF.toByte(),
+        )
+        val station = byteArrayOf(0x11, 0x22, 0x33, 0x44, 0x55, 0x66)
+        val aNonce = ByteArray(32) { (it + 1).toByte() }
+        val sNonce = ByteArray(32) { (it + 33).toByte() }
+        val pmk = WpaHandshakeVerifier.derivePmk("correct-horse", "TestNetwork")
+        val ptk = WpaHandshakeVerifier.derivePtk(pmk, bssid, station, aNonce, sNonce)
+        val eapolM2 = ByteArray(100)
+        val mic = hmacSha1(ptk.copyOfRange(0, 16), eapolM2).copyOf(16)
+        System.arraycopy(mic, 0, eapolM2, MIC_OFFSET, mic.size)
+        return WpaHandshake(
+            m1Bssid = bssid,
+            m1Station = station,
+            aNonce = aNonce,
+            m1ReplayCounter = 1L,
+            m2Bssid = bssid,
+            m2Station = station,
+            sNonce = sNonce,
+            eapolM2 = eapolM2,
+            mic = mic,
+            m2ReplayCounter = 1L,
+            keyDescriptorVersion = 2,
+        )
+    }
+
     private fun hmacSha1(key: ByteArray, data: ByteArray): ByteArray {
         val mac = Mac.getInstance("HmacSHA1")
         mac.init(SecretKeySpec(key, "HmacSHA1"))

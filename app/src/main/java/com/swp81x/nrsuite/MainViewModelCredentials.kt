@@ -18,6 +18,7 @@ import com.swp81x.nrsuite.core.wpa.CrackerTargetSnapshot
 import com.swp81x.nrsuite.core.wpa.CrackerTargetStatus
 import com.swp81x.nrsuite.core.wpa.Pcap22000Candidate
 import com.swp81x.nrsuite.core.wpa.WpaCracker
+import com.swp81x.nrsuite.core.wpa.WpaCrackerBackend
 import com.swp81x.nrsuite.core.wpa.WpaHandshake
 import com.swp81x.nrsuite.core.wpa.WpaPcapAnalysis
 import com.swp81x.nrsuite.core.wpa.analyzeWpaPcap
@@ -796,6 +797,17 @@ internal fun MainViewModel.resumeCrackerImpl() {
     updateForegroundService()
 }
 
+internal fun MainViewModel.setCrackerBackendImpl(backend: WpaCrackerBackend) {
+    if (_crackerRunning.value) return
+    val effective = if (backend == WpaCrackerBackend.NATIVE && !crackerNativeAvailable) {
+        WpaCrackerBackend.KOTLIN
+    } else {
+        backend
+    }
+    _crackerBackend.value = effective
+    preferences.edit().putString(PREF_WPA_CRACKER_BACKEND, effective.name).apply()
+}
+
 internal fun MainViewModel.startCrackerImpl() {
     if (_crackerRunning.value) return
     val wordlist = _crackerWordlist.value ?: run {
@@ -878,6 +890,7 @@ internal fun MainViewModel.startCrackerImpl() {
                             crackerStopRequested || job?.isActive != true
                         },
                         shouldPause = { crackerPauseRequested },
+                        backend = _crackerBackend.value,
                         onProgress = { progress ->
                             val fraction = if (stream.totalBytes > 0) {
                                 (stream.countingInput.bytesRead.get().toDouble() /

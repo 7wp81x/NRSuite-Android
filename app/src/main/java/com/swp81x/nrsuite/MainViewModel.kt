@@ -129,6 +129,8 @@ import com.swp81x.nrsuite.core.wifi.PcapSsidParser
 import com.swp81x.nrsuite.core.wpa.CrackerSessionSnapshot
 import com.swp81x.nrsuite.core.wpa.CrackerSessionStatus
 import com.swp81x.nrsuite.core.wpa.CrackerSessionStore
+import com.swp81x.nrsuite.core.wpa.NativeWpaCracker
+import com.swp81x.nrsuite.core.wpa.WpaCrackerBackend
 import com.swp81x.nrsuite.core.wpa.CrackerSourceType
 import com.swp81x.nrsuite.core.wpa.CrackerTargetSnapshot
 import com.swp81x.nrsuite.core.wpa.CrackerTargetStatus
@@ -223,6 +225,7 @@ internal const val PREF_REMOTE_AUTO_OPEN_WIFI_SETTINGS = "remote_auto_open_wifi_
 internal const val PREF_SERIAL_MONITOR_SHOW_TIMESTAMPS = "serial_monitor_show_timestamps"
 internal const val PREF_SERIAL_MONITOR_WRAP_LINES = "serial_monitor_wrap_lines"
 internal const val PREF_SERIAL_MONITOR_TEXT_SIZE_SP = "serial_monitor_text_size_sp"
+internal const val PREF_WPA_CRACKER_BACKEND = "wpa_cracker_backend"
 
 class MainViewModel(internal val app: Application) {
     internal val scope = CoroutineScope(
@@ -1212,6 +1215,20 @@ class MainViewModel(internal val app: Application) {
     val crackerProgressFraction: StateFlow<Float> = _crackerProgressFraction.asStateFlow()
     internal val _crackerProgressKnown = MutableStateFlow(false)
     val crackerProgressKnown: StateFlow<Boolean> = _crackerProgressKnown.asStateFlow()
+
+    val crackerNativeAvailable: Boolean = NativeWpaCracker.isAvailable
+    internal val _crackerBackend = MutableStateFlow(
+        WpaCrackerBackend.fromStored(
+            preferences.getString(PREF_WPA_CRACKER_BACKEND, null),
+        ).let { stored ->
+            if (stored == WpaCrackerBackend.NATIVE && !crackerNativeAvailable) {
+                WpaCrackerBackend.KOTLIN
+            } else {
+                stored
+            }
+        },
+    )
+    val crackerBackend: StateFlow<WpaCrackerBackend> = _crackerBackend.asStateFlow()
 
     internal val _crackerSessions = MutableStateFlow<List<CrackerSessionSnapshot>>(emptyList())
     val crackerSessions: StateFlow<List<CrackerSessionSnapshot>> = _crackerSessions.asStateFlow()
@@ -2584,6 +2601,9 @@ class MainViewModel(internal val app: Application) {
     fun startAutoPixie() = this.startAutoPixieImpl()
     fun setWpsCandidatePin(value: String) = this.setWpsCandidatePinImpl(value)
     fun useGeneratedWpsPin() = this.useGeneratedWpsPinImpl()
+
+    fun setCrackerBackend(backend: WpaCrackerBackend) =
+        this.setCrackerBackendImpl(backend)
 
     fun startWpsPixieLiveAttempt(pin: String? = null, source: WpsPinSource? = null) =
         this.startWpsPixieLiveAttemptImpl(pin, source)
