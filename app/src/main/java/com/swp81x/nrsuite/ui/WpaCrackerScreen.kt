@@ -57,10 +57,12 @@ import com.swp81x.nrsuite.core.wpa.CrackerSourceType
 import com.swp81x.nrsuite.core.wpa.CrackerTargetSnapshot
 import com.swp81x.nrsuite.core.wpa.CrackerTargetStatus
 import com.swp81x.nrsuite.core.wpa.WpaCrackerBackend
+import com.swp81x.nrsuite.core.wordlist.ManagedWordlist
 import com.swp81x.nrsuite.core.wpa.WpaCrackerBenchmarkResult
 import com.swp81x.nrsuite.ui.components.NetworkStatusBadge
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.NrStatusAction
+import com.swp81x.nrsuite.ui.components.SavedItemDropdown
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrOutline
@@ -89,6 +91,9 @@ fun WpaCrackerScreen(
     manualMode: Boolean,
     manualSsid: String,
     wordlistName: String?,
+    managedWordlists: List<ManagedWordlist>,
+    wordlistsLoading: Boolean,
+    wordlistsMessage: String?,
     running: Boolean,
     paused: Boolean,
     tested: Long,
@@ -124,6 +129,9 @@ fun WpaCrackerScreen(
     onToggleTarget: (String, Boolean) -> Unit,
     onSelectAllTargets: (Boolean) -> Unit,
     onChooseWordlist: () -> Unit,
+    onSelectManagedWordlist: (ManagedWordlist) -> Unit,
+    onRefreshWordlists: () -> Unit,
+    onOpenWordlistManager: () -> Unit,
     onClearWordlist: () -> Unit,
     onBackendSelected: (WpaCrackerBackend) -> Unit,
     onWorkerCountSelected: (Int) -> Unit,
@@ -403,35 +411,61 @@ fun WpaCrackerScreen(
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Wordlist",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = wordlistName ?: "No wordlist selected",
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = if (wordlistName != null) NrOnSurface else NrOnSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Wordlist",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onRefreshWordlists, enabled = !running && !wordlistsLoading) {
+                            Text("Refresh")
+                        }
+                        TextButton(onClick = onOpenWordlistManager, enabled = !running) {
+                            Text("Manage")
+                        }
+                    }
+                    val managedByUri = managedWordlists.associateBy { it.uri }
+                    SavedItemDropdown(
+                        label = "Managed wordlists",
+                        selectedName = wordlistName?.let { name ->
+                            managedWordlists.firstOrNull { it.name == name }?.uri
+                        },
+                        selectedDisplayName = wordlistName,
+                        names = managedWordlists.map { it.uri },
+                        enabled = !running,
+                        itemLabel = { uri -> managedByUri[uri]?.name ?: uri },
+                        itemSupportingText = { uri ->
+                            managedByUri[uri]?.let { "${formatWordlistBytes(it.sizeBytes)}" }
+                        },
+                        onSelect = { uri ->
+                            managedByUri[uri]?.let(onSelectManagedWordlist)
+                        },
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = onChooseWordlist, enabled = !running) {
                             Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(if (wordlistName == null) "Choose wordlist" else "Change")
+                            Text("Custom file")
                         }
                         if (wordlistName != null) {
                             TextButton(onClick = onClearWordlist, enabled = !running) {
                                 Text("Remove")
                             }
                         }
-                        TextButton(
-                            onClick = onOpenWordlistGenerator,
-                            enabled = !running,
-                        ) {
+                        TextButton(onClick = onOpenWordlistGenerator, enabled = !running) {
                             Text("Generate")
                         }
+                    }
+                    if (wordlistsLoading) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    wordlistsMessage?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NrOnSurfaceVariant,
+                        )
                     }
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -804,6 +838,12 @@ fun WpaCrackerScreen(
             },
         )
     }
+}
+
+private fun formatWordlistBytes(bytes: Long): String = when {
+    bytes >= 1_048_576L -> String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
+    bytes >= 1_024L -> String.format(Locale.US, "%.1f KB", bytes / 1_024.0)
+    else -> "$bytes B"
 }
 
 private fun isCapturedHandshakeCracked(

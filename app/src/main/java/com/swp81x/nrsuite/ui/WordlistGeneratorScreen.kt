@@ -72,7 +72,7 @@ internal fun WordlistGeneratorScreen(
     var maxLengthText by rememberSaveable { mutableStateOf("63") }
     var maxCandidatesText by rememberSaveable { mutableStateOf("1000000") }
     var caseVariants by rememberSaveable { mutableStateOf(true) }
-    var leetVariants by rememberSaveable { mutableStateOf(true) }
+    var leetVariants by rememberSaveable { mutableStateOf(false) }
     var includeSuffixes by rememberSaveable { mutableStateOf(true) }
     var alphaFirst by rememberSaveable { mutableStateOf(false) }
     var deduplicate by rememberSaveable { mutableStateOf(true) }
@@ -102,6 +102,7 @@ internal fun WordlistGeneratorScreen(
             "Upper bound: ${String.format(Locale.US, "%,d", estimate.upperBound)} candidate(s)"
         }
     }
+    val examples = remember(options) { buildGeneratorExamples(options) }
 
     Column(
         modifier = modifier
@@ -184,6 +185,35 @@ internal fun WordlistGeneratorScreen(
                 }
                 GeneratorToggle("Alpha first", alphaFirst, !state.running) { alphaFirst = it }
                 GeneratorToggle("Deduplicate", deduplicate, !state.running) { deduplicate = it }
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = NrSurface),
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Example output",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = NrOnSurface,
+                )
+                Text(
+                    text = "Illustrative combinations from the current tokens and options.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NrOnSurfaceVariant,
+                )
+                examples.forEach { example ->
+                    Text(
+                        text = example,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                        ),
+                        color = if (example.isBlank()) NrOnSurfaceVariant else StatusGreen,
+                    )
+                }
             }
         }
 
@@ -374,6 +404,37 @@ private fun GeneratorToggle(
             enabled = enabled,
         )
     }
+}
+
+private fun buildGeneratorExamples(options: WordlistGeneratorOptions): List<String> {
+    val tokens = options.tokens.ifEmpty {
+        listOf("word1", "word2", "2026")
+    }.take(3)
+    val examples = linkedSetOf<String>()
+    examples += tokens.joinToString(options.separator)
+    if (tokens.size > 1) {
+        examples += tokens.reversed().joinToString(options.separator)
+    }
+    if (options.caseVariants && tokens.isNotEmpty()) {
+        examples += tokens.mapIndexed { index, token ->
+            if (index == 0) token.replaceFirstChar { it.uppercase() } else token
+        }.joinToString(options.separator)
+    }
+    if (options.leetVariants && tokens.isNotEmpty()) {
+        val leet = tokens[0]
+            .replace('a', '4')
+            .replace('e', '3')
+            .replace('i', '1')
+            .replace('o', '0')
+            .replace('s', '5')
+        examples += (listOf(leet) + tokens.drop(1)).joinToString(options.separator)
+    }
+    val first = examples.firstOrNull().orEmpty()
+    if (options.includeSuffixes && first.length < options.minLength) {
+        examples += "${first}123"
+        examples += "${first}2026"
+    }
+    return examples.take(5).toList()
 }
 
 private fun formatBytes(bytes: Long): String = when {

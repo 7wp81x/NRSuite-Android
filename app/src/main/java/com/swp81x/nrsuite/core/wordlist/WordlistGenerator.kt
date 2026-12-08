@@ -9,7 +9,7 @@ data class WordlistGeneratorOptions(
     val minLength: Int = 8,
     val maxLength: Int = 63,
     val caseVariants: Boolean = true,
-    val leetVariants: Boolean = true,
+    val leetVariants: Boolean = false,
     val includeSuffixes: Boolean = true,
     val alphaFirst: Boolean = false,
     val deduplicate: Boolean = true,

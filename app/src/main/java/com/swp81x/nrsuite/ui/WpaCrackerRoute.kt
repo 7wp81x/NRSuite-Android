@@ -5,9 +5,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import com.swp81x.nrsuite.MainViewModel
+import com.swp81x.nrsuite.core.wordlist.ManagedWordlist
 
 @Composable
 internal fun WpaCrackerRoute(
@@ -49,6 +51,7 @@ internal fun WpaCrackerRoute(
     val benchmarkError by viewModel.crackerBenchmarkError.collectAsState()
     val handshakeScanRunning by viewModel.crackerHandshakeScanRunning.collectAsState()
     val handshakeScanMessage by viewModel.crackerHandshakeScanMessage.collectAsState()
+    val wordlistLibrary by viewModel.wordlistLibraryState.collectAsState()
 
     val wordlistPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -92,6 +95,10 @@ internal fun WpaCrackerRoute(
         }
     }
 
+    LaunchedEffect(Unit) {
+        viewModel.refreshManagedWordlists()
+    }
+
     WpaCrackerScreen(
         sessions = credentialSessions,
         capturedHandshakes = capturedHandshakes,
@@ -106,6 +113,9 @@ internal fun WpaCrackerRoute(
         manualMode = manualMode,
         manualSsid = manualSsid,
         wordlistName = wordlist?.name,
+        managedWordlists = wordlistLibrary.wordlists,
+        wordlistsLoading = wordlistLibrary.loading,
+        wordlistsMessage = wordlistLibrary.error ?: wordlistLibrary.message,
         running = running,
         paused = paused,
         tested = tested,
@@ -153,6 +163,11 @@ internal fun WpaCrackerRoute(
         onToggleTarget = viewModel::toggleCrackerTarget,
         onSelectAllTargets = viewModel::selectAllCrackerTargets,
         onChooseWordlist = { wordlistPicker.launch(arrayOf("text/plain", "*/*")) },
+        onSelectManagedWordlist = { item: ManagedWordlist ->
+            viewModel.setCrackerWordlist(Uri.parse(item.uri), item.name)
+        },
+        onRefreshWordlists = viewModel::refreshManagedWordlists,
+        onOpenWordlistManager = onOpenCredentialManager,
         onClearWordlist = viewModel::clearCrackerWordlist,
         onBackendSelected = viewModel::setCrackerBackend,
         onWorkerCountSelected = viewModel::setCrackerWorkers,

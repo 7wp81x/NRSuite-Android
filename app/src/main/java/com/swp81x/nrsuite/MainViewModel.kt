@@ -1261,6 +1261,10 @@ class MainViewModel(internal val app: Application) {
     val crackerHandshakeScanMessage: StateFlow<String?> =
         _crackerHandshakeScanMessage.asStateFlow()
 
+    internal val _wordlistLibraryState = MutableStateFlow(WordlistLibraryUiState())
+    val wordlistLibraryState: StateFlow<WordlistLibraryUiState> =
+        _wordlistLibraryState.asStateFlow()
+
     val wordlistGeneratorNativeAvailable: Boolean = NativeWordlistGenerator.isAvailable
     internal val _wordlistGeneratorRunning = MutableStateFlow(false)
     val wordlistGeneratorRunning: StateFlow<Boolean> = _wordlistGeneratorRunning.asStateFlow()
@@ -2662,6 +2666,16 @@ class MainViewModel(internal val app: Application) {
 
     fun cancelWordlistGeneration() = this.cancelWordlistGenerationImpl()
 
+    fun refreshManagedWordlists() = this.refreshManagedWordlistsImpl()
+
+    fun importManagedWordlist(uri: Uri, name: String?) =
+        this.importManagedWordlistImpl(uri, name)
+
+    fun deleteManagedWordlist(uri: String) = this.deleteManagedWordlistImpl(uri)
+
+    fun renameManagedWordlist(uri: String, newName: String) =
+        this.renameManagedWordlistImpl(uri, newName)
+
     fun startWpsPixieLiveAttempt(pin: String? = null, source: WpsPinSource? = null) =
         this.startWpsPixieLiveAttemptImpl(pin, source)
 
@@ -3619,7 +3633,7 @@ class MainViewModel(internal val app: Application) {
                 return@launch
             }
 
-            val expectedDirectories = listOf("Pcap", "DuckyEditor", "Logs", "Portals")
+            val expectedDirectories = listOf("Pcap", "DuckyEditor", "Logs", "Portals", "Wordlists")
             val readyDirectories = mutableListOf<String>()
             for (name in expectedDirectories) {
                 val existing = root.findFile(name)
