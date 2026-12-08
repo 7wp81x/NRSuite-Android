@@ -3,7 +3,9 @@ package com.swp81x.nrsuite.core.wpa
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,6 +21,15 @@ class NativeWpaCrackerTest {
             "correct-horse",
             NativeWpaCracker.verifyBatch(handshake, "TestNetwork", candidates),
         )
+    }
+
+    @Test
+    fun benchmarkReturnsPositiveRates() = runBlocking {
+        assertTrue(NativeWpaCracker.isAvailable)
+        val result = WpaCrackerBenchmarkRunner.run()
+        assertNotNull(result)
+        assertTrue(result!!.kotlinCandidatesPerSecond > 0.0)
+        assertTrue(result.nativeCandidatesPerSecond > 0.0)
     }
 
     private fun knownHandshake(): WpaHandshake {

@@ -57,6 +57,7 @@ import com.swp81x.nrsuite.core.wpa.CrackerSourceType
 import com.swp81x.nrsuite.core.wpa.CrackerTargetSnapshot
 import com.swp81x.nrsuite.core.wpa.CrackerTargetStatus
 import com.swp81x.nrsuite.core.wpa.WpaCrackerBackend
+import com.swp81x.nrsuite.core.wpa.WpaCrackerBenchmarkResult
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
@@ -69,6 +70,7 @@ import com.swp81x.nrsuite.ui.theme.StatusGreen
 import com.swp81x.nrsuite.ui.theme.StatusRed
 import com.swp81x.nrsuite.ui.util.copyWithToast
 import java.io.File
+import java.util.Locale
 
 @Composable
 fun WpaCrackerScreen(
@@ -99,6 +101,9 @@ fun WpaCrackerScreen(
     savedSessions: List<CrackerSessionSnapshot>,
     backend: WpaCrackerBackend,
     nativeAvailable: Boolean,
+    benchmarkRunning: Boolean,
+    benchmarkResult: WpaCrackerBenchmarkResult?,
+    benchmarkError: String?,
     onSourceSelected: (CrackerSourceType) -> Unit,
     onSelectSession: (CredentialSession?) -> Unit,
     onSelectCapturedHandshake: (CapturedHandshakeEntry) -> Unit,
@@ -112,6 +117,7 @@ fun WpaCrackerScreen(
     onChooseWordlist: () -> Unit,
     onClearWordlist: () -> Unit,
     onBackendSelected: (WpaCrackerBackend) -> Unit,
+    onRunBenchmark: () -> Unit,
     onStart: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
@@ -416,6 +422,65 @@ fun WpaCrackerScreen(
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Engine benchmark",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedButton(
+                            onClick = onRunBenchmark,
+                            enabled = !running && !benchmarkRunning && nativeAvailable,
+                        ) {
+                            Text(if (benchmarkRunning) "Running…" else "Benchmark")
+                        }
+                    }
+                    Text(
+                        text = "Single-thread hot-loop comparison.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                    if (benchmarkRunning) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    benchmarkError?.let { error ->
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusRed,
+                        )
+                    }
+                    benchmarkResult?.let { result ->
+                        Text(
+                            text = "Kotlin ${formatCandidateRate(result.kotlinCandidatesPerSecond)}" +
+                                " · Native ${formatCandidateRate(result.nativeCandidatesPerSecond)}",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                            ),
+                            color = NrOnSurface,
+                        )
+                        val speedup = result.nativeSpeedup
+                        Text(
+                            text = if (speedup >= 1.0) {
+                                "Native ${String.format(Locale.US, "%.2f", speedup)}× faster"
+                            } else {
+                                "Native ${String.format(Locale.US, "%.2f", speedup)}× " +
+                                    "(Kotlin is faster)"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (speedup >= 1.0) StatusGreen else StatusAmber,
+                        )
+                    }
+                }
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = NrSurface),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "Progress",
                         style = MaterialTheme.typography.titleSmall,
@@ -556,6 +621,12 @@ fun WpaCrackerScreen(
             },
         )
     }
+}
+
+private fun formatCandidateRate(rate: Double): String = when {
+    rate >= 1_000_000.0 -> String.format(Locale.US, "%.2fM/s", rate / 1_000_000.0)
+    rate >= 1_000.0 -> String.format(Locale.US, "%.1fk/s", rate / 1_000.0)
+    else -> String.format(Locale.US, "%.0f/s", rate)
 }
 
 @Composable

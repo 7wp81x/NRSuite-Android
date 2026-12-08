@@ -131,6 +131,7 @@ import com.swp81x.nrsuite.core.wpa.CrackerSessionStatus
 import com.swp81x.nrsuite.core.wpa.CrackerSessionStore
 import com.swp81x.nrsuite.core.wpa.NativeWpaCracker
 import com.swp81x.nrsuite.core.wpa.WpaCrackerBackend
+import com.swp81x.nrsuite.core.wpa.WpaCrackerBenchmarkResult
 import com.swp81x.nrsuite.core.wpa.CrackerSourceType
 import com.swp81x.nrsuite.core.wpa.CrackerTargetSnapshot
 import com.swp81x.nrsuite.core.wpa.CrackerTargetStatus
@@ -1229,6 +1230,14 @@ class MainViewModel(internal val app: Application) {
         },
     )
     val crackerBackend: StateFlow<WpaCrackerBackend> = _crackerBackend.asStateFlow()
+
+    internal val _crackerBenchmarkRunning = MutableStateFlow(false)
+    val crackerBenchmarkRunning: StateFlow<Boolean> = _crackerBenchmarkRunning.asStateFlow()
+    internal val _crackerBenchmarkResult = MutableStateFlow<WpaCrackerBenchmarkResult?>(null)
+    val crackerBenchmarkResult: StateFlow<WpaCrackerBenchmarkResult?> =
+        _crackerBenchmarkResult.asStateFlow()
+    internal val _crackerBenchmarkError = MutableStateFlow<String?>(null)
+    val crackerBenchmarkError: StateFlow<String?> = _crackerBenchmarkError.asStateFlow()
 
     internal val _crackerSessions = MutableStateFlow<List<CrackerSessionSnapshot>>(emptyList())
     val crackerSessions: StateFlow<List<CrackerSessionSnapshot>> = _crackerSessions.asStateFlow()
@@ -2604,6 +2613,8 @@ class MainViewModel(internal val app: Application) {
 
     fun setCrackerBackend(backend: WpaCrackerBackend) =
         this.setCrackerBackendImpl(backend)
+
+    fun runCrackerBenchmark() = this.runCrackerBenchmarkImpl()
 
     fun startWpsPixieLiveAttempt(pin: String? = null, source: WpsPinSource? = null) =
         this.startWpsPixieLiveAttemptImpl(pin, source)

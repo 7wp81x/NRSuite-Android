@@ -40,6 +40,9 @@ internal fun WpaCrackerRoute(
     val progressKnown by viewModel.crackerProgressKnown.collectAsState()
     val savedSessions by viewModel.crackerSessions.collectAsState()
     val backend by viewModel.crackerBackend.collectAsState()
+    val benchmarkRunning by viewModel.crackerBenchmarkRunning.collectAsState()
+    val benchmarkResult by viewModel.crackerBenchmarkResult.collectAsState()
+    val benchmarkError by viewModel.crackerBenchmarkError.collectAsState()
 
     val wordlistPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -111,6 +114,9 @@ internal fun WpaCrackerRoute(
         savedSessions = savedSessions,
         backend = backend,
         nativeAvailable = viewModel.crackerNativeAvailable,
+        benchmarkRunning = benchmarkRunning,
+        benchmarkResult = benchmarkResult,
+        benchmarkError = benchmarkError,
         onSourceSelected = viewModel::selectCrackerSource,
         onSelectSession = viewModel::selectCrackerSession,
         onSelectCapturedHandshake = viewModel::selectCrackerCapturedHandshake,
@@ -136,6 +142,7 @@ internal fun WpaCrackerRoute(
         onChooseWordlist = { wordlistPicker.launch(arrayOf("text/plain", "*/*")) },
         onClearWordlist = viewModel::clearCrackerWordlist,
         onBackendSelected = viewModel::setCrackerBackend,
+        onRunBenchmark = viewModel::runCrackerBenchmark,
         onStart = viewModel::startCracker,
         onPause = viewModel::pauseCracker,
         onResume = viewModel::resumeCracker,
