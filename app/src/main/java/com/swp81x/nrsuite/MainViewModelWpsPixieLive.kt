@@ -86,38 +86,30 @@ internal fun MainViewModel.setAutoPixieEnabledImpl(enabled: Boolean) {
     val current = _wpsPixieLive.value
     if (current.running || current.autoPixieRunning) return
     if (current.autoPixieEnabled == enabled) return
-    val queue = if (enabled) buildWpsPixieAutoQueue(current.targets) else emptyList()
-    val eligibleCount = queue.count { it.status == WpsPixieAutoTargetStatus.QUEUED }
-    _wpsPixieLive.update {
-        it.copy(
-            autoPixieEnabled = enabled,
-            autoPixieTargets = queue,
-            selectedTarget = if (enabled) null else it.selectedTarget,
-            material = null,
-            firstHalfValid = null,
-            recoveredPin = null,
-            psk = null,
-            error = null,
-            locked = false,
-            stage = "",
-            message = when {
-                !enabled -> ""
-                queue.isEmpty() -> "No actionable WPS targets in the current scan snapshot."
-                eligibleCount == 0 -> "All discovered WPS targets are weaker than $WPS_PIXIE_RSSI_CAP_DBM dBm."
-                else -> "$eligibleCount target(s) queued from the current scan snapshot."
-            },
-            autoRetryUsed = false,
-            lastAttemptCaptureOnly = false,
-            retryCountdownSeconds = null,
-        )
-    }
     if (enabled) {
-        logWpsPixieLive(
-            "Auto Pixie enabled: $eligibleCount target(s) at or stronger than " +
-                "$WPS_PIXIE_RSSI_CAP_DBM dBm; ${queue.count { it.status == WpsPixieAutoTargetStatus.SKIPPED }} skipped.",
-        )
+        // Enabling the mode is not a new run. Keep any completed queue results
+        // on screen until the user starts a new queue or scans again.
+        val queue = current.autoPixieTargets.ifEmpty {
+            buildWpsPixieAutoQueue(current.targets)
+        }
+        val eligibleCount = queue.count { it.status == WpsPixieAutoTargetStatus.QUEUED }
+        _wpsPixieLive.update {
+            it.copy(
+                autoPixieEnabled = true,
+                autoPixieTargets = queue,
+                message = when {
+                    queue.isEmpty() -> "No actionable WPS targets in the current scan snapshot."
+                    eligibleCount == 0 -> "Previous results retained. Scan again or run to rebuild the queue."
+                    else -> "$eligibleCount target(s) queued from the current scan snapshot."
+                },
+            )
+        }
+        logWpsPixieLive("Auto Pixie enabled.")
     } else {
-        logWpsPixieLive("Auto Pixie disabled.")
+        // Do not clear queue/result state when toggling the mode off. This also
+        // lets the user review recovered PIN/PSK values after a completed run.
+        _wpsPixieLive.update { it.copy(autoPixieEnabled = false) }
+        logWpsPixieLive("Auto Pixie disabled; results retained.")
     }
 }
 
@@ -205,7 +197,7 @@ internal fun MainViewModel.scanWpsTargetsImpl() {
             scanning = true,
             targets = emptyList(),
             selectedTarget = null,
-            autoPixieTargets = if (it.autoPixieEnabled) emptyList() else it.autoPixieTargets,
+            autoPixieTargets = emptyList(),
             material = null,
             firstHalfValid = null,
             recoveredPin = null,
@@ -344,6 +336,7 @@ internal fun MainViewModel.selectWpsTargetImpl(target: NetworkTarget) {
             selectedTarget = target,
             candidatePin = candidatePin,
             candidateSource = source,
+            autoPixieTargets = emptyList(),
             material = null,
             firstHalfValid = null,
             recoveredPin = null,

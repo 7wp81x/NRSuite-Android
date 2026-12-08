@@ -71,12 +71,13 @@ import com.swp81x.nrsuite.core.wps.WPS_PIXIE_RSSI_CAP_DBM
 import com.swp81x.nrsuite.core.wps.WpsPinSource
 import com.swp81x.nrsuite.core.wps.WpsPixieAutoTarget
 import com.swp81x.nrsuite.core.wps.WpsPixieAutoTargetStatus
+import com.swp81x.nrsuite.core.wps.buildWpsPixieAutoQueue
 import com.swp81x.nrsuite.core.wps.filterWpsPixieTargets
 import com.swp81x.nrsuite.core.wps.isActionableWpsPixieTarget
+import com.swp81x.nrsuite.ui.components.NetworkStatusBadge
 import com.swp81x.nrsuite.ui.components.NetworkTargetRow
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.RoundedTabRow
-import com.swp81x.nrsuite.ui.components.StatusIndicator
 import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
@@ -145,14 +146,35 @@ fun WpsPixieLiveScreen(
     val autoFailedCount = state.autoPixieTargets.count {
         it.status == WpsPixieAutoTargetStatus.FAILED
     }
-    val autoQueueFinished = state.autoPixieEnabled &&
-        state.autoPixieTargets.isNotEmpty() &&
+    val autoQueueFinished = state.autoPixieTargets.isNotEmpty() &&
         !state.autoPixieRunning &&
         state.autoPixieTargets.none {
             it.status == WpsPixieAutoTargetStatus.QUEUED ||
                 it.status == WpsPixieAutoTargetStatus.RUNNING ||
                 it.status == WpsPixieAutoTargetStatus.PIN_RECOVERED
         }
+    val autoSnapshotQueue = remember(state.targets) {
+        buildWpsPixieAutoQueue(state.targets)
+    }
+    val autoSnapshotEligibleCount = autoSnapshotQueue.count {
+        it.status == WpsPixieAutoTargetStatus.QUEUED
+    }
+    val autoStatusPillLabel = when {
+        state.autoPixieRunning && state.running -> "Running"
+        state.autoPixieRunning -> "Advancing"
+        state.error != null -> "Unavailable"
+        autoPskRecovered -> "PSK recovered"
+        autoQueueFinished && autoFailedCount > 0 -> "Finished"
+        autoQueueFinished -> "Finished"
+        state.autoPixieTargets.isEmpty() -> "No targets"
+        else -> "Ready"
+    }
+    val autoStatusPillColor = when {
+        state.autoPixieRunning || autoPskRecovered -> StatusGreen
+        state.error != null || (autoQueueFinished && autoFailedCount > 0) -> StatusRed
+        state.autoPixieTargets.isEmpty() -> StatusAmber
+        else -> StatusNeutral
+    }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var configExpanded by rememberSaveable { mutableStateOf(true) }
     var confirmStart by remember { mutableStateOf(false) }
@@ -168,39 +190,21 @@ fun WpsPixieLiveScreen(
     }
 
     val statusLabel = when {
-        !connected -> "No device connected"
-        state.autoPixieRunning && state.running && state.stage == "cracking" ->
-            "Auto Pixie · cracking PIN"
-        state.autoPixieRunning -> "Auto Pixie · queue running"
-        state.autoPixieEnabled && state.error != null -> "Auto Pixie unavailable"
-        state.autoPixieEnabled && autoPskRecovered -> "Auto Pixie · PSK recovered"
-        state.autoPixieEnabled && autoQueueFinished && autoFailedCount > 0 ->
-            "Auto Pixie · queue finished"
-        state.autoPixieEnabled && autoQueueFinished -> "Auto Pixie · queue ended"
-        state.autoPixieEnabled && state.autoPixieTargets.isEmpty() -> "Auto Pixie · no targets"
-        state.autoPixieEnabled -> "Auto Pixie ready"
-        state.locked -> "AP may be WPS locked"
+        !connected -> "No device"
+        state.locked -> "Locked"
         state.psk != null -> "PSK recovered"
-        state.running && state.stage == "cracking" -> "Cracking PIN"
-        state.running && state.stage == "retry-countdown" -> "Automatic retry countdown"
-        state.running && state.stage == "continuing" -> "Continuing active WPS session"
-        state.running && state.stage == "retrying" -> "Retrying with recovered PIN"
-        state.running -> "WPS attempt running"
+        state.running && state.stage == "cracking" -> "Cracking"
+        state.running && state.stage == "continuing" -> "M4–M8"
+        state.running -> "Running"
         state.recoveredPin != null -> "PIN recovered"
-        state.error != null -> "Attempt failed"
-        selected != null -> "Target selected"
-        else -> "Select a WPS target"
+        state.error != null -> "Failed"
+        selected != null -> "Selected"
+        else -> "Idle"
     }
     val statusColor = when {
         !connected -> StatusNeutral
-        state.autoPixieRunning -> StatusGreen
-        state.autoPixieEnabled && autoPskRecovered -> StatusGreen
-        state.autoPixieEnabled && autoQueueFinished && autoFailedCount > 0 -> StatusRed
-        state.autoPixieEnabled && autoQueueFinished -> StatusNeutral
-        state.autoPixieEnabled && state.autoPixieTargets.isEmpty() -> StatusAmber
         state.locked || state.error != null -> StatusRed
-        state.psk != null -> StatusGreen
-        state.running -> StatusGreen
+        state.psk != null || state.running || state.recoveredPin != null -> StatusGreen
         selected != null -> StatusGreen
         else -> StatusNeutral
     }
@@ -242,18 +246,17 @@ fun WpsPixieLiveScreen(
                     onUseGeneratedPin = onUseGeneratedPin,
                 )
 
-                if (state.autoPixieEnabled) {
+                if (state.autoPixieEnabled || state.autoPixieTargets.isNotEmpty()) {
                     AutoPixieQueueCard(
                         state = state,
-                        statusLabel = statusLabel,
-                        statusColor = statusColor,
+                        statusLabel = autoStatusPillLabel,
+                        statusColor = autoStatusPillColor,
                         onCopy = { clipboard.setText(AnnotatedString(it)) },
                     )
                 } else if (state.running || state.psk != null || state.recoveredPin != null ||
                     state.error != null || state.locked || state.material != null
                 ) {
                     ResultCard(
-                        connected = connected,
                         state = state,
                         statusLabel = statusLabel,
                         statusColor = statusColor,
@@ -277,7 +280,7 @@ fun WpsPixieLiveScreen(
                     when {
                         active -> onStop()
                         state.autoPixieEnabled -> {
-                            if (autoQueuedCount == 0) {
+                            if (autoSnapshotEligibleCount == 0) {
                                 Toast.makeText(
                                     context,
                                     "No eligible WPS targets at or stronger than " +
@@ -336,13 +339,9 @@ fun WpsPixieLiveScreen(
             title = { Text("Run Auto Pixie queue?") },
             text = {
                 Text(
-                    "Eligible targets: $autoQueuedCount at or stronger than " +
-                        "$WPS_PIXIE_RSSI_CAP_DBM dBm\n" +
-                        "Discovered WPS targets: ${state.autoPixieTargets.size}\n" +
-                        "Skipped targets: ${state.autoPixieTargets.count { it.status == WpsPixieAutoTargetStatus.SKIPPED }}\n\n" +
-                        "Auto Pixie uses only the current scan snapshot, processes one target " +
-                        "at a time strongest-first, and stops after the first PSK recovery. " +
-                        "It will not rescan automatically.",
+                    "Eligible: $autoSnapshotEligibleCount · Skipped: " +
+                        "${autoSnapshotQueue.count { it.status == WpsPixieAutoTargetStatus.SKIPPED }}\n\n" +
+                        "Current snapshot only. Strongest first, one at a time, stops after first PSK.",
                 )
             },
             confirmButton = {
@@ -351,7 +350,7 @@ fun WpsPixieLiveScreen(
                         confirmStart = false
                         onStartAuto()
                     },
-                    enabled = autoQueuedCount > 0,
+                    enabled = autoSnapshotEligibleCount > 0,
                 ) {
                     Text("Run queue")
                 }
@@ -368,22 +367,16 @@ fun WpsPixieLiveScreen(
             title = { Text("Run WPS Pixie Dust attempt?") },
             text = {
                 Text(
-                    "Target: ${selected.ssid.ifBlank { "(hidden)" }}\n" +
-                        "BSSID: ${selected.bssid}\n" +
-                        "Channel: ${selected.channel}\n" +
-                        "Candidate PIN: ${state.candidatePin}\n" +
-                        "PIN source: ${state.candidateSource?.name?.lowercase() ?: "unknown"}\n\n" +
+                    "${selected.ssid.ifBlank { "(hidden)" }} · ${selected.bssid}\n" +
+                        "CH ${selected.channel} · PIN ${state.candidatePin} " +
+                        "(${state.candidateSource?.name?.lowercase() ?: "unknown"})\n\n" +
                         if (state.candidateSource == com.swp81x.nrsuite.core.wps.WpsPinSource.GENERATED) {
-                            "An unverified PIN will capture the AP's M3 response without sending M4. " +
-                                "The app will crack the PIN offline and continue M4-M8 on the same " +
-                                "active WPS session. If the offline search finds no PIN, it will " +
-                                "validate the original candidate PIN online in that same session."
+                            "Captures M3, recovers the PIN, then continues M4–M8."
                         } else {
-                            "The selected PIN will be verified through the full M4-M8 exchange. " +
-                                "A wrong PIN or AP lockout can trigger a WPS cool-down."
+                            "Validates this PIN online through M4–M8."
                         } +
                         if (!candidatePinValid) {
-                            "\n\nEnter a 4- or 8-digit numeric PIN before running."
+                            "\n\nEnter a 4- or 8-digit PIN."
                         } else {
                             ""
                         },
@@ -464,7 +457,7 @@ private fun TargetConfigCard(
                     Text(
                         text = when {
                             autoPixieEnabled ->
-                                "Auto queue · $autoQueuedCount queued · $WPS_PIXIE_RSSI_CAP_DBM dBm cap"
+                                "Auto queue · $autoQueuedCount remaining"
                             selected != null ->
                                 "${selected.ssid.ifBlank { "(hidden)" }} · ${selected.bssid} · ch ${selected.channel}"
                             else -> "Select a WPS-enabled target"
@@ -528,8 +521,7 @@ private fun TargetConfigCard(
                             color = NrOnSurface,
                         )
                         Text(
-                            text = "Current scan only · strongest first · " +
-                                "$WPS_PIXIE_RSSI_CAP_DBM dBm hard cap",
+                            text = "Current scan only · $WPS_PIXIE_RSSI_CAP_DBM dBm cap",
                             style = MaterialTheme.typography.labelSmall,
                             color = NrOnSurfaceVariant,
                         )
@@ -538,25 +530,6 @@ private fun TargetConfigCard(
                         checked = autoPixieEnabled,
                         onCheckedChange = onAutoPixieChange,
                         enabled = !running && !autoPixieRunning && !scanning,
-                    )
-                }
-
-                if (autoPixieEnabled) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = when {
-                            autoPixieRunning && running ->
-                                "Auto Pixie is running the current target. Use Stop to cancel the queue."
-                            autoPixieRunning ->
-                                "Auto Pixie is advancing the queue. Use Stop to cancel."
-                            autoQueuedCount > 0 ->
-                                "$autoQueuedCount eligible target(s) queued. Start from the action button."
-                            else ->
-                                "Queue is finished. Toggle Auto Pixie off and on to rebuild it, " +
-                                    "or scan again."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (autoPixieRunning || autoQueuedCount > 0) StatusGreen else StatusAmber,
                     )
                 }
 
@@ -634,14 +607,8 @@ private fun TargetConfigCard(
                                 )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.End,
                                 ) {
-                                    Text(
-                                        text = "Editing replaces the generated candidate.",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = NrOnSurfaceVariant,
-                                        modifier = Modifier.weight(1f),
-                                    )
                                     TextButton(
                                         onClick = onUseGeneratedPin,
                                         enabled = !running,
@@ -702,14 +669,28 @@ private fun AutoPixieQueueCard(
     statusColor: androidx.compose.ui.graphics.Color,
     onCopy: (String) -> Unit,
 ) {
+    val queued = state.autoPixieTargets.count {
+        it.status == WpsPixieAutoTargetStatus.QUEUED
+    }
     val recovered = state.autoPixieTargets.count {
         it.status == WpsPixieAutoTargetStatus.PSK_RECOVERED
     }
     val failed = state.autoPixieTargets.count {
         it.status == WpsPixieAutoTargetStatus.FAILED
     }
-    val skipped = state.autoPixieTargets.count {
-        it.status == WpsPixieAutoTargetStatus.SKIPPED
+    val activeTarget = state.autoPixieTargets.firstOrNull {
+        it.status == WpsPixieAutoTargetStatus.RUNNING ||
+            it.status == WpsPixieAutoTargetStatus.PIN_RECOVERED
+    }
+    val detail = when {
+        state.autoPixieTargets.isEmpty() -> state.error ?: "No eligible targets in this scan."
+        state.autoPixieRunning && activeTarget != null ->
+            "${activeTarget.target.ssid.ifBlank { "(hidden)" }} · ${state.stage.ifBlank { "running" }}"
+        state.autoPixieRunning -> state.message.ifBlank { "Advancing queue" }
+        recovered > 0 -> "Complete · $recovered recovered"
+        failed > 0 -> "Finished · $failed failed"
+        queued > 0 -> "$queued queued"
+        else -> "Idle"
     }
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -720,48 +701,28 @@ private fun AutoPixieQueueCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = "Auto Pixie queue",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = NrOnSurface,
-            )
-            StatusIndicator(label = statusLabel, color = statusColor)
-            Text(
-                text = "Current scan snapshot · one target at a time · strongest RSSI first · " +
-                    "$WPS_PIXIE_RSSI_CAP_DBM dBm hard cap",
-                style = MaterialTheme.typography.bodySmall,
-                color = NrOnSurfaceVariant,
-            )
-            Text(
-                text = "$recovered recovered · $failed failed · $skipped skipped",
-                style = MaterialTheme.typography.labelMedium,
-                color = NrOnSurfaceVariant,
-            )
-            if (state.message.isNotBlank()) {
-                Text(
-                    text = state.message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (state.error != null) StatusRed else NrOnSurfaceVariant,
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "Auto Pixie",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = NrOnSurface,
+                    )
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.error != null) StatusRed else NrOnSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                NetworkStatusBadge(text = statusLabel, color = statusColor)
             }
-            if (state.autoPixieTargets.isEmpty()) {
-                Text(
-                    text = "No actionable WPS targets are available in the current scan snapshot.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = StatusAmber,
-                )
-            } else {
+            if (state.autoPixieTargets.isNotEmpty()) {
                 state.autoPixieTargets.forEach { target ->
                     AutoPixieTargetCard(target = target, onCopy = onCopy)
                 }
-            }
-            if (state.error != null) {
-                Text(
-                    text = state.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = StatusRed,
-                )
             }
         }
     }
@@ -784,10 +745,15 @@ private fun AutoPixieTargetCard(
     val statusLabel = when (target.status) {
         WpsPixieAutoTargetStatus.QUEUED -> "Queued"
         WpsPixieAutoTargetStatus.RUNNING -> "Running"
-        WpsPixieAutoTargetStatus.PIN_RECOVERED -> "PIN recovered"
-        WpsPixieAutoTargetStatus.PSK_RECOVERED -> "PSK recovered"
+        WpsPixieAutoTargetStatus.PIN_RECOVERED -> "PIN"
+        WpsPixieAutoTargetStatus.PSK_RECOVERED -> "PSK"
         WpsPixieAutoTargetStatus.FAILED -> "Failed"
         WpsPixieAutoTargetStatus.SKIPPED -> "Skipped"
+    }
+    val detail = when (target.status) {
+        WpsPixieAutoTargetStatus.FAILED,
+        WpsPixieAutoTargetStatus.SKIPPED -> target.message
+        else -> null
     }
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -796,7 +762,7 @@ private fun AutoPixieTargetCard(
     ) {
         Column(
             modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -805,42 +771,46 @@ private fun AutoPixieTargetCard(
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = NrOnSurface,
+                        maxLines = 1,
                     )
                     Text(
-                        text = "${target.target.bssid} · ch ${target.target.channel} · " +
+                        text = "${target.target.bssid} · CH ${target.target.channel} · " +
                             "${target.target.rssi} dBm",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = FontFamily.Monospace,
                         ),
                         color = NrOnSurfaceVariant,
+                        maxLines = 1,
                     )
                 }
-                StatusIndicator(label = statusLabel, color = statusColor)
+                Spacer(Modifier.width(8.dp))
+                NetworkStatusBadge(text = statusLabel, color = statusColor)
             }
-            if (target.message.isNotBlank()) {
+            if (!detail.isNullOrBlank()) {
                 Text(
-                    text = target.message,
+                    text = detail,
                     style = MaterialTheme.typography.bodySmall,
                     color = if (target.status == WpsPixieAutoTargetStatus.FAILED) {
                         StatusRed
                     } else {
                         NrOnSurfaceVariant
                     },
+                    maxLines = 2,
                 )
             }
             target.pin?.let { pin ->
-                AutoPixieCopyValueRow(
-                    label = "WPS PIN",
+                PixieCopyValueRow(
+                    label = "PIN",
                     value = pin,
-                    copyDescription = "Copy recovered WPS PIN",
+                    copyDescription = "Copy WPS PIN",
                     onCopy = onCopy,
                 )
             }
             target.psk?.let { psk ->
-                AutoPixieCopyValueRow(
-                    label = "PASSWORD",
+                PixieCopyValueRow(
+                    label = "Password",
                     value = psk,
-                    copyDescription = "Copy recovered WPA password",
+                    copyDescription = "Copy password",
                     onCopy = onCopy,
                 )
             }
@@ -849,28 +819,29 @@ private fun AutoPixieTargetCard(
 }
 
 @Composable
-private fun AutoPixieCopyValueRow(
+private fun PixieCopyValueRow(
     label: String,
     value: String,
     copyDescription: String,
     onCopy: (String) -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = NrOnSurfaceVariant,
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                color = StatusGreen,
-            )
-        }
+        Text(
+            text = label,
+            modifier = Modifier.width(72.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = NrOnSurfaceVariant,
+        )
+        Text(
+            text = value,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = StatusGreen,
+            maxLines = 1,
+        )
         IconButton(onClick = { onCopy(value) }) {
             Icon(
                 Icons.Default.ContentCopy,
@@ -883,7 +854,6 @@ private fun AutoPixieCopyValueRow(
 
 @Composable
 private fun ResultCard(
-    connected: Boolean,
     state: WpsPixieLiveUiState,
     statusLabel: String,
     statusColor: androidx.compose.ui.graphics.Color,
@@ -894,98 +864,63 @@ private fun ResultCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(12.dp),
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = "WPS Pixie status",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = NrOnSurface,
-            )
-            StatusIndicator(label = statusLabel, color = statusColor)
-            state.selectedTarget?.let { target ->
-                InfoRow("Target", target.ssid.ifBlank { "(hidden)" })
-                InfoRow("BSSID", target.bssid)
-                InfoRow("Channel", target.channel.toString())
-            }
-            if (state.stage.isNotBlank()) InfoRow("Stage", state.stage)
-            if (state.candidatePin.isNotBlank()) {
-                InfoRow("Candidate PIN", state.candidatePin)
-                InfoRow("PIN source", state.candidateSource?.name?.lowercase() ?: "unknown")
-            }
-            state.firstHalfValid?.let {
-                InfoRow("First PIN half", if (it) "valid" else "not confirmed")
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "WPS Pixie",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = NrOnSurface,
+                    )
+                    state.selectedTarget?.let { target ->
+                        Text(
+                            text = "${target.ssid.ifBlank { "(hidden)" }} · " +
+                                "${target.bssid} · CH ${target.channel}",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                            ),
+                            color = NrOnSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                NetworkStatusBadge(text = statusLabel, color = statusColor)
             }
             if (state.message.isNotBlank()) {
                 Text(
                     text = state.message,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (state.error != null || state.locked) StatusRed else NrOnSurfaceVariant,
+                    color = if (state.error != null || state.locked) {
+                        StatusRed
+                    } else {
+                        NrOnSurfaceVariant
+                    },
                 )
             }
-
             state.recoveredPin?.let { pin ->
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "Recovered PIN",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = NrOnSurfaceVariant,
-                    )
-                    IconButton(onClick = { onCopy(pin) }) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy PIN", tint = StatusGreen)
-                    }
-                }
-                Text(
-                    text = pin,
-                    style = MaterialTheme.typography.headlineSmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                    color = StatusGreen,
+                PixieCopyValueRow(
+                    label = "PIN",
+                    value = pin,
+                    copyDescription = "Copy WPS PIN",
+                    onCopy = onCopy,
                 )
             }
-
             state.psk?.let { psk ->
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "WPA PSK",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = NrOnSurfaceVariant,
-                    )
-                    IconButton(onClick = { onCopy(psk) }) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy PSK", tint = StatusGreen)
-                    }
-                }
-                Text(
-                    text = psk,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                    color = StatusGreen,
-                )
-                Text(
-                    text = "Saved to Credential Manager.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NrOnSurfaceVariant,
-                )
-            }
-
-            if (!connected) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "Connect a device before starting WPS Pixie Dust.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NrOnSurfaceVariant,
+                PixieCopyValueRow(
+                    label = "Password",
+                    value = psk,
+                    copyDescription = "Copy password",
+                    onCopy = onCopy,
                 )
             }
             if (state.locked) {
-                Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "The AP may be WPS locked. Wait 5–10 minutes and do not auto-retry.",
+                    text = "AP may be locked.",
                     style = MaterialTheme.typography.bodySmall,
                     color = StatusAmber,
                 )
@@ -994,7 +929,6 @@ private fun ResultCard(
                 state.error != state.message &&
                 !state.locked
             ) {
-                Spacer(Modifier.height(8.dp))
                 Text(
                     text = state.error,
                     style = MaterialTheme.typography.bodySmall,
@@ -1042,7 +976,7 @@ private fun LogsCard(
             }
             if (logs.isEmpty()) {
                 Text(
-                    text = "Scan, target selection, M1–M8 stages, PIN cracking, retries, and PSK recovery will appear here.",
+                    text = "No activity yet.",
                     style = MaterialTheme.typography.bodySmall,
                     color = NrOnSurfaceVariant,
                 )
@@ -1077,24 +1011,6 @@ private fun ProgressLogRow(entry: WpsPixieLiveLogEntry) {
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
             color = if (entry.message.startsWith("ERROR")) StatusRed else NrOnSurface,
-        )
-    }
-}
-
-@Composable
-private fun InfoRow(label: String, value: String) {
-    Row {
-        Text(
-            text = label,
-            modifier = Modifier.width(112.dp),
-            style = MaterialTheme.typography.labelMedium,
-            color = NrOnSurfaceVariant,
-        )
-        Text(
-            text = value,
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-            color = NrOnSurface,
         )
     }
 }
