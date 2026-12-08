@@ -27,6 +27,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Search
@@ -67,6 +69,9 @@ import com.swp81x.nrsuite.core.credentials.CredentialSession
 import com.swp81x.nrsuite.core.credentials.CredentialSource
 import com.swp81x.nrsuite.core.credentials.CredentialStatus
 import com.swp81x.nrsuite.core.credentials.WifiQrPayload
+import com.swp81x.nrsuite.core.credentials.duplicateCredentialSessionCount
+import com.swp81x.nrsuite.core.credentials.hideDuplicateCredentialSessions
+import com.swp81x.nrsuite.ui.components.NetworkStatusBadge
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.StatusIndicator
 import com.google.zxing.BarcodeFormat
@@ -89,6 +94,7 @@ fun CredentialManagerScreen(
     sessions: List<CredentialSession>,
     onDeleteSession: (String) -> Unit,
     onClearAll: () -> Unit,
+    onRemoveDuplicates: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -97,8 +103,11 @@ fun CredentialManagerScreen(
     var searchFocused by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<CredentialSession?>(null) }
     var confirmClearAll by remember { mutableStateOf(false) }
+    var confirmRemoveDuplicates by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var sourceFilter by remember { mutableStateOf<CredentialSource?>(null) }
+    var hideDuplicates by remember { mutableStateOf(false) }
+    var expandedSessionIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var detailSession by remember { mutableStateOf<CredentialSession?>(null) }
     var qrTarget by remember { mutableStateOf<QrCredentialTarget?>(null) }
 
@@ -107,7 +116,8 @@ fun CredentialManagerScreen(
         focusManager.clearFocus()
     }
 
-    val displayedSessions = sessions.filter { session ->
+    val duplicateCount = duplicateCredentialSessionCount(sessions)
+    val filteredSessions = sessions.filter { session ->
         val matchesSource = sourceFilter == null || session.source == sourceFilter
         val needle = query.trim()
         val matchesQuery = needle.isBlank() ||
@@ -118,6 +128,11 @@ fun CredentialManagerScreen(
                     credential.details.values.any { it.contains(needle, ignoreCase = true) }
             }
         matchesSource && matchesQuery
+    }
+    val displayedSessions = if (hideDuplicates) {
+        hideDuplicateCredentialSessions(filteredSessions)
+    } else {
+        filteredSessions
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -173,6 +188,40 @@ fun CredentialManagerScreen(
                     onClick = { focusManager.clearFocus(); sourceFilter = CredentialSource.PORTAL },
                     label = "Portal",
                 )
+                NrFilterChip(
+                    selected = hideDuplicates,
+                    onClick = {
+                        focusManager.clearFocus()
+                        hideDuplicates = !hideDuplicates
+                    },
+                    label = if (duplicateCount > 0) {
+                        "Hide duplicates ($duplicateCount)"
+                    } else {
+                        "Hide duplicates"
+                    },
+                    enabled = duplicateCount > 0,
+                )
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "${displayedSessions.size} session(s)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = NrOnSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = { confirmRemoveDuplicates = true },
+                    enabled = duplicateCount > 0,
+                ) {
+                    Text("Remove duplicates")
+                }
+                TextButton(
+                    onClick = { confirmClearAll = true },
+                    enabled = sessions.isNotEmpty(),
+                ) {
+                    Text("Clear all")
+                }
             }
 
             if (sessions.isEmpty()) {
@@ -188,6 +237,14 @@ fun CredentialManagerScreen(
                 displayedSessions.forEach { session ->
                     CredentialSessionCard(
                         session = session,
+                        expanded = session.id in expandedSessionIds,
+                        onToggleExpanded = {
+                            expandedSessionIds = if (session.id in expandedSessionIds) {
+                                expandedSessionIds - session.id
+                            } else {
+                                expandedSessionIds + session.id
+                            }
+                        },
                         onCopyPassword = { value -> clipboard.copyWithToast(context, value) },
                         onSharePcap = { path -> sharePcap(context, path) },
                         onShareQr = { credential -> qrTarget = QrCredentialTarget(session, credential) },
@@ -200,17 +257,6 @@ fun CredentialManagerScreen(
             Spacer(Modifier.height(80.dp))
         }
 
-        ModuleActionFab(
-            onClick = { if (sessions.isNotEmpty()) confirmClearAll = true },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(16.dp)
-                .alpha(if (sessions.isEmpty()) 0.4f else 1f),
-            containerColor = NrSurfaceVariant,
-            contentColor = NrOnSurfaceVariant,
-        ) {
-            Icon(Icons.Default.Delete, contentDescription = "Clear all saved sessions")
-        }
     }
 
     deleteTarget?.let { target ->
@@ -219,8 +265,8 @@ fun CredentialManagerScreen(
             title = { Text("Delete session") },
             text = {
                 Text(
-                    "Delete the saved Evil Twin session for " +
-                        "${target.ssid.ifBlank { "target" }}? Its PCAP file will be deleted too.",
+                    "Delete the ${sourceLabel(target.source)} session for " +
+                        "${target.ssid.ifBlank { "target" }}? Its local PCAP file will be deleted too.",
                     color = NrOnSurfaceVariant,
                 )
             },
@@ -260,6 +306,33 @@ fun CredentialManagerScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearAll = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    if (confirmRemoveDuplicates) {
+        AlertDialog(
+            onDismissRequest = { confirmRemoveDuplicates = false },
+            title = { Text("Remove duplicate sessions") },
+            text = {
+                Text(
+                    "Remove $duplicateCount exact duplicate credential session(s)? " +
+                        "One newer copy of each duplicate group will be kept.",
+                    color = NrOnSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onRemoveDuplicates()
+                    confirmRemoveDuplicates = false
+                }) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemoveDuplicates = false }) {
                     Text("Cancel")
                 }
             },
@@ -443,6 +516,8 @@ private fun EmptyCredsState() {
 @Composable
 private fun CredentialSessionCard(
     session: CredentialSession,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
     onCopyPassword: (String) -> Unit,
     onSharePcap: (String) -> Unit,
     onShareQr: (CapturedCredential) -> Unit,
@@ -451,9 +526,23 @@ private fun CredentialSessionCard(
 ) {
     val pcapFile = session.pcapPath?.let { File(it) }
     val pcapAvailable = pcapFile?.exists() == true
-    val qrCredential = session.credentials
-        .firstOrNull { it.status == CredentialStatus.CORRECT }
+    val correctCredentials = session.credentials.filter {
+        it.status == CredentialStatus.CORRECT
+    }
+    val qrCredential = correctCredentials
+        .firstOrNull()
         ?.takeIf { session.source != CredentialSource.PORTAL }
+    val statusLabel = when {
+        correctCredentials.isNotEmpty() && session.source == CredentialSource.PORTAL -> "Submissions"
+        correctCredentials.isNotEmpty() -> "Cracked"
+        session.credentials.isNotEmpty() -> "Unverified"
+        else -> "No password"
+    }
+    val statusColor = when {
+        correctCredentials.isNotEmpty() -> StatusGreen
+        session.credentials.isNotEmpty() -> StatusAmber
+        else -> StatusNeutral
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -461,7 +550,12 @@ private fun CredentialSessionCard(
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpanded),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Icon(
                     imageVector = Icons.Default.Lock,
                     contentDescription = null,
@@ -475,133 +569,119 @@ private fun CredentialSessionCard(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = NrOnSurface,
+                        maxLines = 1,
                     )
                     Text(
                         text = session.bssid.ifBlank { "unknown BSSID" },
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                        ),
                         color = NrOnSurfaceVariant,
+                        maxLines = 1,
                     )
-                    Text(
-                        text = sourceLabel(session.source),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        NetworkStatusBadge(
+                            text = sourceLabel(session.source),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = "${session.credentials.size} credential(s)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NrOnSurfaceVariant,
+                        )
+                    }
                 }
-                IconButton(onClick = onDelete) {
+                Spacer(Modifier.width(8.dp))
+                NetworkStatusBadge(text = statusLabel, color = statusColor)
+                IconButton(onClick = onToggleExpanded) {
                     Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = "Delete session",
+                        imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (expanded) "Collapse credentials" else "Expand credentials",
                         tint = NrOnSurfaceVariant,
                     )
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
-
-            Text(
-                text = buildString {
-                    append("Started: ")
-                    append(session.startedAt.replace('T', ' '))
-                    session.endedAt?.let {
-                        append("  ·  Ended: ")
-                        append(it.replace('T', ' '))
-                    }
-                },
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                color = NrOnSurfaceVariant,
-            )
-
-            Spacer(Modifier.height(4.dp))
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = if (pcapAvailable) "PCAP saved" else "No PCAP",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (pcapAvailable) StatusGreen else StatusNeutral,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                if (pcapAvailable) {
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = pcapFile?.name.orEmpty(),
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                        color = NrOnSurfaceVariant,
-                    )
-                }
-            }
-
-            if (session.source == CredentialSource.PORTAL) {
+            if (expanded) {
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "${session.credentials.size} captured submission(s)",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = NrOnSurface,
-                )
-                session.credentials.lastOrNull()?.let { latest ->
-                    Text(
-                        text = "Latest: ${latest.capturedAt}  ·  ${latest.details.size} field(s)",
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = NrOnSurfaceVariant,
-                    )
-                }
-                if (session.credentials.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(onClick = { onViewSubmissions(session) }) {
-                        Text("View submissions")
-                    }
-                }
-            } else if (session.credentials.isEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "No correct password captured.",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = buildString {
+                        append("Started: ")
+                        append(session.startedAt.replace('T', ' '))
+                        session.endedAt?.let {
+                            append("  ·  Ended: ")
+                            append(it.replace('T', ' '))
+                        }
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                    ),
                     color = NrOnSurfaceVariant,
                 )
-            } else {
-                Spacer(Modifier.height(10.dp))
-                val compactCredential = session.source == CredentialSource.EVIL_TWIN ||
-                    session.source == CredentialSource.WPA_CRACKER ||
-                    session.source == CredentialSource.WPS_PIXIE
-                session.credentials
-                    .filter { it.status == CredentialStatus.CORRECT }
-                    .forEach { credential ->
+
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (pcapAvailable) {
+                        "PCAP · ${pcapFile?.name.orEmpty()}"
+                    } else {
+                        "No PCAP"
+                    },
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                    ),
+                    color = if (pcapAvailable) StatusGreen else StatusNeutral,
+                )
+
+                if (session.source == CredentialSource.PORTAL) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "${session.credentials.size} captured submission(s)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = NrOnSurface,
+                    )
+                    session.credentials.lastOrNull()?.let { latest ->
+                        Text(
+                            text = "Latest: ${latest.capturedAt} · ${latest.details.size} field(s)",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                            ),
+                            color = NrOnSurfaceVariant,
+                        )
+                    }
+                    if (session.credentials.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(onClick = { onViewSubmissions(session) }) {
+                            Text("View submissions")
+                        }
+                    }
+                } else if (correctCredentials.isEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "No correct password captured.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                } else {
+                    Spacer(Modifier.height(10.dp))
+                    correctCredentials.forEach { credential ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
+                            Text(
+                                text = credential.value,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = StatusGreen,
                                 modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = if (compactCredential) {
-                                        credential.value
-                                    } else {
-                                        "[${credential.capturedAt}] ${credential.value}"
-                                    },
-                                    style = if (compactCredential) {
-                                        MaterialTheme.typography.titleMedium.copy(
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    } else {
-                                        MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
-                                    },
-                                    color = StatusGreen,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (!compactCredential) {
-                                    Spacer(Modifier.width(6.dp))
-                                    Icon(
-                                        imageVector = Icons.Default.CheckCircle,
-                                        contentDescription = "Correct password",
-                                        tint = StatusGreen,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
+                                maxLines = 1,
+                            )
                             IconButton(onClick = { onCopyPassword(credential.value) }) {
                                 Icon(
                                     imageVector = Icons.Default.ContentCopy,
@@ -612,59 +692,69 @@ private fun CredentialSessionCard(
                         }
                     }
 
-                if (session.source == CredentialSource.WPS_PIXIE) {
-                    val pin = session.credentials
-                        .firstOrNull()
-                        ?.details
-                        ?.get("wps_pin")
-                        .orEmpty()
-                    if (pin.isNotBlank()) {
-                        Spacer(Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "PIN: $pin",
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = StatusGreen,
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(onClick = { onCopyPassword(pin) }) {
-                                Icon(
-                                    imageVector = Icons.Default.ContentCopy,
-                                    contentDescription = "Copy WPS PIN",
-                                    tint = NrOnSurfaceVariant,
+                    if (session.source == CredentialSource.WPS_PIXIE) {
+                        val pin = session.credentials
+                            .firstOrNull()
+                            ?.details
+                            ?.get("wps_pin")
+                            .orEmpty()
+                        if (pin.isNotBlank()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "PIN $pin",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = StatusGreen,
+                                    modifier = Modifier.weight(1f),
                                 )
+                                IconButton(onClick = { onCopyPassword(pin) }) {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "Copy WPS PIN",
+                                        tint = NrOnSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            Spacer(Modifier.height(8.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { session.pcapPath?.let(onSharePcap) },
-                    enabled = pcapAvailable,
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Share PCAP")
-                }
-                if (qrCredential != null) {
-                    OutlinedButton(onClick = { onShareQr(qrCredential) }) {
+                    OutlinedButton(
+                        onClick = { session.pcapPath?.let(onSharePcap) },
+                        enabled = pcapAvailable,
+                    ) {
                         Icon(
-                            Icons.Default.QrCode2,
+                            Icons.Default.Share,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("Share QR")
+                        Text("PCAP")
+                    }
+                    if (qrCredential != null) {
+                        OutlinedButton(onClick = { onShareQr(qrCredential) }) {
+                            Icon(
+                                Icons.Default.QrCode2,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("QR")
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onDelete) {
+                        Text("Delete", color = StatusRed)
                     }
                 }
             }

@@ -58,6 +58,7 @@ import com.swp81x.nrsuite.core.wpa.CrackerTargetSnapshot
 import com.swp81x.nrsuite.core.wpa.CrackerTargetStatus
 import com.swp81x.nrsuite.core.wpa.WpaCrackerBackend
 import com.swp81x.nrsuite.core.wpa.WpaCrackerBenchmarkResult
+import com.swp81x.nrsuite.ui.components.NetworkStatusBadge
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
@@ -67,6 +68,7 @@ import com.swp81x.nrsuite.ui.theme.NrSurface
 import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.StatusAmber
 import com.swp81x.nrsuite.ui.theme.StatusGreen
+import com.swp81x.nrsuite.ui.theme.StatusNeutral
 import com.swp81x.nrsuite.ui.theme.StatusRed
 import com.swp81x.nrsuite.ui.util.copyWithToast
 import java.io.File
@@ -132,6 +134,8 @@ fun WpaCrackerScreen(
     onStop: () -> Unit,
     onResumeSession: (String) -> Unit,
     onDeleteSession: (String) -> Unit,
+    onClearCompletedSessions: () -> Unit,
+    onOpenCredentialManager: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val clipboard = LocalClipboardManager.current
@@ -146,6 +150,14 @@ fun WpaCrackerScreen(
     val allSelected = targets.isNotEmpty() && selectedTargets.size == targets.size
     val canStart = !running && selectedTargets.isNotEmpty() && !wordlistName.isNullOrBlank()
     var confirmDeleteSession by remember { mutableStateOf<CrackerSessionSnapshot?>(null) }
+    var confirmClearCompleted by remember { mutableStateOf(false) }
+    var crackedHandshakeTarget by remember { mutableStateOf<CapturedHandshakeEntry?>(null) }
+    val resumableSessions = savedSessions.filter {
+        it.status != CrackerSessionStatus.COMPLETED
+    }
+    val completedSessions = savedSessions.filter {
+        it.status == CrackerSessionStatus.COMPLETED
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(
@@ -252,11 +264,19 @@ fun WpaCrackerScreen(
                                 )
                             } else {
                                 savedHandshakes.forEach { entry ->
+                                    val alreadyCracked = isCapturedHandshakeCracked(entry, sessions)
                                     CapturedHandshakeRow(
                                         entry = entry,
+                                        alreadyCracked = alreadyCracked,
                                         selected = entry.storageKey == selectedCapturedPath,
                                         enabled = !running,
-                                        onClick = { onSelectCapturedHandshake(entry) },
+                                        onClick = {
+                                            if (alreadyCracked) {
+                                                crackedHandshakeTarget = entry
+                                            } else {
+                                                onSelectCapturedHandshake(entry)
+                                            }
+                                        },
                                     )
                                 }
                             }
@@ -629,17 +649,53 @@ fun WpaCrackerScreen(
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "Saved sessions",
+                            text = "Resume sessions",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
-                        savedSessions.forEach { session ->
-                            SavedSessionRow(
-                                session = session,
-                                enabled = !running,
-                                onResume = { onResumeSession(session.id) },
-                                onDelete = { confirmDeleteSession = session },
+                        if (resumableSessions.isEmpty()) {
+                            Text(
+                                text = "No resumable sessions.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NrOnSurfaceVariant,
                             )
+                        } else {
+                            resumableSessions.forEach { session ->
+                                SavedSessionRow(
+                                    session = session,
+                                    enabled = !running,
+                                    showResume = true,
+                                    onResume = { onResumeSession(session.id) },
+                                    onDelete = { confirmDeleteSession = session },
+                                )
+                            }
+                        }
+
+                        if (completedSessions.isNotEmpty()) {
+                            Spacer(Modifier.height(6.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "Completed history (${completedSessions.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    onClick = { confirmClearCompleted = true },
+                                    enabled = !running,
+                                ) {
+                                    Text("Clear completed")
+                                }
+                            }
+                            completedSessions.forEach { session ->
+                                SavedSessionRow(
+                                    session = session,
+                                    enabled = !running,
+                                    showResume = false,
+                                    onResume = {},
+                                    onDelete = { confirmDeleteSession = session },
+                                )
+                            }
                         }
                     }
                 }
@@ -663,6 +719,68 @@ fun WpaCrackerScreen(
         }
     }
 
+    crackedHandshakeTarget?.let { entry ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { crackedHandshakeTarget = null },
+            title = { Text("Handshake already cracked") },
+            text = {
+                Text(
+                    "${entry.ssid.ifBlank { "(hidden)" }} · ${entry.bssid}\n\n" +
+                        "Open the credential result or run the cracker again?",
+                    color = NrOnSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                Row {
+                    TextButton(onClick = {
+                        crackedHandshakeTarget = null
+                        onOpenCredentialManager()
+                    }) {
+                        Text("Credentials")
+                    }
+                    TextButton(onClick = {
+                        crackedHandshakeTarget = null
+                        onSelectCapturedHandshake(entry)
+                    }) {
+                        Text("Continue")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { crackedHandshakeTarget = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    if (confirmClearCompleted) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmClearCompleted = false },
+            title = { Text("Clear completed sessions?") },
+            text = {
+                Text(
+                    "Remove ${completedSessions.size} completed cracker history record(s)? " +
+                        "Credential results are not deleted.",
+                    color = NrOnSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onClearCompletedSessions()
+                    confirmClearCompleted = false
+                }) {
+                    Text("Clear")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearCompleted = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
     confirmDeleteSession?.let { session ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmDeleteSession = null },
@@ -678,6 +796,20 @@ fun WpaCrackerScreen(
                 TextButton(onClick = { confirmDeleteSession = null }) { Text("Cancel") }
             },
         )
+    }
+}
+
+private fun isCapturedHandshakeCracked(
+    entry: CapturedHandshakeEntry,
+    sessions: List<CredentialSession>,
+): Boolean {
+    if (entry.status == HandshakeCrackStatus.CRACKED) return true
+    val bssid = entry.bssid.uppercase().replace(":", "").replace("-", "").trim()
+    if (bssid.isBlank()) return false
+    return sessions.any { session ->
+        session.credentials.any { it.status == com.swp81x.nrsuite.core.credentials.CredentialStatus.CORRECT } &&
+            session.bssid.uppercase().replace(":", "").replace("-", "").trim() == bssid &&
+            (entry.ssid.isBlank() || session.ssid.equals(entry.ssid, ignoreCase = true))
     }
 }
 
@@ -735,6 +867,7 @@ private fun SourceSessionRow(
 @Composable
 private fun CapturedHandshakeRow(
     entry: CapturedHandshakeEntry,
+    alreadyCracked: Boolean,
     selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
@@ -763,13 +896,17 @@ private fun CapturedHandshakeRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (entry.status == HandshakeCrackStatus.CRACKED) {
-                    Text(
-                        text = "Cracked",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = StatusGreen,
-                    )
+                val statusLabel = when {
+                    alreadyCracked -> "Cracked"
+                    entry.status == HandshakeCrackStatus.FAILED -> "Checked"
+                    else -> "New"
                 }
+                val statusColor = when {
+                    alreadyCracked -> StatusGreen
+                    entry.status == HandshakeCrackStatus.FAILED -> StatusAmber
+                    else -> StatusNeutral
+                }
+                NetworkStatusBadge(text = statusLabel, color = statusColor)
             }
             Text(
                 text = buildString {
@@ -888,6 +1025,7 @@ private fun TargetRow(
 private fun SavedSessionRow(
     session: CrackerSessionSnapshot,
     enabled: Boolean,
+    showResume: Boolean,
     onResume: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -912,11 +1050,13 @@ private fun SavedSessionRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        TextButton(
-            onClick = onResume,
-            enabled = enabled && session.status != CrackerSessionStatus.COMPLETED,
-        ) {
-            Text("Resume")
+        if (showResume) {
+            TextButton(
+                onClick = onResume,
+                enabled = enabled,
+            ) {
+                Text("Resume")
+            }
         }
         IconButton(onClick = onDelete, enabled = enabled) {
             Icon(Icons.Default.Delete, contentDescription = "Delete saved session")

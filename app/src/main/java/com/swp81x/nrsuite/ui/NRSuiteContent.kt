@@ -2140,6 +2140,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     sessions = credentialSessions,
                     onDeleteSession = viewModel::deleteCredentialSession,
                     onClearAll = viewModel::clearCredentialSessions,
+                    onRemoveDuplicates = viewModel::removeDuplicateCredentialSessions,
                     modifier = Modifier,
                 )
             }
@@ -2147,6 +2148,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             activeModuleId == "wpa_cracker" -> {
                 WpaCrackerRoute(
                     viewModel = viewModel,
+                    onOpenCredentialManager = { activeModuleId = "credential_manager" },
                     modifier = Modifier,
                 )
             }

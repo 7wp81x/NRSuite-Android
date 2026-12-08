@@ -7,6 +7,7 @@ import com.swp81x.nrsuite.core.credentials.CapturedCredential
 import com.swp81x.nrsuite.core.credentials.CredentialSession
 import com.swp81x.nrsuite.core.credentials.CredentialSource
 import com.swp81x.nrsuite.core.credentials.CredentialStatus
+import com.swp81x.nrsuite.core.credentials.hideDuplicateCredentialSessions
 import com.swp81x.nrsuite.core.handshake.CapturedHandshakeEntry
 import com.swp81x.nrsuite.core.history.HistoryLevel
 import com.swp81x.nrsuite.core.log.LogLevel
@@ -337,6 +338,34 @@ internal fun MainViewModel.clearCredentialSessionsImpl() {
             credentialStore.saveSessions(emptyList())
         }
     }
+}
+
+internal fun MainViewModel.removeDuplicateCredentialSessionsImpl() {
+    val retained: List<CredentialSession>
+    val removed: List<CredentialSession>
+    synchronized(credentialLock) {
+        val current = _credentialSessions.value
+        retained = hideDuplicateCredentialSessions(current)
+        val retainedIds = retained.mapTo(mutableSetOf()) { it.id }
+        removed = current.filterNot { it.id in retainedIds }
+        if (removed.isEmpty()) return
+        _credentialSessions.value = retained
+    }
+    if (_crackerSelectedSession.value?.id in removed.map { it.id }) {
+        _crackerSelectedSession.value = null
+    }
+    scope.launch(Dispatchers.IO) {
+        runCatching {
+            val retainedPcaps = retained.mapNotNull { it.pcapPath }.toSet()
+            removed.forEach { session ->
+                if (session.pcapPath == null || session.pcapPath !in retainedPcaps) {
+                    credentialStore.deleteCaptureFile(session)
+                }
+            }
+            credentialStore.saveSessions(retained)
+        }
+    }
+    appendLog("Removed ${removed.size} duplicate credential session(s).", level = LogLevel.SUCCESS)
 }
 
 internal fun MainViewModel.selectCrackerSourceImpl(type: CrackerSourceType) {
@@ -1240,6 +1269,16 @@ internal fun MainViewModel.deleteCrackerSessionImpl(id: String) {
     _crackerSessions.update { sessions -> sessions.filterNot { it.id == id } }
     if (_crackerActiveSessionId.value == id) {
         _crackerActiveSessionId.value = null
+    }
+    scope.launch(Dispatchers.IO) {
+        runCatching { crackerSessionStore.saveSessions(_crackerSessions.value) }
+    }
+}
+
+internal fun MainViewModel.clearCompletedCrackerSessionsImpl() {
+    if (_crackerRunning.value) return
+    _crackerSessions.update { sessions ->
+        sessions.filterNot { it.status == CrackerSessionStatus.COMPLETED }
     }
     scope.launch(Dispatchers.IO) {
         runCatching { crackerSessionStore.saveSessions(_crackerSessions.value) }

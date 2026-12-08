@@ -2539,6 +2539,8 @@ class MainViewModel(internal val app: Application) {
 
     fun clearCredentialSessions() = this.clearCredentialSessionsImpl()
 
+    fun removeDuplicateCredentialSessions() = this.removeDuplicateCredentialSessionsImpl()
+
     fun selectCrackerSource(type: CrackerSourceType) = this.selectCrackerSourceImpl(type)
 
     fun selectCrackerSession(session: CredentialSession?) = this.selectCrackerSessionImpl(session)
@@ -2578,6 +2580,8 @@ class MainViewModel(internal val app: Application) {
     fun resumeCrackerSession(id: String) = this.resumeCrackerSessionImpl(id)
 
     fun deleteCrackerSession(id: String) = this.deleteCrackerSessionImpl(id)
+
+    fun clearCompletedCrackerSessions() = this.clearCompletedCrackerSessionsImpl()
 
     fun addPcap22000Inputs(uris: List<Uri>) = this.addPcap22000InputsImpl(uris)
 
