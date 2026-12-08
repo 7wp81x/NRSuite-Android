@@ -45,4 +45,13 @@ data class CapturedHandshakeEntry(
     val status: HandshakeCrackStatus = HandshakeCrackStatus.UNCLEARED,
     val password: String? = null,
     val crackSource: CrackSource? = null,
-)
+    /** SAF document URI when the capture lives outside app-private storage. */
+    val pcapUri: String? = null,
+    val pcapDisplayName: String = "",
+) {
+    val storageKey: String
+        get() = pcapUri?.takeIf { it.isNotBlank() } ?: pcapPath
+
+    val displayName: String
+        get() = pcapDisplayName.ifBlank { pcapPath.substringAfterLast('/') }
+}

@@ -18,6 +18,7 @@ import com.swp81x.nrsuite.core.wpa.CrackerTargetSnapshot
 import com.swp81x.nrsuite.core.wpa.CrackerTargetStatus
 import com.swp81x.nrsuite.core.wpa.Pcap22000Candidate
 import com.swp81x.nrsuite.core.wpa.WpaCracker
+import com.swp81x.nrsuite.core.wpa.estimateCrackerEtaSeconds
 import com.swp81x.nrsuite.core.wpa.WpaCrackerBackend
 import com.swp81x.nrsuite.core.wpa.WpaHandshake
 import com.swp81x.nrsuite.core.wpa.WpaPcapAnalysis
@@ -452,19 +453,26 @@ internal fun MainViewModel.selectCrackerSessionImpl(session: CredentialSession?)
 
 internal fun MainViewModel.selectCrackerCapturedHandshakeImpl(entry: CapturedHandshakeEntry) {
     if (_crackerRunning.value) return
-    val file = File(entry.pcapPath)
-    if (!file.exists()) {
+    val externalUri = entry.pcapUri?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+    val file = if (externalUri == null) File(entry.pcapPath) else null
+    if (file != null && !file.exists()) {
         _crackerStatus.value = "Captured handshake file no longer exists."
         return
     }
+    val displayName = entry.displayName
+    val storageKey = entry.storageKey
     this.clearPendingNrugochiCaptureImpl()
     autoHandshake.pendingCrackerCapture = entry
     _crackerSourceType.value = CrackerSourceType.SAVED_CAPTURE
     _crackerSelectedSession.value = null
-    _crackerSelectedCapturedPath.value = entry.pcapPath
-    _crackerCustomPcapName.value = file.name
-    _crackerCustomPcapUri.value = runCatching {
-        FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+    _crackerSelectedCapturedPath.value = storageKey
+    _crackerCustomPcapName.value = displayName
+    _crackerCustomPcapUri.value = externalUri ?: runCatching {
+        FileProvider.getUriForFile(
+            app,
+            "${app.packageName}.fileprovider",
+            requireNotNull(file),
+        )
     }.getOrNull()
     _crackerImported22000Uri.value = null
     _crackerImported22000Name.value = null
@@ -475,18 +483,22 @@ internal fun MainViewModel.selectCrackerCapturedHandshakeImpl(entry: CapturedHan
     _crackerActiveSessionId.value = null
     _crackerResult.value = null
     resetCrackerProgressState()
-    _crackerStatus.value = "Analyzing ${file.name}..."
+    _crackerStatus.value = "Analyzing $displayName..."
     crackerLastPcapAnalysis = null
 
     scope.launch(Dispatchers.IO) {
         _crackerTargetsLoading.value = true
         try {
-            val analysis = analyzePcapFileImpl(file)
-            if (_crackerSelectedCapturedPath.value != entry.pcapPath) return@launch
+            val analysis = if (externalUri != null) {
+                analyzeCustomPcapImpl(externalUri)
+            } else {
+                analyzePcapFileImpl(requireNotNull(file))
+            }
+            if (_crackerSelectedCapturedPath.value != storageKey) return@launch
             crackerLastPcapAnalysis = analysis
             var targets = buildCrackerTargetsFromPcap(
                 analysis = analysis,
-                sourceLabel = file.name,
+                sourceLabel = displayName,
                 fallbackSsid = entry.ssid.takeIf { it.isNotBlank() && it != "(hidden)" },
                 preferredBssid = entry.bssid,
             )
@@ -494,14 +506,14 @@ internal fun MainViewModel.selectCrackerCapturedHandshakeImpl(entry: CapturedHan
                 val fallbackTarget = buildManualTarget(
                     analysis = analysis,
                     ssid = entry.ssid,
-                    sourceLabel = file.name,
+                    sourceLabel = displayName,
                 )
                 if (fallbackTarget != null) targets = listOf(fallbackTarget)
             }
             _crackerTargets.value = targets
             _crackerTargetMessage.value = when {
-                targets.size > 1 -> "${targets.size} handshakes detected in ${file.name}."
-                targets.size == 1 -> "1 handshake detected in ${file.name}."
+                targets.size > 1 -> "${targets.size} handshakes detected in $displayName."
+                targets.size == 1 -> "1 handshake detected in $displayName."
                 else -> "No crackable M1/M2 handshake with an SSID was found."
             }
             _crackerStatus.value = if (targets.isEmpty()) {
@@ -775,6 +787,7 @@ private fun MainViewModel.resetCrackerProgressState() {
     _crackerSpeed.value = 0.0
     _crackerProgressFraction.value = 0f
     _crackerProgressKnown.value = false
+    _crackerEtaSeconds.value = null
     _crackerCurrentTargetIndex.value = 0
     _crackerSelectedTargetCount.value = 0
     _crackerCurrentTargetSsid.value = ""
@@ -913,6 +926,13 @@ internal fun MainViewModel.startCrackerImpl() {
                             }
                             _crackerTested.value = progress.tested
                             _crackerSpeed.value = progress.candidatesPerSecond
+                            _crackerEtaSeconds.value = estimateCrackerEtaSeconds(
+                                tested = progress.tested,
+                                targetFraction = fraction ?: 0.0,
+                                currentTargetIndex = index,
+                                targetCount = selected.size,
+                                candidatesPerSecond = progress.candidatesPerSecond,
+                            )
                             updateCrackerTarget(initialTarget.id) {
                                 it.copy(
                                     tested = progress.tested,

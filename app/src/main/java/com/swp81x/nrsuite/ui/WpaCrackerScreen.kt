@@ -98,6 +98,7 @@ fun WpaCrackerScreen(
     currentTargetSsid: String,
     progressFraction: Float,
     progressKnown: Boolean,
+    etaSeconds: Long?,
     savedSessions: List<CrackerSessionSnapshot>,
     backend: WpaCrackerBackend,
     nativeAvailable: Boolean,
@@ -139,7 +140,7 @@ fun WpaCrackerScreen(
         !path.pcapPath.isNullOrBlank() && File(path.pcapPath!!).exists()
     }
     val savedHandshakes = capturedHandshakes.filter { entry ->
-        File(entry.pcapPath).exists()
+        !entry.pcapUri.isNullOrBlank() || File(entry.pcapPath).exists()
     }
     val selectedTargets = targets.filter { it.selected }
     val allSelected = targets.isNotEmpty() && selectedTargets.size == targets.size
@@ -253,7 +254,7 @@ fun WpaCrackerScreen(
                                 savedHandshakes.forEach { entry ->
                                     CapturedHandshakeRow(
                                         entry = entry,
-                                        selected = entry.pcapPath == selectedCapturedPath,
+                                        selected = entry.storageKey == selectedCapturedPath,
                                         enabled = !running,
                                         onClick = { onSelectCapturedHandshake(entry) },
                                     )
@@ -578,7 +579,12 @@ fun WpaCrackerScreen(
                     }
                     if (running || tested > 0L) {
                         Text(
-                            text = "$tested tested · ${"%.1f".format(speed)}/s",
+                            text = buildString {
+                                append("$tested tested · ${"%.1f".format(speed)}/s")
+                                if (running && !paused && etaSeconds != null) {
+                                    append(" · ETA ${formatEta(etaSeconds)}")
+                                }
+                            },
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             color = NrOnSurfaceVariant,
                         )
@@ -675,6 +681,13 @@ fun WpaCrackerScreen(
     }
 }
 
+private fun formatEta(seconds: Long): String = when {
+    seconds <= 0L -> "<1s"
+    seconds < 60L -> "${seconds}s"
+    seconds < 3600L -> "${seconds / 60L}m ${seconds % 60L}s"
+    else -> "${seconds / 3600L}h ${(seconds % 3600L) / 60L}m"
+}
+
 private fun formatCandidateRate(rate: Double): String = when {
     rate >= 1_000_000.0 -> String.format(Locale.US, "%.2fM/s", rate / 1_000_000.0)
     rate >= 1_000.0 -> String.format(Locale.US, "%.1fk/s", rate / 1_000.0)
@@ -762,7 +775,7 @@ private fun CapturedHandshakeRow(
                 text = buildString {
                     append(entry.bssid)
                     if (entry.channel > 0) append(" · ch ${entry.channel}")
-                    append(" · ${File(entry.pcapPath).name}")
+                    append(" · ${entry.displayName}")
                 },
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                 color = NrOnSurfaceVariant,

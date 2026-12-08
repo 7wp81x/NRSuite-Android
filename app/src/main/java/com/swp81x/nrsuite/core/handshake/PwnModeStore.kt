@@ -150,7 +150,9 @@ class PwnModeStore(
 
     @Synchronized
     fun deleteCapture(entry: CapturedHandshakeEntry) {
-        runCatching { File(entry.pcapPath).delete() }
+        if (entry.pcapUri.isNullOrBlank()) {
+            runCatching { File(entry.pcapPath).delete() }
+        }
         val current = loadCaptures().filterNot {
             it.bssid.equals(entry.bssid, ignoreCase = true)
         }
@@ -172,6 +174,8 @@ class PwnModeStore(
         put("ssid", ssid)
         put("channel", channel)
         put("pcapPath", pcapPath)
+        put("pcapUri", pcapUri ?: JSONObject.NULL)
+        put("pcapDisplayName", pcapDisplayName)
         put("capturedAt", capturedAt)
         put("status", status.name)
         put("password", password ?: JSONObject.NULL)
@@ -191,6 +195,8 @@ class PwnModeStore(
             channel = optInt("channel", 0).coerceAtLeast(0),
             pcapPath = optString("pcapPath"),
             capturedAt = optString("capturedAt"),
+            pcapUri = optString("pcapUri").takeIf { it.isNotBlank() && it != "null" },
+            pcapDisplayName = optString("pcapDisplayName"),
             status = status,
             password = optString("password").takeIf { it.isNotBlank() && it != "null" },
             crackSource = source,

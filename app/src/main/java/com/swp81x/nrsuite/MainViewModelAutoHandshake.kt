@@ -474,7 +474,7 @@ private fun MainViewModel.refreshCapturedHandshakes() {
 }
 
 internal fun MainViewModel.upsertCapturedHandshakeImpl(entry: CapturedHandshakeEntry) {
-    if (entry.bssid.isBlank() || entry.pcapPath.isBlank()) return
+    if (entry.bssid.isBlank() || (entry.pcapPath.isBlank() && entry.pcapUri.isNullOrBlank())) return
     runCatching { pwnModeStore().upsertCapture(entry) }
     refreshCapturedHandshakes()
 }
@@ -644,7 +644,7 @@ internal fun MainViewModel.stopPwnVerificationQueueImpl() {
 internal fun MainViewModel.deleteCapturedHandshakeImpl(entry: CapturedHandshakeEntry) {
     runCatching { pwnModeStore().deleteCapture(entry) }
     refreshCapturedHandshakes()
-    addAutoHandshakeFeed("Deleted ${entry.pcapPath.substringAfterLast('/')}.")
+    addAutoHandshakeFeed("Deleted ${entry.displayName} from the handshake index.")
 }
 
 internal fun MainViewModel.clearPendingNrugochiCaptureImpl() {
@@ -652,13 +652,13 @@ internal fun MainViewModel.clearPendingNrugochiCaptureImpl() {
 }
 
 internal fun MainViewModel.openCaptureInCrackerImpl(entry: CapturedHandshakeEntry) {
-    val file = File(entry.pcapPath)
-    if (!file.exists()) {
+    val external = !entry.pcapUri.isNullOrBlank()
+    if (!external && !File(entry.pcapPath).exists()) {
         addAutoHandshakeFeed("Capture file no longer exists: ${entry.pcapPath}", LogLevel.ERROR)
         return
     }
     this.selectCrackerCapturedHandshakeImpl(entry)
-    addAutoHandshakeFeed("Opened ${file.name} in WPA Cracker.")
+    addAutoHandshakeFeed("Opened ${entry.displayName} in WPA Cracker.")
 }
 
 internal fun MainViewModel.persistNrugochiCrackResultImpl(password: String) {

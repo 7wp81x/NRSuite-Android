@@ -38,6 +38,7 @@ internal fun WpaCrackerRoute(
     val currentTargetSsid by viewModel.crackerCurrentTargetSsid.collectAsState()
     val progressFraction by viewModel.crackerProgressFraction.collectAsState()
     val progressKnown by viewModel.crackerProgressKnown.collectAsState()
+    val etaSeconds by viewModel.crackerEtaSeconds.collectAsState()
     val savedSessions by viewModel.crackerSessions.collectAsState()
     val backend by viewModel.crackerBackend.collectAsState()
     val workers by viewModel.crackerWorkers.collectAsState()
@@ -114,6 +115,7 @@ internal fun WpaCrackerRoute(
         currentTargetSsid = currentTargetSsid,
         progressFraction = progressFraction,
         progressKnown = progressKnown,
+        etaSeconds = etaSeconds,
         savedSessions = savedSessions,
         backend = backend,
         nativeAvailable = viewModel.crackerNativeAvailable,

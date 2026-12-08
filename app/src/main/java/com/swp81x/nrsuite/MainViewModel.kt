@@ -1217,6 +1217,8 @@ class MainViewModel(internal val app: Application) {
     val crackerProgressFraction: StateFlow<Float> = _crackerProgressFraction.asStateFlow()
     internal val _crackerProgressKnown = MutableStateFlow(false)
     val crackerProgressKnown: StateFlow<Boolean> = _crackerProgressKnown.asStateFlow()
+    internal val _crackerEtaSeconds = MutableStateFlow<Long?>(null)
+    val crackerEtaSeconds: StateFlow<Long?> = _crackerEtaSeconds.asStateFlow()
 
     val crackerNativeAvailable: Boolean = NativeWpaCracker.isAvailable
     internal val _crackerBackend = MutableStateFlow(
