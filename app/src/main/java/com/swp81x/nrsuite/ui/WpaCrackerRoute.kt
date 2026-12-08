@@ -13,6 +13,7 @@ import com.swp81x.nrsuite.MainViewModel
 internal fun WpaCrackerRoute(
     viewModel: MainViewModel,
     onOpenCredentialManager: () -> Unit,
+    onOpenWordlistGenerator: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val credentialSessions by viewModel.credentialSessions.collectAsState()
@@ -164,6 +165,7 @@ internal fun WpaCrackerRoute(
         onDeleteSession = viewModel::deleteCrackerSession,
         onClearCompletedSessions = viewModel::clearCompletedCrackerSessions,
         onOpenCredentialManager = onOpenCredentialManager,
+        onOpenWordlistGenerator = onOpenWordlistGenerator,
         modifier = modifier,
     )
 }

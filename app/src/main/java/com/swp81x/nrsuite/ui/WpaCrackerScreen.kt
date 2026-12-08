@@ -136,6 +136,7 @@ fun WpaCrackerScreen(
     onDeleteSession: (String) -> Unit,
     onClearCompletedSessions: () -> Unit,
     onOpenCredentialManager: () -> Unit,
+    onOpenWordlistGenerator: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val clipboard = LocalClipboardManager.current
@@ -424,6 +425,12 @@ fun WpaCrackerScreen(
                             TextButton(onClick = onClearWordlist, enabled = !running) {
                                 Text("Remove")
                             }
+                        }
+                        TextButton(
+                            onClick = onOpenWordlistGenerator,
+                            enabled = !running,
+                        ) {
+                            Text("Generate")
                         }
                     }
                     Row(

@@ -2149,6 +2149,14 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 WpaCrackerRoute(
                     viewModel = viewModel,
                     onOpenCredentialManager = { activeModuleId = "credential_manager" },
+                    onOpenWordlistGenerator = { activeModuleId = "wordlist_generator" },
+                    modifier = Modifier,
+                )
+            }
+
+            activeModuleId == "wordlist_generator" -> {
+                WordlistGeneratorRoute(
+                    viewModel = viewModel,
                     modifier = Modifier,
                 )
             }

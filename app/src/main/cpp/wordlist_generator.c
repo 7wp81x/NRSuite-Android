@@ -1,0 +1,512 @@
+/*
+ * NRSuite native wordlist combination generator.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#include <jni.h>
+#include <ctype.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAX_TOKENS 8
+#define MAX_TOKEN_LEN 128
+#define MAX_SEPARATOR_LEN 32
+#define MAX_BUILT_LEN 1024
+#define MAX_LEET_POSITIONS 8
+#define MAX_VARIANTS_PER_TOKEN 8192
+
+#define GEN_OK 0
+#define GEN_CANCELLED 1
+#define GEN_INVALID 2
+#define GEN_IO_ERROR 3
+#define GEN_BUSY 4
+#define GEN_LIMIT_REACHED 5
+#define GEN_MEMORY_ERROR 6
+
+typedef struct {
+    char **items;
+    int count;
+    int capacity;
+} string_vec;
+
+typedef struct {
+    uint64_t *slots;
+    size_t capacity;
+    size_t used;
+} hash_set;
+
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static atomic_int g_cancel_requested = 0;
+static atomic_llong g_generated = 0;
+static atomic_llong g_duplicates = 0;
+static atomic_llong g_skipped = 0;
+static atomic_llong g_bytes_written = 0;
+static atomic_int g_limit_reached = 0;
+
+static int vec_add_unique(string_vec *vec, const char *value) {
+    if (value == NULL) return 0;
+    for (int i = 0; i < vec->count; i++) {
+        if (strcmp(vec->items[i], value) == 0) return 1;
+    }
+    if (vec->count >= MAX_VARIANTS_PER_TOKEN) return 1;
+    if (vec->count == vec->capacity) {
+        int next = vec->capacity == 0 ? 16 : vec->capacity * 2;
+        if (next > MAX_VARIANTS_PER_TOKEN) next = MAX_VARIANTS_PER_TOKEN;
+        char **items = (char **)realloc(vec->items, (size_t)next * sizeof(char *));
+        if (items == NULL) return 0;
+        vec->items = items;
+        vec->capacity = next;
+    }
+    char *copy = strdup(value);
+    if (copy == NULL) return 0;
+    vec->items[vec->count++] = copy;
+    return 1;
+}
+
+static void vec_free(string_vec *vec) {
+    if (vec == NULL) return;
+    for (int i = 0; i < vec->count; i++) {
+        free(vec->items[i]);
+    }
+    free(vec->items);
+    memset(vec, 0, sizeof(*vec));
+}
+
+static uint64_t hash64(const char *value) {
+    uint64_t hash = 14695981039346656037ULL;
+    while (*value != '\0') {
+        hash ^= (uint8_t)(*value++);
+        hash *= 1099511628211ULL;
+    }
+    return hash == 0 ? 1 : hash;
+}
+
+static int hash_set_init(hash_set *set, int max_candidates) {
+    size_t desired = (size_t)max_candidates + (size_t)(max_candidates / 2) + 17;
+    size_t capacity = 1;
+    while (capacity < desired) {
+        if (capacity > (SIZE_MAX / 2)) return 0;
+        capacity <<= 1;
+    }
+    set->slots = (uint64_t *)calloc(capacity, sizeof(uint64_t));
+    if (set->slots == NULL) return 0;
+    set->capacity = capacity;
+    set->used = 0;
+    return 1;
+}
+
+static void hash_set_free(hash_set *set) {
+    if (set == NULL) return;
+    free(set->slots);
+    memset(set, 0, sizeof(*set));
+}
+
+static int hash_set_insert(hash_set *set, uint64_t hash) {
+    if (set == NULL || set->slots == NULL || set->capacity == 0) return 1;
+    size_t index = (size_t)(hash & (set->capacity - 1));
+    for (;;) {
+        uint64_t current = set->slots[index];
+        if (current == 0) {
+            set->slots[index] = hash;
+            set->used++;
+            return 1;
+        }
+        if (current == hash) return 0;
+        index = (index + 1) & (set->capacity - 1);
+    }
+}
+
+static char leet_char(char c) {
+    switch (c) {
+        case 'a': case 'A': return '4';
+        case 'e': case 'E': return '3';
+        case 'i': case 'I': return '1';
+        case 'o': case 'O': return '0';
+        case 's': case 'S': return '5';
+        default: return 0;
+    }
+}
+
+static int add_case_variants(const char *token, string_vec *out) {
+    if (!vec_add_unique(out, token)) return 0;
+    char lower[MAX_TOKEN_LEN + 1];
+    char upper[MAX_TOKEN_LEN + 1];
+    size_t length = strlen(token);
+    for (size_t i = 0; i < length; i++) {
+        lower[i] = (char)tolower((unsigned char)token[i]);
+        upper[i] = (char)toupper((unsigned char)token[i]);
+    }
+    lower[length] = '\0';
+    upper[length] = '\0';
+    if (!vec_add_unique(out, lower) || !vec_add_unique(out, upper)) return 0;
+
+    if (length > 0) {
+        char capitalized[MAX_TOKEN_LEN + 1];
+        memcpy(capitalized, lower, length + 1);
+        capitalized[0] = (char)toupper((unsigned char)capitalized[0]);
+        if (!vec_add_unique(out, capitalized)) return 0;
+
+        char inverse[MAX_TOKEN_LEN + 1];
+        memcpy(inverse, upper, length + 1);
+        inverse[0] = (char)tolower((unsigned char)inverse[0]);
+        if (!vec_add_unique(out, inverse)) return 0;
+    }
+    return 1;
+}
+
+static int add_leet_variants(const char *token, string_vec *out) {
+    int positions[MAX_LEET_POSITIONS];
+    int position_count = 0;
+    size_t length = strlen(token);
+    for (size_t i = 0; i < length && position_count < MAX_LEET_POSITIONS; i++) {
+        if (leet_char(token[i]) != 0) positions[position_count++] = (int)i;
+    }
+    if (!vec_add_unique(out, token)) return 0;
+    if (position_count == 0) return 1;
+
+    int combinations = 1 << position_count;
+    char buffer[MAX_TOKEN_LEN + 1];
+    for (int mask = 0; mask < combinations; mask++) {
+        memcpy(buffer, token, length + 1);
+        for (int bit = 0; bit < position_count; bit++) {
+            if (mask & (1 << bit)) {
+                char replacement = leet_char(buffer[positions[bit]]);
+                if (replacement != 0) buffer[positions[bit]] = replacement;
+            }
+        }
+        if (!vec_add_unique(out, buffer)) return 0;
+    }
+    return 1;
+}
+
+static int build_variants(const char *token, int case_variants, int leet_variants,
+                          string_vec *out) {
+    string_vec base = {0};
+    int ok = 1;
+    if (case_variants) {
+        ok = add_case_variants(token, &base);
+    } else {
+        ok = vec_add_unique(&base, token);
+    }
+    if (!ok || base.count == 0) {
+        vec_free(&base);
+        return 0;
+    }
+
+    for (int i = 0; i < base.count && ok; i++) {
+        if (leet_variants) {
+            ok = add_leet_variants(base.items[i], out);
+        } else {
+            ok = vec_add_unique(out, base.items[i]);
+        }
+    }
+    vec_free(&base);
+    return ok && out->count > 0;
+}
+
+typedef struct {
+    FILE *output;
+    hash_set dedup;
+    int deduplicate;
+    int alpha_first;
+    int min_length;
+    int max_length;
+    int include_suffixes;
+    int max_candidates;
+} generate_context;
+
+static const char *SUFFIXES[] = {
+    "", "!", "@", "#", "123", "1234", "12345", "01", "007",
+    "2020", "2021", "2022", "2023", "2024", "2025", "2026",
+    "!!", "99", "01!",
+};
+#define SUFFIX_COUNT ((int)(sizeof(SUFFIXES) / sizeof(SUFFIXES[0])))
+
+static int emit_candidate(generate_context *ctx, const char *candidate) {
+    if (atomic_load_explicit(&g_cancel_requested, memory_order_relaxed)) return 0;
+    int length = (int)strlen(candidate);
+    if (length < ctx->min_length || length > ctx->max_length) return 1;
+    if (ctx->alpha_first &&
+        !(candidate[0] != '\0' && isalpha((unsigned char)candidate[0]))) {
+        atomic_fetch_add_explicit(&g_skipped, 1, memory_order_relaxed);
+        return 1;
+    }
+    if (ctx->deduplicate) {
+        uint64_t hash = hash64(candidate);
+        if (!hash_set_insert(&ctx->dedup, hash)) {
+            atomic_fetch_add_explicit(&g_duplicates, 1, memory_order_relaxed);
+            return 1;
+        }
+    }
+    if (atomic_load_explicit(&g_generated, memory_order_relaxed) >= ctx->max_candidates) {
+        atomic_store_explicit(&g_limit_reached, 1, memory_order_relaxed);
+        return 0;
+    }
+    if (fputs(candidate, ctx->output) == EOF || fputc('\n', ctx->output) == EOF) {
+        return 0;
+    }
+    atomic_fetch_add_explicit(&g_generated, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&g_bytes_written, (long long)length + 1, memory_order_relaxed);
+    return 1;
+}
+
+static int build_sequence(generate_context *ctx, const string_vec *variants,
+                          const int *permutation, int depth, int token_count,
+                          const char *separator, char *built, int built_length) {
+    if (atomic_load_explicit(&g_cancel_requested, memory_order_relaxed)) return 0;
+    if (depth == token_count) {
+        if (built_length < ctx->min_length && ctx->include_suffixes) {
+            for (int i = 0; i < SUFFIX_COUNT; i++) {
+                char suffixed[MAX_BUILT_LEN];
+                int written = snprintf(suffixed, sizeof(suffixed), "%s%s", built, SUFFIXES[i]);
+                if (written < 0 || written >= (int)sizeof(suffixed)) continue;
+                if (!emit_candidate(ctx, suffixed)) return 0;
+            }
+        }
+        return 1;
+    }
+
+    int token_index = permutation[depth];
+    const string_vec *token_variants = &variants[token_index];
+    for (int i = 0; i < token_variants->count; i++) {
+        char next[MAX_BUILT_LEN];
+        int written;
+        if (built_length == 0) {
+            written = snprintf(next, sizeof(next), "%s", token_variants->items[i]);
+        } else {
+            written = snprintf(next, sizeof(next), "%s%s%s",
+                               built, separator, token_variants->items[i]);
+        }
+        if (written < 0 || written >= (int)sizeof(next)) continue;
+        if (written > ctx->max_length) continue;
+        if (written >= ctx->min_length && !emit_candidate(ctx, next)) return 0;
+        if (!build_sequence(ctx, variants, permutation, depth + 1, token_count,
+                            separator, next, written)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int permute_tokens(generate_context *ctx, const string_vec *variants,
+                          int token_count, const char *separator,
+                          int *permutation, int *used, int depth) {
+    if (atomic_load_explicit(&g_cancel_requested, memory_order_relaxed)) return 0;
+    if (depth == token_count) {
+        char built[MAX_BUILT_LEN];
+        return build_sequence(ctx, variants, permutation, 0, token_count,
+                              separator, built, 0);
+    }
+    for (int i = 0; i < token_count; i++) {
+        if (used[i]) continue;
+        used[i] = 1;
+        permutation[depth] = i;
+        if (!permute_tokens(ctx, variants, token_count, separator,
+                            permutation, used, depth + 1)) {
+            return 0;
+        }
+        used[i] = 0;
+    }
+    return 1;
+}
+
+static void reset_counters(void) {
+    atomic_store(&g_cancel_requested, 0);
+    atomic_store(&g_generated, 0);
+    atomic_store(&g_duplicates, 0);
+    atomic_store(&g_skipped, 0);
+    atomic_store(&g_bytes_written, 0);
+    atomic_store(&g_limit_reached, 0);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_swp81x_nrsuite_core_wordlist_NativeWordlistGenerator_generateNative(
+        JNIEnv *env, jobject thiz,
+        jobjectArray j_tokens,
+        jstring j_separator,
+        jint j_min_length,
+        jint j_max_length,
+        jboolean j_case_variants,
+        jboolean j_leet_variants,
+        jboolean j_suffixes,
+        jboolean j_alpha_first,
+        jboolean j_deduplicate,
+        jint j_max_candidates,
+        jstring j_output_path) {
+    (void)thiz;
+    if (pthread_mutex_trylock(&g_lock) != 0) return GEN_BUSY;
+    reset_counters();
+
+    if (j_tokens == NULL || j_separator == NULL || j_output_path == NULL ||
+        j_min_length < 1 || j_max_length < j_min_length ||
+        j_max_length > 1024 || j_max_candidates < 1) {
+        pthread_mutex_unlock(&g_lock);
+        return GEN_INVALID;
+    }
+
+    jsize token_count = (*env)->GetArrayLength(env, j_tokens);
+    if (token_count < 1 || token_count > MAX_TOKENS) {
+        pthread_mutex_unlock(&g_lock);
+        return GEN_INVALID;
+    }
+
+    const char *separator_chars = (*env)->GetStringUTFChars(env, j_separator, NULL);
+    const char *output_path_chars = (*env)->GetStringUTFChars(env, j_output_path, NULL);
+    if (separator_chars == NULL || output_path_chars == NULL) {
+        if (separator_chars != NULL) (*env)->ReleaseStringUTFChars(env, j_separator, separator_chars);
+        if (output_path_chars != NULL) (*env)->ReleaseStringUTFChars(env, j_output_path, output_path_chars);
+        pthread_mutex_unlock(&g_lock);
+        return GEN_MEMORY_ERROR;
+    }
+    if (strlen(separator_chars) > MAX_SEPARATOR_LEN) {
+        (*env)->ReleaseStringUTFChars(env, j_separator, separator_chars);
+        (*env)->ReleaseStringUTFChars(env, j_output_path, output_path_chars);
+        pthread_mutex_unlock(&g_lock);
+        return GEN_INVALID;
+    }
+    char separator[MAX_SEPARATOR_LEN + 1];
+    strcpy(separator, separator_chars);
+    (*env)->ReleaseStringUTFChars(env, j_separator, separator_chars);
+    char output_path[4096];
+    if (strlen(output_path_chars) >= sizeof(output_path)) {
+        (*env)->ReleaseStringUTFChars(env, j_output_path, output_path_chars);
+        pthread_mutex_unlock(&g_lock);
+        return GEN_INVALID;
+    }
+    strcpy(output_path, output_path_chars);
+    (*env)->ReleaseStringUTFChars(env, j_output_path, output_path_chars);
+
+    string_vec variants[MAX_TOKENS];
+    memset(variants, 0, sizeof(variants));
+    int result = GEN_OK;
+    for (jsize i = 0; i < token_count; i++) {
+        jstring token = (jstring)(*env)->GetObjectArrayElement(env, j_tokens, i);
+        if (token == NULL) {
+            result = GEN_INVALID;
+            break;
+        }
+        const char *chars = (*env)->GetStringUTFChars(env, token, NULL);
+        if (chars == NULL) {
+            (*env)->DeleteLocalRef(env, token);
+            result = GEN_MEMORY_ERROR;
+            break;
+        }
+        size_t length = strlen(chars);
+        if (length < 1 || length > MAX_TOKEN_LEN || strchr(chars, '\n') != NULL ||
+            strchr(chars, '\r') != NULL) {
+            (*env)->ReleaseStringUTFChars(env, token, chars);
+            (*env)->DeleteLocalRef(env, token);
+            result = GEN_INVALID;
+            break;
+        }
+        if (!build_variants(chars, j_case_variants != JNI_FALSE,
+                            j_leet_variants != JNI_FALSE, &variants[i])) {
+            (*env)->ReleaseStringUTFChars(env, token, chars);
+            (*env)->DeleteLocalRef(env, token);
+            result = GEN_MEMORY_ERROR;
+            break;
+        }
+        (*env)->ReleaseStringUTFChars(env, token, chars);
+        (*env)->DeleteLocalRef(env, token);
+    }
+
+    FILE *output = NULL;
+    hash_set dedup = {0};
+    if (result == GEN_OK) {
+        if (j_deduplicate != JNI_FALSE && !hash_set_init(&dedup, j_max_candidates)) {
+            result = GEN_MEMORY_ERROR;
+        } else {
+            output = fopen(output_path, "wb");
+            if (output == NULL) result = GEN_IO_ERROR;
+        }
+    }
+
+    if (result == GEN_OK) {
+        static char output_buffer[1 << 20];
+        setvbuf(output, output_buffer, _IOFBF, sizeof(output_buffer));
+        generate_context ctx = {
+            .output = output,
+            .dedup = dedup,
+            .deduplicate = j_deduplicate != JNI_FALSE,
+            .alpha_first = j_alpha_first != JNI_FALSE,
+            .min_length = j_min_length,
+            .max_length = j_max_length,
+            .include_suffixes = j_suffixes != JNI_FALSE,
+            .max_candidates = j_max_candidates,
+        };
+        int permutation[MAX_TOKENS] = {0};
+        int used[MAX_TOKENS] = {0};
+        if (!permute_tokens(&ctx, variants, token_count, separator,
+                            permutation, used, 0)) {
+            if (atomic_load(&g_cancel_requested)) {
+                result = GEN_CANCELLED;
+            } else if (atomic_load(&g_limit_reached)) {
+                result = GEN_LIMIT_REACHED;
+            } else {
+                result = GEN_IO_ERROR;
+            }
+        }
+        if (fflush(output) != 0 && result == GEN_OK) result = GEN_IO_ERROR;
+        fclose(output);
+        hash_set_free(&dedup);
+    } else {
+        hash_set_free(&dedup);
+    }
+
+    for (int i = 0; i < MAX_TOKENS; i++) vec_free(&variants[i]);
+    pthread_mutex_unlock(&g_lock);
+    return result;
+}
+
+JNIEXPORT void JNICALL
+Java_com_swp81x_nrsuite_core_wordlist_NativeWordlistGenerator_cancelNative(
+        JNIEnv *env, jobject thiz) {
+    (void)env;
+    (void)thiz;
+    atomic_store(&g_cancel_requested, 1);
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_swp81x_nrsuite_core_wordlist_NativeWordlistGenerator_generatedCountNative(
+        JNIEnv *env, jobject thiz) {
+    (void)env;
+    (void)thiz;
+    return (jlong)atomic_load(&g_generated);
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_swp81x_nrsuite_core_wordlist_NativeWordlistGenerator_duplicateCountNative(
+        JNIEnv *env, jobject thiz) {
+    (void)env;
+    (void)thiz;
+    return (jlong)atomic_load(&g_duplicates);
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_swp81x_nrsuite_core_wordlist_NativeWordlistGenerator_skippedCountNative(
+        JNIEnv *env, jobject thiz) {
+    (void)env;
+    (void)thiz;
+    return (jlong)atomic_load(&g_skipped);
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_swp81x_nrsuite_core_wordlist_NativeWordlistGenerator_bytesWrittenNative(
+        JNIEnv *env, jobject thiz) {
+    (void)env;
+    (void)thiz;
+    return (jlong)atomic_load(&g_bytes_written);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_swp81x_nrsuite_core_wordlist_NativeWordlistGenerator_limitReachedNative(
+        JNIEnv *env, jobject thiz) {
+    (void)env;
+    (void)thiz;
+    return atomic_load(&g_limit_reached) ? JNI_TRUE : JNI_FALSE;
+}

@@ -128,6 +128,8 @@ import com.swp81x.nrsuite.core.wifi.WifiBand
 import com.swp81x.nrsuite.core.wifi.PcapSsidParser
 import com.swp81x.nrsuite.core.wpa.CrackerSessionSnapshot
 import com.swp81x.nrsuite.core.wpa.CrackerSessionStatus
+import com.swp81x.nrsuite.core.wordlist.NativeWordlistGenerator
+import com.swp81x.nrsuite.core.wordlist.WordlistGeneratorOptions
 import com.swp81x.nrsuite.core.wpa.CrackerSessionStore
 import com.swp81x.nrsuite.core.wpa.NativeWpaCracker
 import com.swp81x.nrsuite.core.wpa.WpaCrackerBackend
@@ -1258,6 +1260,14 @@ class MainViewModel(internal val app: Application) {
     internal val _crackerHandshakeScanMessage = MutableStateFlow<String?>(null)
     val crackerHandshakeScanMessage: StateFlow<String?> =
         _crackerHandshakeScanMessage.asStateFlow()
+
+    val wordlistGeneratorNativeAvailable: Boolean = NativeWordlistGenerator.isAvailable
+    internal val _wordlistGeneratorRunning = MutableStateFlow(false)
+    val wordlistGeneratorRunning: StateFlow<Boolean> = _wordlistGeneratorRunning.asStateFlow()
+    internal val _wordlistGeneratorState = MutableStateFlow(WordlistGeneratorUiState())
+    val wordlistGeneratorState: StateFlow<WordlistGeneratorUiState> =
+        _wordlistGeneratorState.asStateFlow()
+    internal var wordlistGeneratorJob: Job? = null
 
     internal val _crackerSessions = MutableStateFlow<List<CrackerSessionSnapshot>>(emptyList())
     val crackerSessions: StateFlow<List<CrackerSessionSnapshot>> = _crackerSessions.asStateFlow()
@@ -2643,6 +2653,14 @@ class MainViewModel(internal val app: Application) {
     fun runCrackerBenchmark() = this.runCrackerBenchmarkImpl()
 
     fun scanCrackerHandshakes() = this.scanCrackerHandshakesImpl()
+
+    fun startWordlistGeneration(
+        options: WordlistGeneratorOptions,
+        outputUri: Uri,
+        outputName: String,
+    ) = this.startWordlistGenerationImpl(options, outputUri, outputName)
+
+    fun cancelWordlistGeneration() = this.cancelWordlistGenerationImpl()
 
     fun startWpsPixieLiveAttempt(pin: String? = null, source: WpsPinSource? = null) =
         this.startWpsPixieLiveAttemptImpl(pin, source)

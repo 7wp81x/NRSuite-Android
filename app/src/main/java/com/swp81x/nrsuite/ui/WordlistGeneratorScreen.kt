@@ -1,0 +1,383 @@
+package com.swp81x.nrsuite.ui
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.swp81x.nrsuite.WordlistGeneratorUiState
+import com.swp81x.nrsuite.core.wordlist.WordlistGeneratorOptions
+import com.swp81x.nrsuite.core.wordlist.estimateWordlistGeneration
+import com.swp81x.nrsuite.ui.theme.NrOnSurface
+import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
+import com.swp81x.nrsuite.ui.theme.NrSurface
+import com.swp81x.nrsuite.ui.theme.StatusAmber
+import com.swp81x.nrsuite.ui.theme.StatusGreen
+import com.swp81x.nrsuite.ui.theme.StatusRed
+import java.util.Locale
+
+@Composable
+internal fun WordlistGeneratorScreen(
+    state: WordlistGeneratorUiState,
+    nativeAvailable: Boolean,
+    onGenerate: (WordlistGeneratorOptions) -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val clipboard = LocalClipboardManager.current
+    var tokensText by rememberSaveable { mutableStateOf("") }
+    var separator by rememberSaveable { mutableStateOf("") }
+    var minLengthText by rememberSaveable { mutableStateOf("8") }
+    var maxLengthText by rememberSaveable { mutableStateOf("63") }
+    var maxCandidatesText by rememberSaveable { mutableStateOf("1000000") }
+    var caseVariants by rememberSaveable { mutableStateOf(true) }
+    var leetVariants by rememberSaveable { mutableStateOf(true) }
+    var includeSuffixes by rememberSaveable { mutableStateOf(true) }
+    var alphaFirst by rememberSaveable { mutableStateOf(false) }
+    var deduplicate by rememberSaveable { mutableStateOf(true) }
+    var confirmLargeOutput by remember { mutableStateOf(false) }
+
+    val tokens = remember(tokensText) {
+        tokensText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+    }
+    val options = WordlistGeneratorOptions(
+        tokens = tokens,
+        separator = separator,
+        minLength = minLengthText.toIntOrNull() ?: 0,
+        maxLength = maxLengthText.toIntOrNull() ?: 0,
+        caseVariants = caseVariants,
+        leetVariants = leetVariants,
+        includeSuffixes = includeSuffixes,
+        alphaFirst = alphaFirst,
+        deduplicate = deduplicate,
+        maxCandidates = maxCandidatesText.toIntOrNull() ?: 0,
+    )
+    val validationError = options.validationError()
+    val estimate = remember(options) { estimateWordlistGeneration(options) }
+    val estimateText = remember(estimate.upperBound) {
+        if (estimate.upperBound == Long.MAX_VALUE) {
+            "Upper bound: more than the candidate limit"
+        } else {
+            "Upper bound: ${String.format(Locale.US, "%,d", estimate.upperBound)} candidate(s)"
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = NrSurface),
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Tokens",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = NrOnSurface,
+                )
+                OutlinedTextField(
+                    value = tokensText,
+                    onValueChange = { tokensText = it },
+                    enabled = !state.running,
+                    minLines = 3,
+                    maxLines = 6,
+                    label = { Text("One token per line") },
+                    supportingText = {
+                        Text("Up to ${WordlistGeneratorOptions.MAX_TOKENS} tokens.")
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = separator,
+                    onValueChange = { separator = it.take(WordlistGeneratorOptions.MAX_SEPARATOR_LENGTH) },
+                    enabled = !state.running,
+                    singleLine = true,
+                    label = { Text("Separator") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = minLengthText,
+                        onValueChange = { minLengthText = it.filter(Char::isDigit).take(4) },
+                        enabled = !state.running,
+                        singleLine = true,
+                        label = { Text("Min length") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = maxLengthText,
+                        onValueChange = { maxLengthText = it.filter(Char::isDigit).take(4) },
+                        enabled = !state.running,
+                        singleLine = true,
+                        label = { Text("Max length") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = NrSurface),
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Transforms",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = NrOnSurface,
+                )
+                GeneratorToggle("Case variants", caseVariants, !state.running) { caseVariants = it }
+                GeneratorToggle("Leet variants", leetVariants, !state.running) { leetVariants = it }
+                GeneratorToggle("Common suffixes", includeSuffixes, !state.running) {
+                    includeSuffixes = it
+                }
+                GeneratorToggle("Alpha first", alphaFirst, !state.running) { alphaFirst = it }
+                GeneratorToggle("Deduplicate", deduplicate, !state.running) { deduplicate = it }
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = NrSurface),
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Output",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = NrOnSurface,
+                )
+                OutlinedTextField(
+                    value = maxCandidatesText,
+                    onValueChange = { maxCandidatesText = it.filter(Char::isDigit).take(7) },
+                    enabled = !state.running,
+                    singleLine = true,
+                    label = { Text("Maximum candidates") },
+                    supportingText = {
+                        Text("Hard maximum ${WordlistGeneratorOptions.HARD_MAX_CANDIDATES}.")
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = estimateText,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                    ),
+                    color = if (estimate.exceedsLimit) StatusAmber else NrOnSurfaceVariant,
+                )
+                validationError?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusRed,
+                    )
+                }
+                if (!nativeAvailable) {
+                    Text(
+                        text = "Native generator unavailable on this device.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusRed,
+                    )
+                }
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = NrSurface),
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Generation",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (state.running) {
+                        OutlinedButton(onClick = onCancel) {
+                            Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Cancel")
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                if (estimate.exceedsLimit) {
+                                    confirmLargeOutput = true
+                                } else {
+                                    onGenerate(options)
+                                }
+                            },
+                            enabled = nativeAvailable && validationError == null,
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Generate")
+                        }
+                    }
+                }
+                Text(
+                    text = state.status,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = when {
+                        state.error != null -> StatusRed
+                        state.completed -> StatusGreen
+                        else -> NrOnSurfaceVariant
+                    },
+                )
+                state.error?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusRed,
+                    )
+                }
+                if (state.running) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                if (state.running || state.generated > 0L || state.completed) {
+                    Text(
+                        text = "${state.generated} generated · ${state.duplicates} duplicate(s) · " +
+                            "${state.skipped} filtered · ${formatBytes(state.bytesWritten)}",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                        ),
+                        color = NrOnSurfaceVariant,
+                    )
+                }
+                state.outputName?.let { name ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = name,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                            ),
+                            color = NrOnSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (state.completed) {
+                            IconButton(onClick = { clipboard.setText(AnnotatedString(name)) }) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy filename")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(80.dp))
+    }
+
+    if (confirmLargeOutput) {
+        AlertDialog(
+            onDismissRequest = { confirmLargeOutput = false },
+            title = { Text("Large candidate estimate") },
+            text = {
+                Text(
+                    "$estimateText\n\nGeneration will stop at ${options.maxCandidates} candidates. " +
+                        "Continue?",
+                    color = NrOnSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmLargeOutput = false
+                    onGenerate(options)
+                }) {
+                    Text("Continue")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLargeOutput = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun GeneratorToggle(
+    label: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = NrOnSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+        )
+    }
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1_048_576L -> String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
+    bytes >= 1_024L -> String.format(Locale.US, "%.1f KB", bytes / 1_024.0)
+    else -> "$bytes B"
+}

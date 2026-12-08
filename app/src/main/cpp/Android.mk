@@ -58,3 +58,15 @@ LOCAL_CFLAGS := -O3 -pthread -Wall -Wextra -Wno-unused-parameter
 LOCAL_LDLIBS := -llog
 
 include $(BUILD_SHARED_LIBRARY)
+
+# ---------------------------------------------------------------------------
+# Wordlist combination generator
+# ---------------------------------------------------------------------------
+include $(CLEAR_VARS)
+
+LOCAL_MODULE := nrsuitelistgen
+LOCAL_SRC_FILES := wordlist_generator.c
+LOCAL_CFLAGS := -O3 -pthread -Wall -Wextra -Wno-unused-parameter
+LOCAL_LDLIBS := -llog
+
+include $(BUILD_SHARED_LIBRARY)

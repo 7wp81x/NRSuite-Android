@@ -539,6 +539,14 @@ internal val modules = listOf(
         available = true,
     ),
     ModuleCardSpec(
+        id = "wordlist_generator",
+        title = "Wordlist Generator",
+        description = "Build token-combination wordlists with case, leet, and suffix variants.",
+        icon = Icons.Default.Edit,
+        category = "Credentials",
+        available = true,
+    ),
+    ModuleCardSpec(
         id = "wps_pixie_live",
         title = "WPS Pixie Dust",
         description = "Try a likely PIN, crack if needed, and recover the WPS PSK.",
