@@ -2,11 +2,13 @@ package com.swp81x.nrsuite.core.wpa
 
 import com.swp81x.nrsuite.core.pcap.PcapReader
 import com.swp81x.nrsuite.core.wifi.DetectedSsid
+import com.swp81x.nrsuite.core.wifi.PcapRadiotapChannel
 import com.swp81x.nrsuite.core.wifi.PcapSsidParser
 
 data class WpaPcapAnalysis(
     val candidates: List<WpaHandshakeCandidate>,
     val detectedSsids: List<DetectedSsid>,
+    val bssidChannels: Map<String, Int> = emptyMap(),
 ) {
     val completeCandidates: List<WpaHandshakeCandidate>
         get() = candidates.filter { it.handshake.isComplete }
@@ -18,10 +20,15 @@ data class WpaPcapAnalysis(
 fun analyzeWpaPcap(reader: PcapReader): WpaPcapAnalysis {
     val collector = WpaHandshakeCollector()
     val detected = LinkedHashMap<String, DetectedSsid>()
+    val bssidChannels = LinkedHashMap<String, Int>()
     reader.forEachPacket { frame ->
         collector.addFrame(frame)
+        val channel = PcapRadiotapChannel.parse(frame)
         PcapSsidParser.parse(frame)?.let { ssid ->
             detected["${ssid.ssid}|${ssid.bssid}"] = ssid
+            if (channel != null && ssid.bssid.isNotBlank()) {
+                bssidChannels[ssid.bssid.uppercase()] = channel
+            }
         }
         true
     }
@@ -40,6 +47,7 @@ fun analyzeWpaPcap(reader: PcapReader): WpaPcapAnalysis {
     return WpaPcapAnalysis(
         candidates = candidates,
         detectedSsids = detected.values.toList(),
+        bssidChannels = bssidChannels,
     )
 }
 

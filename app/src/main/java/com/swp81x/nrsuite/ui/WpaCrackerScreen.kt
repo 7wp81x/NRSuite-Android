@@ -101,15 +101,21 @@ fun WpaCrackerScreen(
     savedSessions: List<CrackerSessionSnapshot>,
     backend: WpaCrackerBackend,
     nativeAvailable: Boolean,
+    workers: Int,
+    availableProcessors: Int,
+    maxWorkers: Int,
     benchmarkRunning: Boolean,
     benchmarkResult: WpaCrackerBenchmarkResult?,
     benchmarkError: String?,
+    handshakeScanRunning: Boolean,
+    handshakeScanMessage: String?,
     onSourceSelected: (CrackerSourceType) -> Unit,
     onSelectSession: (CredentialSession?) -> Unit,
     onSelectCapturedHandshake: (CapturedHandshakeEntry) -> Unit,
     onChooseCustomPcap: () -> Unit,
     onChoose22000: () -> Unit,
     onClearSource: () -> Unit,
+    onScanHandshakes: () -> Unit,
     onManualModeChange: (Boolean) -> Unit,
     onManualSsidChange: (String) -> Unit,
     onToggleTarget: (String, Boolean) -> Unit,
@@ -117,6 +123,7 @@ fun WpaCrackerScreen(
     onChooseWordlist: () -> Unit,
     onClearWordlist: () -> Unit,
     onBackendSelected: (WpaCrackerBackend) -> Unit,
+    onWorkerCountSelected: (Int) -> Unit,
     onRunBenchmark: () -> Unit,
     onStart: () -> Unit,
     onPause: () -> Unit,
@@ -193,42 +200,63 @@ fun WpaCrackerScreen(
 
                     when (sourceType) {
                         CrackerSourceType.SAVED_CAPTURE -> {
-                            if (candidates.isEmpty() && savedHandshakes.isEmpty()) {
+                            if (candidates.isNotEmpty()) {
                                 Text(
-                                    text = "No saved captures or handshakes found.",
+                                    text = "Credential sessions",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = NrOnSurfaceVariant,
+                                )
+                                candidates.forEach { session ->
+                                    SourceSessionRow(
+                                        session = session,
+                                        selected = session.id == selectedSession?.id,
+                                        enabled = !running,
+                                        onClick = { onSelectSession(session) },
+                                    )
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "Captured handshakes",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = NrOnSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    onClick = onScanHandshakes,
+                                    enabled = !running && !handshakeScanRunning,
+                                ) {
+                                    Text(if (handshakeScanRunning) "Scanning…" else "Scan PCAPs")
+                                }
+                            }
+                            if (handshakeScanRunning) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                            handshakeScanMessage?.let { message ->
+                                Text(
+                                    text = message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (message.contains("failed", ignoreCase = true)) {
+                                        StatusAmber
+                                    } else {
+                                        NrOnSurfaceVariant
+                                    },
+                                )
+                            }
+                            if (savedHandshakes.isEmpty()) {
+                                Text(
+                                    text = "No handshake candidates indexed yet.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = NrOnSurfaceVariant,
                                 )
                             } else {
-                                if (candidates.isNotEmpty()) {
-                                    Text(
-                                        text = "Credential sessions",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = NrOnSurfaceVariant,
+                                savedHandshakes.forEach { entry ->
+                                    CapturedHandshakeRow(
+                                        entry = entry,
+                                        selected = entry.pcapPath == selectedCapturedPath,
+                                        enabled = !running,
+                                        onClick = { onSelectCapturedHandshake(entry) },
                                     )
-                                    candidates.forEach { session ->
-                                        SourceSessionRow(
-                                            session = session,
-                                            selected = session.id == selectedSession?.id,
-                                            enabled = !running,
-                                            onClick = { onSelectSession(session) },
-                                        )
-                                    }
-                                }
-                                if (savedHandshakes.isNotEmpty()) {
-                                    Text(
-                                        text = "Captured handshakes",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = NrOnSurfaceVariant,
-                                    )
-                                    savedHandshakes.forEach { entry ->
-                                        CapturedHandshakeRow(
-                                            entry = entry,
-                                            selected = entry.pcapPath == selectedCapturedPath,
-                                            enabled = !running,
-                                            onClick = { onSelectCapturedHandshake(entry) },
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -413,6 +441,30 @@ fun WpaCrackerScreen(
                             color = StatusAmber,
                         )
                     }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Workers",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = NrOnSurfaceVariant,
+                        )
+                        for (count in 1..maxWorkers) {
+                            NrFilterChip(
+                                selected = workers == count,
+                                onClick = { onWorkerCountSelected(count) },
+                                label = count.toString(),
+                                enabled = !running,
+                            )
+                        }
+                    }
+                    Text(
+                        text = "$availableProcessors logical processors · $workers active worker(s)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NrOnSurfaceVariant,
+                    )
                 }
             }
 
@@ -437,7 +489,7 @@ fun WpaCrackerScreen(
                         }
                     }
                     Text(
-                        text = "Single-thread hot-loop comparison.",
+                        text = "1-thread backend comparison.",
                         style = MaterialTheme.typography.labelSmall,
                         color = NrOnSurfaceVariant,
                     )
@@ -707,7 +759,11 @@ private fun CapturedHandshakeRow(
                 }
             }
             Text(
-                text = "${entry.bssid} · ch ${entry.channel} · ${File(entry.pcapPath).name}",
+                text = buildString {
+                    append(entry.bssid)
+                    if (entry.channel > 0) append(" · ch ${entry.channel}")
+                    append(" · ${File(entry.pcapPath).name}")
+                },
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                 color = NrOnSurfaceVariant,
                 maxLines = 1,

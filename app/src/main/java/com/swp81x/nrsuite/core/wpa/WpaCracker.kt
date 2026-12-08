@@ -34,6 +34,7 @@ object WpaCracker {
         shouldStop: () -> Boolean,
         shouldPause: () -> Boolean = { false },
         backend: WpaCrackerBackend = WpaCrackerBackend.KOTLIN,
+        workerCount: Int? = null,
         onProgress: (Progress) -> Unit,
     ): String? {
         if (!handshake.isComplete || ssid.isBlank()) return null
@@ -42,7 +43,7 @@ object WpaCracker {
         val tested = AtomicLong(initialTested)
         val found = AtomicReference<String?>(null)
         val channel = Channel<String>(capacity = WORK_QUEUE_CAPACITY)
-        val parallelism = defaultParallelism()
+        val parallelism = (workerCount ?: defaultWorkerCount()).coerceIn(1, maxWorkerCount)
         val effectiveBackend = resolveBackend(backend)
         val nativeFailed = AtomicBoolean(false)
 
@@ -182,12 +183,19 @@ object WpaCracker {
         onProgress(Progress(tested, elapsedMs, perSecond))
     }
 
-    private fun defaultParallelism(): Int =
-        Runtime.getRuntime().availableProcessors().coerceIn(2, MAX_WORKERS)
+    val availableProcessors: Int
+        get() = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+
+    val maxWorkerCount: Int
+        get() = availableProcessors.coerceAtMost(MAX_WORKERS)
+
+    fun defaultWorkerCount(): Int =
+        availableProcessors.coerceAtMost(DEFAULT_WORKERS)
 
     private const val WORK_QUEUE_CAPACITY = 64
     private const val BATCH_SIZE = 64
     private const val PROGRESS_INTERVAL = 25L
-    private const val MAX_WORKERS = 4
+    private const val DEFAULT_WORKERS = 4
+    private const val MAX_WORKERS = 8
     private const val PAUSE_POLL_MS = 25L
 }

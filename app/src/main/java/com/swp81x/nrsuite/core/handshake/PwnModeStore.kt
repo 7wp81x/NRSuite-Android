@@ -188,7 +188,7 @@ class PwnModeStore(
         return CapturedHandshakeEntry(
             bssid = optString("bssid"),
             ssid = optString("ssid"),
-            channel = optInt("channel", 1).coerceIn(1, 14),
+            channel = optInt("channel", 0).coerceAtLeast(0),
             pcapPath = optString("pcapPath"),
             capturedAt = optString("capturedAt"),
             status = status,

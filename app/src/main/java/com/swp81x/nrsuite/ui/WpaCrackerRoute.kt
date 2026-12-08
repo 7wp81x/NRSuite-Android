@@ -40,9 +40,12 @@ internal fun WpaCrackerRoute(
     val progressKnown by viewModel.crackerProgressKnown.collectAsState()
     val savedSessions by viewModel.crackerSessions.collectAsState()
     val backend by viewModel.crackerBackend.collectAsState()
+    val workers by viewModel.crackerWorkers.collectAsState()
     val benchmarkRunning by viewModel.crackerBenchmarkRunning.collectAsState()
     val benchmarkResult by viewModel.crackerBenchmarkResult.collectAsState()
     val benchmarkError by viewModel.crackerBenchmarkError.collectAsState()
+    val handshakeScanRunning by viewModel.crackerHandshakeScanRunning.collectAsState()
+    val handshakeScanMessage by viewModel.crackerHandshakeScanMessage.collectAsState()
 
     val wordlistPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -114,9 +117,14 @@ internal fun WpaCrackerRoute(
         savedSessions = savedSessions,
         backend = backend,
         nativeAvailable = viewModel.crackerNativeAvailable,
+        workers = workers,
+        availableProcessors = viewModel.crackerAvailableProcessors,
+        maxWorkers = viewModel.crackerMaxWorkers,
         benchmarkRunning = benchmarkRunning,
         benchmarkResult = benchmarkResult,
         benchmarkError = benchmarkError,
+        handshakeScanRunning = handshakeScanRunning,
+        handshakeScanMessage = handshakeScanMessage,
         onSourceSelected = viewModel::selectCrackerSource,
         onSelectSession = viewModel::selectCrackerSession,
         onSelectCapturedHandshake = viewModel::selectCrackerCapturedHandshake,
@@ -135,6 +143,7 @@ internal fun WpaCrackerRoute(
             )
         },
         onClearSource = viewModel::clearCrackerCustomPcap,
+        onScanHandshakes = viewModel::scanCrackerHandshakes,
         onManualModeChange = viewModel::setCrackerManualMode,
         onManualSsidChange = viewModel::setCrackerManualSsid,
         onToggleTarget = viewModel::toggleCrackerTarget,
@@ -142,6 +151,7 @@ internal fun WpaCrackerRoute(
         onChooseWordlist = { wordlistPicker.launch(arrayOf("text/plain", "*/*")) },
         onClearWordlist = viewModel::clearCrackerWordlist,
         onBackendSelected = viewModel::setCrackerBackend,
+        onWorkerCountSelected = viewModel::setCrackerWorkers,
         onRunBenchmark = viewModel::runCrackerBenchmark,
         onStart = viewModel::startCracker,
         onPause = viewModel::pauseCracker,

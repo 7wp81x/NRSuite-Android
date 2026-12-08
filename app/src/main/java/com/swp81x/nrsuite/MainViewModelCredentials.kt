@@ -808,6 +808,13 @@ internal fun MainViewModel.setCrackerBackendImpl(backend: WpaCrackerBackend) {
     preferences.edit().putString(PREF_WPA_CRACKER_BACKEND, effective.name).apply()
 }
 
+internal fun MainViewModel.setCrackerWorkersImpl(count: Int) {
+    if (_crackerRunning.value) return
+    val effective = count.coerceIn(1, crackerMaxWorkers)
+    _crackerWorkers.value = effective
+    preferences.edit().putInt(PREF_WPA_CRACKER_WORKERS, effective).apply()
+}
+
 internal fun MainViewModel.startCrackerImpl() {
     if (_crackerRunning.value) return
     val wordlist = _crackerWordlist.value ?: run {
@@ -891,6 +898,7 @@ internal fun MainViewModel.startCrackerImpl() {
                         },
                         shouldPause = { crackerPauseRequested },
                         backend = _crackerBackend.value,
+                        workerCount = _crackerWorkers.value,
                         onProgress = { progress ->
                             val fraction = if (stream.totalBytes > 0) {
                                 (stream.countingInput.bytesRead.get().toDouble() /

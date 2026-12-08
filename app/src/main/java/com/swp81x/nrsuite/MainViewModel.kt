@@ -227,6 +227,7 @@ internal const val PREF_SERIAL_MONITOR_SHOW_TIMESTAMPS = "serial_monitor_show_ti
 internal const val PREF_SERIAL_MONITOR_WRAP_LINES = "serial_monitor_wrap_lines"
 internal const val PREF_SERIAL_MONITOR_TEXT_SIZE_SP = "serial_monitor_text_size_sp"
 internal const val PREF_WPA_CRACKER_BACKEND = "wpa_cracker_backend"
+internal const val PREF_WPA_CRACKER_WORKERS = "wpa_cracker_workers"
 
 class MainViewModel(internal val app: Application) {
     internal val scope = CoroutineScope(
@@ -1231,6 +1232,16 @@ class MainViewModel(internal val app: Application) {
     )
     val crackerBackend: StateFlow<WpaCrackerBackend> = _crackerBackend.asStateFlow()
 
+    val crackerAvailableProcessors: Int = WpaCracker.availableProcessors
+    val crackerMaxWorkers: Int = WpaCracker.maxWorkerCount
+    internal val _crackerWorkers = MutableStateFlow(
+        preferences.getInt(
+            PREF_WPA_CRACKER_WORKERS,
+            WpaCracker.defaultWorkerCount(),
+        ).coerceIn(1, crackerMaxWorkers),
+    )
+    val crackerWorkers: StateFlow<Int> = _crackerWorkers.asStateFlow()
+
     internal val _crackerBenchmarkRunning = MutableStateFlow(false)
     val crackerBenchmarkRunning: StateFlow<Boolean> = _crackerBenchmarkRunning.asStateFlow()
     internal val _crackerBenchmarkResult = MutableStateFlow<WpaCrackerBenchmarkResult?>(null)
@@ -1238,6 +1249,13 @@ class MainViewModel(internal val app: Application) {
         _crackerBenchmarkResult.asStateFlow()
     internal val _crackerBenchmarkError = MutableStateFlow<String?>(null)
     val crackerBenchmarkError: StateFlow<String?> = _crackerBenchmarkError.asStateFlow()
+
+    internal val _crackerHandshakeScanRunning = MutableStateFlow(false)
+    val crackerHandshakeScanRunning: StateFlow<Boolean> =
+        _crackerHandshakeScanRunning.asStateFlow()
+    internal val _crackerHandshakeScanMessage = MutableStateFlow<String?>(null)
+    val crackerHandshakeScanMessage: StateFlow<String?> =
+        _crackerHandshakeScanMessage.asStateFlow()
 
     internal val _crackerSessions = MutableStateFlow<List<CrackerSessionSnapshot>>(emptyList())
     val crackerSessions: StateFlow<List<CrackerSessionSnapshot>> = _crackerSessions.asStateFlow()
@@ -2614,7 +2632,11 @@ class MainViewModel(internal val app: Application) {
     fun setCrackerBackend(backend: WpaCrackerBackend) =
         this.setCrackerBackendImpl(backend)
 
+    fun setCrackerWorkers(count: Int) = this.setCrackerWorkersImpl(count)
+
     fun runCrackerBenchmark() = this.runCrackerBenchmarkImpl()
+
+    fun scanCrackerHandshakes() = this.scanCrackerHandshakesImpl()
 
     fun startWpsPixieLiveAttempt(pin: String? = null, source: WpsPinSource? = null) =
         this.startWpsPixieLiveAttemptImpl(pin, source)
