@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
@@ -38,17 +39,21 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.core.credentials.CredentialSession
+import com.swp81x.nrsuite.core.credentials.CredentialStatus
 import com.swp81x.nrsuite.core.handshake.CapturedHandshakeEntry
 import com.swp81x.nrsuite.core.handshake.HandshakeCrackStatus
 import com.swp81x.nrsuite.core.wpa.CrackerSessionSnapshot
@@ -98,6 +103,7 @@ fun WpaCrackerScreen(
     paused: Boolean,
     tested: Long,
     speed: Double,
+    recentSpeed: Double,
     result: String?,
     status: String,
     currentTargetIndex: Int,
@@ -119,6 +125,7 @@ fun WpaCrackerScreen(
     handshakeScanMessage: String?,
     onSourceSelected: (CrackerSourceType) -> Unit,
     onSelectSession: (CredentialSession?) -> Unit,
+    onDeleteCredentialSession: (String) -> Unit,
     onSelectCapturedHandshake: (CapturedHandshakeEntry) -> Unit,
     onChooseCustomPcap: () -> Unit,
     onChoose22000: () -> Unit,
@@ -135,7 +142,8 @@ fun WpaCrackerScreen(
     onClearWordlist: () -> Unit,
     onBackendSelected: (WpaCrackerBackend) -> Unit,
     onWorkerCountSelected: (Int) -> Unit,
-    onRunBenchmark: () -> Unit,
+    onRunBenchmark: (Int, Int) -> Unit,
+    onCancelBenchmark: () -> Unit,
     onStart: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
@@ -161,6 +169,9 @@ fun WpaCrackerScreen(
     var confirmDeleteSession by remember { mutableStateOf<CrackerSessionSnapshot?>(null) }
     var confirmClearCompleted by remember { mutableStateOf(false) }
     var crackedHandshakeTarget by remember { mutableStateOf<CapturedHandshakeEntry?>(null) }
+    var benchmarkTab by rememberSaveable { mutableStateOf(false) }
+    var crackedCredentialSession by remember { mutableStateOf<CredentialSession?>(null) }
+    var deleteCredentialSession by remember { mutableStateOf<CredentialSession?>(null) }
     val resumableSessions = savedSessions.filter {
         it.status != CrackerSessionStatus.COMPLETED
     }
@@ -201,25 +212,41 @@ fun WpaCrackerScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         NrFilterChip(
-                            selected = sourceType == CrackerSourceType.SAVED_CAPTURE,
-                            onClick = { onSourceSelected(CrackerSourceType.SAVED_CAPTURE) },
+                            selected = !benchmarkTab && sourceType == CrackerSourceType.SAVED_CAPTURE,
+                            onClick = {
+                                benchmarkTab = false
+                                onSourceSelected(CrackerSourceType.SAVED_CAPTURE)
+                            },
                             label = "Saved capture",
                             enabled = !running,
                         )
                         NrFilterChip(
-                            selected = sourceType == CrackerSourceType.CUSTOM_PCAP,
-                            onClick = { onSourceSelected(CrackerSourceType.CUSTOM_PCAP) },
+                            selected = !benchmarkTab && sourceType == CrackerSourceType.CUSTOM_PCAP,
+                            onClick = {
+                                benchmarkTab = false
+                                onSourceSelected(CrackerSourceType.CUSTOM_PCAP)
+                            },
                             label = "Custom PCAP",
                             enabled = !running,
                         )
                         NrFilterChip(
-                            selected = sourceType == CrackerSourceType.IMPORTED_22000,
-                            onClick = { onSourceSelected(CrackerSourceType.IMPORTED_22000) },
+                            selected = !benchmarkTab && sourceType == CrackerSourceType.IMPORTED_22000,
+                            onClick = {
+                                benchmarkTab = false
+                                onSourceSelected(CrackerSourceType.IMPORTED_22000)
+                            },
                             label = ".22000",
+                            enabled = !running,
+                        )
+                        NrFilterChip(
+                            selected = benchmarkTab,
+                            onClick = { benchmarkTab = true },
+                            label = "Benchmark",
                             enabled = !running,
                         )
                     }
 
+                    if (!benchmarkTab) {
                     when (sourceType) {
                         CrackerSourceType.SAVED_CAPTURE -> {
                             if (candidates.isNotEmpty()) {
@@ -229,11 +256,22 @@ fun WpaCrackerScreen(
                                     color = NrOnSurfaceVariant,
                                 )
                                 candidates.forEach { session ->
+                                    val alreadyCracked = session.credentials.any {
+                                        it.status == CredentialStatus.CORRECT
+                                    }
                                     SourceSessionRow(
                                         session = session,
+                                        alreadyCracked = alreadyCracked,
                                         selected = session.id == selectedSession?.id,
                                         enabled = !running,
-                                        onClick = { onSelectSession(session) },
+                                        onClick = {
+                                            if (alreadyCracked) {
+                                                crackedCredentialSession = session
+                                            } else {
+                                                onSelectSession(session)
+                                            }
+                                        },
+                                        onDelete = { deleteCredentialSession = session },
                                     )
                                 }
                             }
@@ -348,9 +386,22 @@ fun WpaCrackerScreen(
                             )
                         }
                     }
+                    }
                 }
             }
 
+            if (benchmarkTab) {
+                BenchmarkWorkspace(
+                    running = benchmarkRunning,
+                    result = benchmarkResult,
+                    error = benchmarkError,
+                    nativeAvailable = nativeAvailable,
+                    maxWorkers = maxWorkers,
+                    defaultWorkers = workers,
+                    onRun = onRunBenchmark,
+                    onCancel = onCancelBenchmark,
+                )
+            } else {
             if (targetsLoading) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
@@ -536,65 +587,6 @@ fun WpaCrackerScreen(
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "Engine benchmark",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedButton(
-                            onClick = onRunBenchmark,
-                            enabled = !running && !benchmarkRunning && nativeAvailable,
-                        ) {
-                            Text(if (benchmarkRunning) "Running…" else "Benchmark")
-                        }
-                    }
-                    Text(
-                        text = "1-thread backend comparison.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = NrOnSurfaceVariant,
-                    )
-                    if (benchmarkRunning) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                    benchmarkError?.let { error ->
-                        Text(
-                            text = error,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = StatusRed,
-                        )
-                    }
-                    benchmarkResult?.let { result ->
-                        Text(
-                            text = "Kotlin ${formatCandidateRate(result.kotlinCandidatesPerSecond)}" +
-                                " · Native ${formatCandidateRate(result.nativeCandidatesPerSecond)}",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                            ),
-                            color = NrOnSurface,
-                        )
-                        val speedup = result.nativeSpeedup
-                        Text(
-                            text = if (speedup >= 1.0) {
-                                "Native ${String.format(Locale.US, "%.2f", speedup)}× faster"
-                            } else {
-                                "Native ${String.format(Locale.US, "%.2f", speedup)}× " +
-                                    "(Kotlin is faster)"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (speedup >= 1.0) StatusGreen else StatusAmber,
-                        )
-                    }
-                }
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = NrSurface),
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "Progress",
                         style = MaterialTheme.typography.titleSmall,
@@ -641,7 +633,8 @@ fun WpaCrackerScreen(
                     if (running || tested > 0L) {
                         Text(
                             text = buildString {
-                                append("$tested tested · ${"%.1f".format(speed)}/s")
+                                append("$tested tested · now ${"%.1f".format(recentSpeed)}/s")
+                                append(" · avg ${"%.1f".format(speed)}/s")
                                 if (running && !paused && etaSeconds != null) {
                                     append(" · ETA ${formatEta(etaSeconds)}")
                                 }
@@ -742,9 +735,11 @@ fun WpaCrackerScreen(
                 }
             }
 
+            }
             Spacer(Modifier.height(80.dp))
         }
 
+        if (!benchmarkTab) {
         ModuleActionFab(
             onClick = if (running) onStop else onStart,
             modifier = Modifier
@@ -758,6 +753,69 @@ fun WpaCrackerScreen(
                 contentDescription = if (running) "Stop cracker" else "Start cracker",
             )
         }
+        }
+    }
+
+    crackedCredentialSession?.let { session ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { crackedCredentialSession = null },
+            title = { Text("Credential already cracked") },
+            text = {
+                Text(
+                    "${session.ssid.ifBlank { "(hidden)" }} · ${session.bssid}\n\n" +
+                        "Open the credential result or select this session again?",
+                    color = NrOnSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                Row {
+                    TextButton(onClick = {
+                        crackedCredentialSession = null
+                        onOpenCredentialManager()
+                    }) {
+                        Text("Credentials")
+                    }
+                    TextButton(onClick = {
+                        crackedCredentialSession = null
+                        onSelectSession(session)
+                    }) {
+                        Text("Continue")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { crackedCredentialSession = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    deleteCredentialSession?.let { session ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { deleteCredentialSession = null },
+            title = { Text("Delete credential session?") },
+            text = {
+                Text(
+                    "Delete the saved ${session.ssid.ifBlank { "credential" }} session? " +
+                        "Its local PCAP file will be deleted too.",
+                    color = NrOnSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeleteCredentialSession(session.id)
+                    deleteCredentialSession = null
+                }) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteCredentialSession = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 
     crackedHandshakeTarget?.let { entry ->
@@ -846,6 +904,134 @@ private fun formatWordlistBytes(bytes: Long): String = when {
     else -> "$bytes B"
 }
 
+@Composable
+private fun BenchmarkWorkspace(
+    running: Boolean,
+    result: WpaCrackerBenchmarkResult?,
+    error: String?,
+    nativeAvailable: Boolean,
+    maxWorkers: Int,
+    defaultWorkers: Int,
+    onRun: (Int, Int) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var durationText by rememberSaveable { mutableStateOf("3") }
+    var selectedWorkers by rememberSaveable(defaultWorkers, maxWorkers) {
+        mutableIntStateOf(defaultWorkers.coerceIn(1, maxWorkers.coerceAtLeast(1)))
+    }
+    val duration = durationText.toIntOrNull()
+    val valid = duration != null && duration in 1..30 &&
+        selectedWorkers in 1..maxWorkers.coerceAtLeast(1)
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = NrSurface),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Engine benchmark",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = NrOnSurface,
+            )
+            Text(
+                text = "Duration applies to each engine. Maximum 30 seconds.",
+                style = MaterialTheme.typography.labelSmall,
+                color = NrOnSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = durationText,
+                onValueChange = { durationText = it.filter(Char::isDigit).take(2) },
+                enabled = !running,
+                singleLine = true,
+                label = { Text("Duration (seconds)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                isError = durationText.isNotBlank() && !valid,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Processors",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = NrOnSurfaceVariant,
+                )
+                for (count in 1..maxWorkers.coerceAtLeast(1)) {
+                    NrFilterChip(
+                        selected = selectedWorkers == count,
+                        onClick = { selectedWorkers = count },
+                        label = count.toString(),
+                        enabled = !running,
+                    )
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(
+                    onClick = { if (valid) onRun(duration ?: 3, selectedWorkers) },
+                    enabled = !running && valid && nativeAvailable,
+                ) {
+                    Text("Run benchmark")
+                }
+                if (running) {
+                    OutlinedButton(onClick = onCancel) {
+                        Text("Cancel")
+                    }
+                }
+            }
+            if (!nativeAvailable) {
+                Text(
+                    text = "Native engine unavailable.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StatusAmber,
+                )
+            }
+            if (running) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            error?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StatusRed,
+                )
+            }
+            result?.let {
+                Text(
+                    text = "${it.durationSeconds}s per engine · ${it.workers} worker(s)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NrOnSurfaceVariant,
+                )
+                Text(
+                    text = "Kotlin ${formatCandidateRate(it.kotlinCandidatesPerSecond)}" +
+                        " · Native ${formatCandidateRate(it.nativeCandidatesPerSecond)}",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                    ),
+                    color = NrOnSurface,
+                )
+                val speedup = it.nativeSpeedup
+                Text(
+                    text = if (speedup >= 1.0) {
+                        "Native ${String.format(Locale.US, "%.2f", speedup)}× faster"
+                    } else {
+                        "Native ${String.format(Locale.US, "%.2f", speedup)}× " +
+                            "(Kotlin is faster)"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (speedup >= 1.0) StatusGreen else StatusAmber,
+                )
+            }
+        }
+    }
+}
+
 private fun isCapturedHandshakeCracked(
     entry: CapturedHandshakeEntry,
     sessions: List<CredentialSession>,
@@ -876,9 +1062,11 @@ private fun formatCandidateRate(rate: Double): String = when {
 @Composable
 private fun SourceSessionRow(
     session: CredentialSession,
+    alreadyCracked: Boolean,
     selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     Card(
         modifier = Modifier
@@ -894,14 +1082,29 @@ private fun SourceSessionRow(
         shape = RoundedCornerShape(10.dp),
     ) {
         Column(Modifier.padding(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = session.ssid.ifBlank { "(hidden)" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = NrOnSurface,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                )
+                NetworkStatusBadge(
+                    text = if (alreadyCracked) "Cracked" else "No result",
+                    color = if (alreadyCracked) StatusGreen else StatusNeutral,
+                )
+                IconButton(onClick = onDelete, enabled = enabled) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = "Delete credential session",
+                        tint = NrOnSurfaceVariant,
+                    )
+                }
+            }
             Text(
-                text = session.ssid.ifBlank { "(hidden)" },
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = NrOnSurface,
-            )
-            Text(
-                text = session.pcapPath?.substringAfterLast('/') ?: "no pcap",
+                text = session.pcapPath?.substringAfterLast('/') ?: "no PCAP",
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                 color = NrOnSurfaceVariant,
                 maxLines = 1,

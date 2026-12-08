@@ -41,6 +41,17 @@ class WordlistGeneratorTest {
     }
 
     @Test
+    fun `common defaults target short alpha first candidates`() {
+        val defaults = WordlistGeneratorOptions(tokens = listOf("family", "dog"))
+        assertEquals(8, defaults.minLength)
+        assertEquals(20, defaults.maxLength)
+        assertTrue(defaults.alphaFirst)
+        assertTrue(defaults.includeSuffixes)
+        assertTrue(!defaults.caseVariants)
+        assertTrue(!defaults.leetVariants)
+    }
+
+    @Test
     fun `upper bound grows with variants and remains bounded`() {
         val plain = estimateWordlistGeneration(
             WordlistGeneratorOptions(

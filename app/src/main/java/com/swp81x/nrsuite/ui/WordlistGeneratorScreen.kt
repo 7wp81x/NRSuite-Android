@@ -69,12 +69,12 @@ internal fun WordlistGeneratorScreen(
     var tokensText by rememberSaveable { mutableStateOf("") }
     var separator by rememberSaveable { mutableStateOf("") }
     var minLengthText by rememberSaveable { mutableStateOf("8") }
-    var maxLengthText by rememberSaveable { mutableStateOf("63") }
+    var maxLengthText by rememberSaveable { mutableStateOf("20") }
     var maxCandidatesText by rememberSaveable { mutableStateOf("1000000") }
-    var caseVariants by rememberSaveable { mutableStateOf(true) }
+    var caseVariants by rememberSaveable { mutableStateOf(false) }
     var leetVariants by rememberSaveable { mutableStateOf(false) }
     var includeSuffixes by rememberSaveable { mutableStateOf(true) }
-    var alphaFirst by rememberSaveable { mutableStateOf(false) }
+    var alphaFirst by rememberSaveable { mutableStateOf(true) }
     var deduplicate by rememberSaveable { mutableStateOf(true) }
     var confirmLargeOutput by remember { mutableStateOf(false) }
 
@@ -117,11 +117,34 @@ internal fun WordlistGeneratorScreen(
             shape = RoundedCornerShape(12.dp),
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Tokens",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = NrOnSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = {
+                            minLengthText = "8"
+                            maxLengthText = "20"
+                            maxCandidatesText = "1000000"
+                            caseVariants = false
+                            leetVariants = false
+                            includeSuffixes = true
+                            alphaFirst = true
+                            deduplicate = true
+                        },
+                        enabled = !state.running,
+                    ) {
+                        Text("Common preset")
+                    }
+                }
                 Text(
-                    text = "Tokens",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = NrOnSurface,
+                    text = "Common preset: 8–20 chars, alpha-first, suffixes, no case/leet expansion.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NrOnSurfaceVariant,
                 )
                 OutlinedTextField(
                     value = tokensText,

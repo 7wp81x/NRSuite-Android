@@ -251,37 +251,12 @@ internal fun MainViewModel.persistCrackedCredentialImpl(sessionId: String, passw
     }
 }
 
-internal suspend fun MainViewModel.saveCrackedCustomSessionImpl(
-    sourceUri: Uri,
+internal suspend fun MainViewModel.saveCrackedExternalSourceSessionImpl(
     displayName: String,
     ssid: String,
     bssid: ByteArray?,
     password: String,
 ) {
-    val copiedFile = withContext(Dispatchers.IO) {
-        runCatching {
-            val directory = File(app.filesDir, "Credentials")
-            if (!directory.exists() && !directory.mkdirs()) {
-                throw IOException("Could not create credential capture directory")
-            }
-            val sourceExtension = displayName.substringAfterLast('.', "pcap")
-                .takeIf { it.length in 1..8 }
-                ?: "pcap"
-            val destination = File(
-                directory,
-                "wpa_cracker_${System.currentTimeMillis()}.$sourceExtension",
-            )
-            val input = app.contentResolver.openInputStream(sourceUri)
-                ?: throw IOException("Could not open source capture")
-            input.use { source ->
-                destination.outputStream().use { sink -> source.copyTo(sink) }
-            }
-            destination
-        }.onFailure { error ->
-            appendLog("Could not save cracked custom capture: ${error.message}", level = LogLevel.ERROR)
-        }.getOrNull()
-    }
-
     val session = CredentialSession(
         id = System.currentTimeMillis().toString(),
         source = CredentialSource.WPA_CRACKER,
@@ -290,7 +265,7 @@ internal suspend fun MainViewModel.saveCrackedCustomSessionImpl(
         channel = null,
         startedAt = timestampNow(),
         endedAt = timestampNow(),
-        pcapPath = copiedFile?.absolutePath,
+        pcapPath = null,
         credentials = listOf(
             CapturedCredential(
                 value = password,
@@ -385,6 +360,7 @@ internal fun MainViewModel.selectCrackerSourceImpl(type: CrackerSourceType) {
     _crackerActiveSessionId.value = null
     _crackerTested.value = 0
     _crackerSpeed.value = 0.0
+    _crackerRecentSpeed.value = 0.0
     _crackerResult.value = null
     _crackerProgressFraction.value = 0f
     _crackerProgressKnown.value = false
@@ -415,6 +391,7 @@ internal fun MainViewModel.selectCrackerSessionImpl(session: CredentialSession?)
     _crackerActiveSessionId.value = null
     _crackerTested.value = 0
     _crackerSpeed.value = 0.0
+    _crackerRecentSpeed.value = 0.0
     _crackerResult.value = null
     _crackerProgressFraction.value = 0f
     _crackerProgressKnown.value = false
@@ -583,6 +560,7 @@ internal fun MainViewModel.setCrackerCustomPcapImpl(uri: Uri, name: String?) {
     _crackerActiveSessionId.value = null
     _crackerTested.value = 0
     _crackerSpeed.value = 0.0
+    _crackerRecentSpeed.value = 0.0
     _crackerResult.value = null
     _crackerProgressFraction.value = 0f
     _crackerProgressKnown.value = false
@@ -652,6 +630,7 @@ internal fun MainViewModel.setCrackerImported22000Impl(uri: Uri, name: String?) 
     _crackerActiveSessionId.value = null
     _crackerTested.value = 0
     _crackerSpeed.value = 0.0
+    _crackerRecentSpeed.value = 0.0
     _crackerResult.value = null
     _crackerProgressFraction.value = 0f
     _crackerProgressKnown.value = false
@@ -793,6 +772,7 @@ internal fun MainViewModel.setCrackerWordlistImpl(uri: Uri, name: String?) {
     _crackerActiveSessionId.value = null
     _crackerTested.value = 0
     _crackerSpeed.value = 0.0
+    _crackerRecentSpeed.value = 0.0
     _crackerResult.value = null
     _crackerProgressFraction.value = 0f
     _crackerProgressKnown.value = false
@@ -814,6 +794,7 @@ internal fun MainViewModel.clearCrackerWordlistImpl() {
 private fun MainViewModel.resetCrackerProgressState() {
     _crackerTested.value = 0L
     _crackerSpeed.value = 0.0
+    _crackerRecentSpeed.value = 0.0
     _crackerProgressFraction.value = 0f
     _crackerProgressKnown.value = false
     _crackerEtaSeconds.value = null
@@ -896,6 +877,7 @@ internal fun MainViewModel.startCrackerImpl() {
     _crackerPaused.value = false
     _crackerResult.value = null
     _crackerSpeed.value = 0.0
+    _crackerRecentSpeed.value = 0.0
     _crackerTested.value = 0
     _crackerSelectedTargetCount.value = selected.size
     _crackerCurrentTargetIndex.value = 0
@@ -955,12 +937,14 @@ internal fun MainViewModel.startCrackerImpl() {
                             }
                             _crackerTested.value = progress.tested
                             _crackerSpeed.value = progress.candidatesPerSecond
+                            _crackerRecentSpeed.value = progress.recentCandidatesPerSecond
                             _crackerEtaSeconds.value = estimateCrackerEtaSeconds(
                                 tested = progress.tested,
                                 targetFraction = fraction ?: 0.0,
                                 currentTargetIndex = index,
                                 targetCount = selected.size,
-                                candidatesPerSecond = progress.candidatesPerSecond,
+                                candidatesPerSecond = progress.recentCandidatesPerSecond
+                                    .takeIf { it > 0.0 } ?: progress.candidatesPerSecond,
                             )
                             updateCrackerTarget(initialTarget.id) {
                                 it.copy(
@@ -1135,13 +1119,11 @@ private fun MainViewModel.saveCrackerCredentialResult(
         persistCrackedCredentialImpl(savedSessionId, password)
         return
     }
-    val sourceUri = _crackerCustomPcapUri.value ?: _crackerImported22000Uri.value ?: return
     val sourceName = _crackerCustomPcapName.value
         ?: _crackerImported22000Name.value
         ?: "capture"
     scope.launch(Dispatchers.IO) {
-        saveCrackedCustomSessionImpl(
-            sourceUri = sourceUri,
+        saveCrackedExternalSourceSessionImpl(
             displayName = sourceName,
             ssid = target.ssid,
             bssid = target.handshake.bssid,
@@ -1252,6 +1234,7 @@ internal fun MainViewModel.resumeCrackerSessionImpl(id: String) {
     _crackerCurrentTargetIndex.value = session.currentTargetIndex
     _crackerTested.value = session.targets.getOrNull(session.currentTargetIndex)?.tested ?: 0
     _crackerSpeed.value = 0.0
+    _crackerRecentSpeed.value = 0.0
     _crackerResult.value = null
     _crackerProgressFraction.value = 0f
     _crackerProgressKnown.value = false

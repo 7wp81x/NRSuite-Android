@@ -24,6 +24,7 @@ object WpaCracker {
         val tested: Long,
         val elapsedMs: Long,
         val candidatesPerSecond: Double,
+        val recentCandidatesPerSecond: Double,
     )
 
     suspend fun crack(
@@ -46,6 +47,11 @@ object WpaCracker {
         val parallelism = (workerCount ?: defaultWorkerCount()).coerceIn(1, maxWorkerCount)
         val effectiveBackend = resolveBackend(backend)
         val nativeFailed = AtomicBoolean(false)
+        val progressReporter = ProgressReporter(
+            startNanos = startNanos,
+            initialTested = initialTested,
+            onProgress = onProgress,
+        )
 
         try {
             coroutineScope {
@@ -97,11 +103,11 @@ object WpaCracker {
                                         channel.close()
                                         break
                                     }
-                                    emitProgress(startNanos, testedNow, onProgress)
+                                    progressReporter.maybeEmit(tested.get())
                                 }
 
-                                if ((testedNow - initialTested) % PROGRESS_INTERVAL == 0L) {
-                                    emitProgress(startNanos, testedNow, onProgress)
+                                if ((testedNow - initialTested) % PROGRESS_CHECK_INTERVAL == 0L) {
+                                    progressReporter.maybeEmit(tested.get())
                                 }
                             }
 
@@ -130,7 +136,7 @@ object WpaCracker {
             runCatching { wordlist.close() }
         }
 
-        emitProgress(startNanos, tested.get(), onProgress)
+        progressReporter.emit(tested.get(), force = true)
         return found.get()
     }
 
@@ -168,19 +174,46 @@ object WpaCracker {
         }
     }
 
-    private fun emitProgress(
-        startNanos: Long,
-        tested: Long,
-        onProgress: (Progress) -> Unit,
+    private class ProgressReporter(
+        private val startNanos: Long,
+        initialTested: Long,
+        private val onProgress: (Progress) -> Unit,
     ) {
-        val elapsedNanos = (System.nanoTime() - startNanos).coerceAtLeast(1L)
-        val elapsedMs = elapsedNanos / 1_000_000L
-        val perSecond = if (elapsedMs > 0) {
-            (tested.toDouble() * 1000.0) / elapsedMs.toDouble()
-        } else {
-            0.0
+        private var lastEmitNanos = startNanos
+        private var lastTested = initialTested
+
+        @Synchronized
+        fun maybeEmit(tested: Long) {
+            val now = System.nanoTime()
+            if (now - lastEmitNanos < UI_PROGRESS_INTERVAL_NS) return
+            emitLocked(tested, now)
         }
-        onProgress(Progress(tested, elapsedMs, perSecond))
+
+        @Synchronized
+        fun emit(tested: Long, force: Boolean) {
+            val now = System.nanoTime()
+            if (!force && now - lastEmitNanos < UI_PROGRESS_INTERVAL_NS) return
+            emitLocked(tested, now)
+        }
+
+        private fun emitLocked(tested: Long, now: Long) {
+            val elapsedNanos = (now - startNanos).coerceAtLeast(1L)
+            val recentNanos = (now - lastEmitNanos).coerceAtLeast(1L)
+            val elapsedMs = elapsedNanos / 1_000_000L
+            val overallRate = tested.toDouble() * 1_000_000_000.0 / elapsedNanos.toDouble()
+            val recentRate = (tested - lastTested).coerceAtLeast(0L).toDouble() *
+                1_000_000_000.0 / recentNanos.toDouble()
+            onProgress(
+                Progress(
+                    tested = tested,
+                    elapsedMs = elapsedMs,
+                    candidatesPerSecond = overallRate,
+                    recentCandidatesPerSecond = recentRate,
+                ),
+            )
+            lastEmitNanos = now
+            lastTested = tested
+        }
     }
 
     val availableProcessors: Int
@@ -194,7 +227,8 @@ object WpaCracker {
 
     private const val WORK_QUEUE_CAPACITY = 64
     private const val BATCH_SIZE = 64
-    private const val PROGRESS_INTERVAL = 25L
+    private const val UI_PROGRESS_INTERVAL_NS = 500_000_000L
+    private const val PROGRESS_CHECK_INTERVAL = 64L
     private const val DEFAULT_WORKERS = 4
     private const val MAX_WORKERS = 8
     private const val PAUSE_POLL_MS = 25L

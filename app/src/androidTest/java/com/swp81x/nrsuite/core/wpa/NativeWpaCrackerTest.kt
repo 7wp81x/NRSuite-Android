@@ -26,7 +26,7 @@ class NativeWpaCrackerTest {
     @Test
     fun benchmarkReturnsPositiveRates() = runBlocking {
         assertTrue(NativeWpaCracker.isAvailable)
-        val result = WpaCrackerBenchmarkRunner.run()
+        val result = WpaCrackerBenchmarkRunner.run(durationSeconds = 1, workerCount = 1)
         assertNotNull(result)
         assertTrue(result!!.kotlinCandidatesPerSecond > 0.0)
         assertTrue(result.nativeCandidatesPerSecond > 0.0)

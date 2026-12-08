@@ -1202,6 +1202,8 @@ class MainViewModel(internal val app: Application) {
 
     internal val _crackerSpeed = MutableStateFlow(0.0)
     val crackerSpeed: StateFlow<Double> = _crackerSpeed.asStateFlow()
+    internal val _crackerRecentSpeed = MutableStateFlow(0.0)
+    val crackerRecentSpeed: StateFlow<Double> = _crackerRecentSpeed.asStateFlow()
 
     internal val _crackerResult = MutableStateFlow<String?>(null)
     val crackerResult: StateFlow<String?> = _crackerResult.asStateFlow()
@@ -1253,6 +1255,7 @@ class MainViewModel(internal val app: Application) {
         _crackerBenchmarkResult.asStateFlow()
     internal val _crackerBenchmarkError = MutableStateFlow<String?>(null)
     val crackerBenchmarkError: StateFlow<String?> = _crackerBenchmarkError.asStateFlow()
+    internal var crackerBenchmarkJob: Job? = null
 
     internal val _crackerHandshakeScanRunning = MutableStateFlow(false)
     val crackerHandshakeScanRunning: StateFlow<Boolean> =
@@ -2654,7 +2657,10 @@ class MainViewModel(internal val app: Application) {
 
     fun setCrackerWorkers(count: Int) = this.setCrackerWorkersImpl(count)
 
-    fun runCrackerBenchmark() = this.runCrackerBenchmarkImpl()
+    fun runCrackerBenchmark(durationSeconds: Int, workerCount: Int) =
+        this.runCrackerBenchmarkImpl(durationSeconds, workerCount)
+
+    fun cancelCrackerBenchmark() = this.cancelCrackerBenchmarkImpl()
 
     fun scanCrackerHandshakes() = this.scanCrackerHandshakesImpl()
 
@@ -3022,7 +3028,8 @@ class MainViewModel(internal val app: Application) {
             val detail = if (_crackerPaused.value) {
                 "paused · $testLabel · ${_crackerTested.value} tested"
             } else {
-                "$testLabel · ${_crackerTested.value} tested · ${"%.0f".format(_crackerSpeed.value)}/s"
+                "$testLabel · ${_crackerTested.value} tested · " +
+                    "${"%.0f".format(_crackerRecentSpeed.value)}/s now"
             }
             crackerIntent.action = WpaCrackerForegroundService.ACTION_START
             crackerIntent.putExtra(

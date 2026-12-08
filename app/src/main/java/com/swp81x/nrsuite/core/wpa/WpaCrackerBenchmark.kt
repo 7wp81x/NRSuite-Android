@@ -1,11 +1,18 @@
 package com.swp81x.nrsuite.core.wpa
 
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 data class WpaCrackerBenchmarkResult(
     val kotlinCandidatesPerSecond: Double,
     val nativeCandidatesPerSecond: Double,
+    val durationSeconds: Int,
+    val workers: Int,
 ) {
     val nativeSpeedup: Double
         get() = if (kotlinCandidatesPerSecond > 0.0) {
@@ -18,47 +25,69 @@ data class WpaCrackerBenchmarkResult(
 /**
  * Measures both backends against the same synthetic, non-matching handshake.
  *
- * This intentionally benchmarks only the bounded verification hot loop. Wordlist
- * I/O, session persistence, progress callbacks, and UI work are excluded.
+ * Wordlist I/O, persistence, and UI work are excluded. The same worker count
+ * is used for each backend so the result reflects parallel scaling.
  */
 internal object WpaCrackerBenchmarkRunner {
-    suspend fun run(): WpaCrackerBenchmarkResult? = withContext(Dispatchers.Default) {
+    suspend fun run(
+        durationSeconds: Int,
+        workerCount: Int,
+    ): WpaCrackerBenchmarkResult? = withContext(Dispatchers.Default) {
         if (!NativeWpaCracker.isAvailable) return@withContext null
 
+        val seconds = durationSeconds.coerceIn(1, MAX_DURATION_SECONDS)
+        val workers = workerCount.coerceIn(1, WpaCracker.maxWorkerCount)
         val handshake = benchmarkHandshake()
-        val candidates = List(BATCH_SIZE) { index ->
+        val candidateBatch = List(BATCH_SIZE) { index ->
             "nrsuite-benchmark-candidate-%02d".format(index)
         }
 
-        // Warm both paths before measuring so provider/JNI startup costs do not
-        // dominate the first timed batch.
-        WpaHandshakeVerifier.verifyBatch(handshake, SSID, candidates)
-        NativeWpaCracker.verifyBatch(handshake, SSID, candidates)
+        WpaHandshakeVerifier.verifyBatch(handshake, SSID, candidateBatch)
+        NativeWpaCracker.verifyBatch(handshake, SSID, candidateBatch)
 
-        val kotlinRate = measure {
-            WpaHandshakeVerifier.verifyBatch(handshake, SSID, candidates)
+        val kotlinRate = measure(
+            durationSeconds = seconds,
+            workers = workers,
+        ) {
+            if (WpaHandshakeVerifier.verifyBatch(handshake, SSID, candidateBatch) != null) {
+                error("Benchmark candidate unexpectedly matched")
+            }
         }
-        val nativeRate = measure {
-            NativeWpaCracker.verifyBatch(handshake, SSID, candidates)
+        val nativeRate = measure(
+            durationSeconds = seconds,
+            workers = workers,
+        ) {
+            if (NativeWpaCracker.verifyBatch(handshake, SSID, candidateBatch) != null) {
+                error("Benchmark candidate unexpectedly matched")
+            }
         }
         WpaCrackerBenchmarkResult(
             kotlinCandidatesPerSecond = kotlinRate,
             nativeCandidatesPerSecond = nativeRate,
+            durationSeconds = seconds,
+            workers = workers,
         )
     }
 
-    private inline fun measure(verifyBatch: () -> Unit): Double {
-        var batches = 0L
+    private suspend fun measure(
+        durationSeconds: Int,
+        workers: Int,
+        verifyBatch: () -> Unit,
+    ): Double = coroutineScope {
+        val tested = AtomicLong(0L)
         val start = System.nanoTime()
-        var elapsedMs: Long
-        do {
-            verifyBatch()
-            batches++
-            elapsedMs = (System.nanoTime() - start) / 1_000_000L
-        } while (elapsedMs < MIN_MEASURE_MS && batches < MAX_BATCHES)
-        val elapsedNanos = (System.nanoTime() - start).coerceAtLeast(1L)
-        val tested = batches * BATCH_SIZE
-        return tested.toDouble() * 1_000_000_000.0 / elapsedNanos.toDouble()
+        val deadline = start + durationSeconds * 1_000_000_000L
+        val jobs = (0 until workers).map {
+            launch(Dispatchers.Default) {
+                while (isActive && System.nanoTime() < deadline) {
+                    verifyBatch()
+                    tested.addAndGet(BATCH_SIZE.toLong())
+                }
+            }
+        }
+        jobs.joinAll()
+        val elapsed = (System.nanoTime() - start).coerceAtLeast(1L)
+        tested.get().toDouble() * 1_000_000_000.0 / elapsed.toDouble()
     }
 
     private fun benchmarkHandshake(): WpaHandshake {
@@ -85,6 +114,5 @@ internal object WpaCrackerBenchmarkRunner {
 
     private const val SSID = "NRSuite-Benchmark"
     private const val BATCH_SIZE = 32
-    private const val MIN_MEASURE_MS = 400L
-    private const val MAX_BATCHES = 16L
+    private const val MAX_DURATION_SECONDS = 30
 }
