@@ -40,7 +40,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -48,10 +47,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,8 +69,6 @@ import com.swp81x.nrsuite.core.credentials.CredentialSession
 import com.swp81x.nrsuite.core.credentials.CredentialSource
 import com.swp81x.nrsuite.core.credentials.CredentialStatus
 import com.swp81x.nrsuite.core.credentials.WifiQrPayload
-import com.swp81x.nrsuite.core.wordlist.ManagedWordlist
-import com.swp81x.nrsuite.ui.components.RoundedTabRow
 import com.swp81x.nrsuite.core.credentials.duplicateCredentialSessionCount
 import com.swp81x.nrsuite.core.credentials.hideDuplicateCredentialSessions
 import com.swp81x.nrsuite.ui.components.NetworkStatusBadge
@@ -93,24 +88,13 @@ import com.swp81x.nrsuite.ui.theme.StatusNeutral
 import com.swp81x.nrsuite.ui.theme.StatusRed
 import java.io.File
 import java.io.FileOutputStream
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import com.swp81x.nrsuite.WordlistLibraryUiState
 
 @Composable
 fun CredentialManagerScreen(
     sessions: List<CredentialSession>,
-    selectedWordlistUri: String?,
-    wordlistLibrary: WordlistLibraryUiState,
     onDeleteSession: (String) -> Unit,
     onClearAll: () -> Unit,
     onRemoveDuplicates: () -> Unit,
-    onRefreshWordlists: () -> Unit,
-    onImportWordlist: () -> Unit,
-    onDeleteWordlist: (String) -> Unit,
-    onRenameWordlist: (String, String) -> Unit,
-    onUseWordlist: (ManagedWordlist) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -126,7 +110,6 @@ fun CredentialManagerScreen(
     var expandedSessionIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var detailSession by remember { mutableStateOf<CredentialSession?>(null) }
     var qrTarget by remember { mutableStateOf<QrCredentialTarget?>(null) }
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
     BackHandler(enabled = searchFocused) {
         searchFocused = false
@@ -164,13 +147,6 @@ fun CredentialManagerScreen(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            RoundedTabRow(
-                selectedIndex = selectedTab,
-                tabs = listOf("Sessions", "Wordlists"),
-                onSelect = { selectedTab = it },
-            )
-
-            if (selectedTab == 0) {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
@@ -278,19 +254,7 @@ fun CredentialManagerScreen(
                 }
             }
 
-                Spacer(Modifier.height(80.dp))
-            } else {
-                WordlistManagerTab(
-                    state = wordlistLibrary,
-                    selectedWordlistUri = selectedWordlistUri,
-                    onRefresh = onRefreshWordlists,
-                    onImport = onImportWordlist,
-                    onDelete = onDeleteWordlist,
-                    onRename = onRenameWordlist,
-                    onUse = onUseWordlist,
-                )
-                Spacer(Modifier.height(80.dp))
-            }
+            Spacer(Modifier.height(80.dp))
         }
     }
 
@@ -546,195 +510,6 @@ private fun EmptyCredsState() {
             textAlign = TextAlign.Center,
         )
     }
-}
-
-@Composable
-private fun WordlistManagerTab(
-    state: WordlistLibraryUiState,
-    selectedWordlistUri: String?,
-    onRefresh: () -> Unit,
-    onImport: () -> Unit,
-    onDelete: (String) -> Unit,
-    onRename: (String, String) -> Unit,
-    onUse: (ManagedWordlist) -> Unit,
-) {
-    var renameTarget by remember { mutableStateOf<ManagedWordlist?>(null) }
-    var renameText by remember { mutableStateOf("") }
-    var deleteTarget by remember { mutableStateOf<ManagedWordlist?>(null) }
-
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            text = "Wordlist library",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.weight(1f),
-        )
-        TextButton(onClick = onRefresh, enabled = !state.loading) {
-            Text("Refresh")
-        }
-        OutlinedButton(onClick = onImport, enabled = !state.loading) {
-            Text("Import")
-        }
-    }
-
-    if (!state.rootConfigured) {
-        Text(
-            text = "Choose the NRSuite root directory in Settings to manage Wordlists/.",
-            style = MaterialTheme.typography.bodySmall,
-            color = StatusAmber,
-        )
-        return
-    }
-
-    if (state.loading) {
-        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-    }
-    state.message?.let {
-        Text(
-            text = it,
-            style = MaterialTheme.typography.bodySmall,
-            color = NrOnSurfaceVariant,
-        )
-    }
-    state.error?.let {
-        Text(
-            text = it,
-            style = MaterialTheme.typography.bodySmall,
-            color = StatusRed,
-        )
-    }
-
-    if (state.wordlists.isEmpty() && !state.loading) {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = NrSurface),
-            shape = RoundedCornerShape(12.dp),
-        ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "No managed wordlists",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = NrOnSurface,
-                )
-                Text(
-                    text = "Import a plain-text .txt, .lst, .dict, .wordlist, or .wl file.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NrOnSurfaceVariant,
-                )
-            }
-        }
-    }
-
-    state.wordlists.forEach { wordlist ->
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = NrSurface),
-            shape = RoundedCornerShape(10.dp),
-        ) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = wordlist.name,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = NrOnSurface,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = "${formatWordlistSize(wordlist.sizeBytes)} · " +
-                                formatWordlistDate(wordlist.lastModified),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                            ),
-                            color = NrOnSurfaceVariant,
-                        )
-                    }
-                    if (wordlist.uri == selectedWordlistUri) {
-                        NetworkStatusBadge(text = "In use", color = StatusGreen)
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(onClick = { onUse(wordlist) }) {
-                        Text("Use")
-                    }
-                    TextButton(onClick = {
-                        renameTarget = wordlist
-                        renameText = wordlist.name
-                    }) {
-                        Text("Rename")
-                    }
-                    TextButton(onClick = { deleteTarget = wordlist }) {
-                        Text("Delete", color = StatusRed)
-                    }
-                }
-            }
-        }
-    }
-
-    renameTarget?.let { wordlist ->
-        AlertDialog(
-            onDismissRequest = { renameTarget = null },
-            title = { Text("Rename wordlist") },
-            text = {
-                OutlinedTextField(
-                    value = renameText,
-                    onValueChange = { renameText = it },
-                    singleLine = true,
-                    label = { Text("Filename") },
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onRename(wordlist.uri, renameText)
-                        renameTarget = null
-                    },
-                    enabled = renameText.isNotBlank(),
-                ) {
-                    Text("Rename")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { renameTarget = null }) {
-                    Text("Cancel")
-                }
-            },
-        )
-    }
-
-    deleteTarget?.let { wordlist ->
-        AlertDialog(
-            onDismissRequest = { deleteTarget = null },
-            title = { Text("Delete wordlist?") },
-            text = { Text("Delete ${wordlist.name}? This cannot be undone.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    onDelete(wordlist.uri)
-                    deleteTarget = null
-                }) {
-                    Text("Delete")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) {
-                    Text("Cancel")
-                }
-            },
-        )
-    }
-}
-
-private fun formatWordlistSize(bytes: Long): String = when {
-    bytes >= 1_048_576L -> String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
-    bytes >= 1_024L -> String.format(Locale.US, "%.1f KB", bytes / 1_024.0)
-    else -> "$bytes B"
-}
-
-private fun formatWordlistDate(timestamp: Long): String {
-    if (timestamp <= 0L) return "unknown date"
-    return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(timestamp))
 }
 
 @Composable

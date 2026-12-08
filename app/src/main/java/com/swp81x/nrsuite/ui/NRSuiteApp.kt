@@ -547,6 +547,14 @@ internal val modules = listOf(
         available = true,
     ),
     ModuleCardSpec(
+        id = "wordlist_manager",
+        title = "Wordlist Manager",
+        description = "Import, validate, rename, and manage wordlists under NRSuite/Wordlists.",
+        icon = Icons.Default.Storage,
+        category = "Credentials",
+        available = true,
+    ),
+    ModuleCardSpec(
         id = "wps_pixie_live",
         title = "WPS Pixie Dust",
         description = "Try a likely PIN, crack if needed, and recover the WPS PSK.",

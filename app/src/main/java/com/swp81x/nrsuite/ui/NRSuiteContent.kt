@@ -2138,7 +2138,6 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             activeModuleId == "credential_manager" -> {
                 CredentialManagerRoute(
                     viewModel = viewModel,
-                    onOpenCracker = { activeModuleId = "wpa_cracker" },
                     modifier = Modifier,
                 )
             }
@@ -2147,6 +2146,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 WpaCrackerRoute(
                     viewModel = viewModel,
                     onOpenCredentialManager = { activeModuleId = "credential_manager" },
+                    onOpenWordlistManager = { activeModuleId = "wordlist_manager" },
                     onOpenWordlistGenerator = { activeModuleId = "wordlist_generator" },
                     modifier = Modifier,
                 )
@@ -2155,6 +2155,14 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             activeModuleId == "wordlist_generator" -> {
                 WordlistGeneratorRoute(
                     viewModel = viewModel,
+                    modifier = Modifier,
+                )
+            }
+
+            activeModuleId == "wordlist_manager" -> {
+                WordlistManagerRoute(
+                    viewModel = viewModel,
+                    onOpenCracker = { activeModuleId = "wpa_cracker" },
                     modifier = Modifier,
                 )
             }

@@ -15,6 +15,7 @@ import com.swp81x.nrsuite.core.wordlist.ManagedWordlist
 internal fun WpaCrackerRoute(
     viewModel: MainViewModel,
     onOpenCredentialManager: () -> Unit,
+    onOpenWordlistManager: () -> Unit,
     onOpenWordlistGenerator: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -167,7 +168,7 @@ internal fun WpaCrackerRoute(
             viewModel.setCrackerWordlist(Uri.parse(item.uri), item.name)
         },
         onRefreshWordlists = viewModel::refreshManagedWordlists,
-        onOpenWordlistManager = onOpenCredentialManager,
+        onOpenWordlistManager = onOpenWordlistManager,
         onClearWordlist = viewModel::clearCrackerWordlist,
         onBackendSelected = viewModel::setCrackerBackend,
         onWorkerCountSelected = viewModel::setCrackerWorkers,
