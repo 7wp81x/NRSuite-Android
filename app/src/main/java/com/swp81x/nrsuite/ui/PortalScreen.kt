@@ -69,10 +69,9 @@ import com.swp81x.nrsuite.core.credentials.CredentialSource
 import com.swp81x.nrsuite.core.credentials.CredentialStatus
 import com.swp81x.nrsuite.core.portal.PortalVisitor
 import com.swp81x.nrsuite.ui.util.copyWithToast
+import com.swp81x.nrsuite.ui.components.AdvancedPortalOptions
 import com.swp81x.nrsuite.ui.components.HtmlTemplatesTab
 import com.swp81x.nrsuite.ui.components.HtmlUploadSection
-import com.swp81x.nrsuite.ui.components.PortalDnsHijackToggle
-import com.swp81x.nrsuite.ui.components.PortalFirmwareNoticeToggle
 import com.swp81x.nrsuite.ui.components.PortalVisitorsTab
 import com.swp81x.nrsuite.ui.components.RoundedTabRow
 import com.swp81x.nrsuite.ui.components.StatusIndicator
@@ -113,6 +112,7 @@ fun PortalScreen(
     htmlTemplates: List<com.swp81x.nrsuite.core.portal.HtmlTemplate> = emptyList(),
     htmlTemplateMessage: String? = null,
     htmlTemplateMessageIsError: Boolean = false,
+    onRefreshHtmlTemplates: () -> Unit = {},
     onImportHtmlTemplate: () -> Unit = {},
     onUseHtmlTemplate: (String) -> Unit = {},
     onRenameHtmlTemplate: (String, String) -> Unit = { _, _ -> },
@@ -148,6 +148,9 @@ fun PortalScreen(
     val validTargetBssid = targetBssid.isBlank() || MAC_REGEX.matches(targetBssid.trim())
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == 3) onRefreshHtmlTemplates()
+    }
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
 
@@ -157,15 +160,6 @@ fun PortalScreen(
                 .fillMaxSize()
                 .padding(12.dp),
         ) {
-            PortalFirmwareNoticeToggle(
-                enabled = firmwareNoticeEnabled,
-                onEnabledChange = onFirmwareNoticeEnabledChange,
-            )
-            PortalDnsHijackToggle(
-                enabled = dnsHijackEnabled,
-                onEnabledChange = onDnsHijackEnabledChange,
-            )
-            Spacer(Modifier.height(6.dp))
             RoundedTabRow(
                 selectedIndex = selectedTab,
                 tabs = listOf(
@@ -200,6 +194,10 @@ fun PortalScreen(
                     htmlProgress = htmlProgress,
                     htmlComplete = htmlComplete,
                     templates = htmlTemplates,
+                    firmwareNoticeEnabled = firmwareNoticeEnabled,
+                    onFirmwareNoticeEnabledChange = onFirmwareNoticeEnabledChange,
+                    dnsHijackEnabled = dnsHijackEnabled,
+                    onDnsHijackEnabledChange = onDnsHijackEnabledChange,
                     onSelectTemplate = onUseHtmlTemplate,
                     onToggle = { configExpanded = !configExpanded },
                     onSsidChange = { ssid = it },
@@ -316,6 +314,7 @@ fun PortalScreen(
                     messageIsError = htmlTemplateMessageIsError,
                     enabled = !running && !htmlUploading,
                     selectedName = selectedHtmlName,
+                    onRefresh = onRefreshHtmlTemplates,
                     onImport = onImportHtmlTemplate,
                     onUse = {
                         onUseHtmlTemplate(it.id)
@@ -436,6 +435,10 @@ private fun ConfigZone(
     htmlProgress: Int,
     htmlComplete: Boolean,
     templates: List<com.swp81x.nrsuite.core.portal.HtmlTemplate>,
+    firmwareNoticeEnabled: Boolean,
+    onFirmwareNoticeEnabledChange: (Boolean) -> Unit,
+    dnsHijackEnabled: Boolean,
+    onDnsHijackEnabledChange: (Boolean) -> Unit,
     onSelectTemplate: (String) -> Unit,
     onToggle: () -> Unit,
     onSsidChange: (String) -> Unit,
@@ -526,6 +529,14 @@ private fun ConfigZone(
                         templates = templates,
                         onSelectTemplate = onSelectTemplate,
                         onChoose = onChooseHtml,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    AdvancedPortalOptions(
+                        firmwareNoticeEnabled = firmwareNoticeEnabled,
+                        onFirmwareNoticeEnabledChange = onFirmwareNoticeEnabledChange,
+                        dnsHijackEnabled = dnsHijackEnabled,
+                        onDnsHijackEnabledChange = onDnsHijackEnabledChange,
+                        controlsEnabled = !running,
                     )
 
                 }

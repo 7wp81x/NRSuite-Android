@@ -70,3 +70,14 @@ LOCAL_CFLAGS := -O3 -pthread -Wall -Wextra -Wno-unused-parameter
 LOCAL_LDLIBS := -llog
 
 include $(BUILD_SHARED_LIBRARY)
+
+# ---------------------------------------------------------------------------
+# Bounded wordlist candidate counter
+# ---------------------------------------------------------------------------
+include $(CLEAR_VARS)
+
+LOCAL_MODULE := nrsuitelistcount
+LOCAL_SRC_FILES := wordlist_counter.c
+LOCAL_CFLAGS := -O2 -Wall -Wextra -Wno-unused-parameter
+
+include $(BUILD_SHARED_LIBRARY)

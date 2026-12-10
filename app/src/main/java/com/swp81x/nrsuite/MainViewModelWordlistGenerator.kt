@@ -22,16 +22,59 @@ data class WordlistGeneratorUiState(
     val skipped: Long = 0L,
     val bytesWritten: Long = 0L,
     val outputName: String? = null,
+    val outputUri: String? = null,
+    val managedOutput: Boolean = false,
     val status: String = "Configure tokens and generate a wordlist.",
     val error: String? = null,
     val completed: Boolean = false,
     val limitReached: Boolean = false,
 )
 
+private sealed interface WordlistGenerationDestination {
+    data class Saf(val uri: Uri) : WordlistGenerationDestination
+    data class Managed(val rootUri: Uri, val requestedName: String) : WordlistGenerationDestination
+}
+
+private data class SavedGeneratedWordlist(
+    val name: String,
+    val uri: String,
+    val managed: Boolean,
+)
+
 internal fun MainViewModel.startWordlistGenerationImpl(
     options: WordlistGeneratorOptions,
     outputUri: Uri,
     outputName: String,
+) {
+    startWordlistGenerationInternal(
+        options = options,
+        fallbackOutputName = outputName,
+        destination = WordlistGenerationDestination.Saf(outputUri),
+    )
+}
+
+internal fun MainViewModel.startManagedWordlistGenerationImpl(
+    options: WordlistGeneratorOptions,
+    requestedName: String,
+) {
+    val rootUri = _exportDirectory.value
+    if (rootUri == null) {
+        _wordlistGeneratorState.value = _wordlistGeneratorState.value.copy(
+            error = "Choose the NRSuite root directory in Settings, or use the SAF fallback.",
+        )
+        return
+    }
+    startWordlistGenerationInternal(
+        options = options,
+        fallbackOutputName = requestedName,
+        destination = WordlistGenerationDestination.Managed(rootUri, requestedName),
+    )
+}
+
+private fun MainViewModel.startWordlistGenerationInternal(
+    options: WordlistGeneratorOptions,
+    fallbackOutputName: String,
+    destination: WordlistGenerationDestination,
 ) {
     if (_wordlistGeneratorRunning.value) return
     val validationError = options.validationError()
@@ -46,11 +89,12 @@ internal fun MainViewModel.startWordlistGenerationImpl(
         return
     }
 
+    val safeOutputName = safeWordlistName(fallbackOutputName)
     val temp = File(app.cacheDir, "wordlist-gen-${System.currentTimeMillis()}.txt")
     _wordlistGeneratorRunning.value = true
     _wordlistGeneratorState.value = WordlistGeneratorUiState(
         running = true,
-        outputName = outputName,
+        outputName = safeOutputName,
         status = "Generating…",
     )
     wordlistGeneratorJob = scope.launch(Dispatchers.IO) {
@@ -83,14 +127,39 @@ internal fun MainViewModel.startWordlistGenerationImpl(
                 WordlistGeneratorStatus.SUCCESS,
                 WordlistGeneratorStatus.LIMIT_REACHED,
                 -> {
-                    copyGeneratedFileToUri(temp, outputUri)
+                    val saved = when (destination) {
+                        is WordlistGenerationDestination.Saf -> {
+                            copyGeneratedFileToUri(temp, destination.uri)
+                            SavedGeneratedWordlist(
+                                name = safeOutputName,
+                                uri = destination.uri.toString(),
+                                managed = false,
+                            )
+                        }
+                        is WordlistGenerationDestination.Managed -> {
+                            val item = storeTempWordlistInManagedDirectory(
+                                rootUri = destination.rootUri,
+                                requestedName = destination.requestedName,
+                                temp = temp,
+                            )
+                            refreshManagedWordlistsImpl()
+                            SavedGeneratedWordlist(
+                                name = item.name,
+                                uri = item.uri,
+                                managed = true,
+                            )
+                        }
+                    }
                     val limitReached = result.status == WordlistGeneratorStatus.LIMIT_REACHED
                     _wordlistGeneratorState.update {
                         it.copy(
-                            status = if (limitReached) {
-                                "Generated ${result.generated} candidates; limit reached."
-                            } else {
-                                "Generated ${result.generated} candidates."
+                            outputName = saved.name,
+                            outputUri = saved.uri,
+                            managedOutput = saved.managed,
+                            status = buildString {
+                                append("Generated ${result.generated} candidates")
+                                if (limitReached) append("; limit reached")
+                                append(". Saved as ${saved.name}.")
                             },
                             completed = true,
                             limitReached = limitReached,
@@ -99,7 +168,8 @@ internal fun MainViewModel.startWordlistGenerationImpl(
                     }
                     appendLog(
                         "Wordlist generated: ${result.generated} candidate(s), " +
-                            "${result.duplicates} duplicate(s), ${result.bytesWritten} bytes.",
+                            "${result.duplicates} duplicate(s), ${result.bytesWritten} bytes " +
+                            "to ${saved.name}.",
                         level = LogLevel.SUCCESS,
                     )
                 }

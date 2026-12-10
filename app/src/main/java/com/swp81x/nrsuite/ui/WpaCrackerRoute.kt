@@ -37,6 +37,7 @@ internal fun WpaCrackerRoute(
     val tested by viewModel.crackerTested.collectAsState()
     val speed by viewModel.crackerSpeed.collectAsState()
     val recentSpeed by viewModel.crackerRecentSpeed.collectAsState()
+    val wordlistCandidateCount by viewModel.crackerWordlistCandidateCount.collectAsState()
     val result by viewModel.crackerResult.collectAsState()
     val status by viewModel.crackerStatus.collectAsState()
     val currentTargetIndex by viewModel.crackerCurrentTargetIndex.collectAsState()
@@ -99,6 +100,7 @@ internal fun WpaCrackerRoute(
 
     LaunchedEffect(Unit) {
         viewModel.refreshManagedWordlists()
+        viewModel.scanCrackerHandshakesIfStale()
     }
 
     WpaCrackerScreen(
@@ -123,6 +125,7 @@ internal fun WpaCrackerRoute(
         tested = tested,
         speed = speed,
         recentSpeed = recentSpeed,
+        wordlistCandidateCount = wordlistCandidateCount,
         result = result,
         status = status,
         currentTargetIndex = currentTargetIndex,
@@ -144,7 +147,6 @@ internal fun WpaCrackerRoute(
         handshakeScanMessage = handshakeScanMessage,
         onSourceSelected = viewModel::selectCrackerSource,
         onSelectSession = viewModel::selectCrackerSession,
-        onDeleteCredentialSession = viewModel::deleteCredentialSession,
         onSelectCapturedHandshake = viewModel::selectCrackerCapturedHandshake,
         onChooseCustomPcap = {
             pcapPicker.launch(

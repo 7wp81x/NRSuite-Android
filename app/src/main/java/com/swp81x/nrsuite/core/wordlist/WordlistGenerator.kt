@@ -11,6 +11,7 @@ data class WordlistGeneratorOptions(
     val caseVariants: Boolean = false,
     val leetVariants: Boolean = false,
     val includeSuffixes: Boolean = true,
+    val suffixes: List<String> = DEFAULT_SUFFIXES,
     val alphaFirst: Boolean = true,
     val deduplicate: Boolean = true,
     val maxCandidates: Int = DEFAULT_MAX_CANDIDATES,
@@ -31,6 +32,19 @@ data class WordlistGeneratorOptions(
         if (separator.contains('\n') || separator.contains('\r')) {
             return "Separator cannot contain line breaks."
         }
+        if (includeSuffixes) {
+            if (suffixes.isEmpty()) return "Add at least one suffix or disable common suffixes."
+            if (suffixes.size > MAX_SUFFIXES) {
+                return "Use at most $MAX_SUFFIXES suffixes."
+            }
+            if (suffixes.any { it.isBlank() }) return "Suffixes cannot be blank."
+            if (suffixes.any { it.length > MAX_SUFFIX_LENGTH }) {
+                return "Suffixes must be $MAX_SUFFIX_LENGTH characters or fewer."
+            }
+            if (suffixes.any { it.contains('\n') || it.contains('\r') }) {
+                return "Suffixes cannot contain line breaks."
+            }
+        }
         if (minLength !in 1..MAX_OUTPUT_LENGTH) {
             return "Minimum length must be between 1 and $MAX_OUTPUT_LENGTH."
         }
@@ -44,12 +58,20 @@ data class WordlistGeneratorOptions(
     }
 
     companion object {
-        const val MAX_TOKENS = 8
+        const val MAX_TOKENS = 16
         const val MAX_TOKEN_LENGTH = 128
         const val MAX_SEPARATOR_LENGTH = 32
+        const val MAX_SUFFIX_LENGTH = 32
+        const val MAX_SUFFIXES = 64
         const val MAX_OUTPUT_LENGTH = 1024
         const val DEFAULT_MAX_CANDIDATES = 1_000_000
         const val HARD_MAX_CANDIDATES = 5_000_000
+
+        val DEFAULT_SUFFIXES = listOf(
+            "!", "@", "#", "123", "1234", "12345", "01", "007",
+            "2020", "2021", "2022", "2023", "2024", "2025", "2026",
+            "!!", "99", "01!",
+        )
     }
 }
 
@@ -68,7 +90,7 @@ fun estimateWordlistGeneration(options: WordlistGeneratorOptions): WordlistGener
         if (variantProduct >= Long.MAX_VALUE / 2L) break
     }
     val perPath = options.tokens.size.toLong() +
-        if (options.includeSuffixes) SUFFIX_COUNT else 0L
+        if (options.includeSuffixes) options.suffixes.size.toLong() else 0L
     val upperBound = safeMultiply(safeMultiply(permutations, variantProduct), perPath)
     return WordlistGeneratorEstimate(
         upperBound = upperBound,
@@ -109,5 +131,3 @@ private fun safeMultiply(left: Long, right: Long): Long {
     if (left > Long.MAX_VALUE / right) return Long.MAX_VALUE
     return left * right
 }
-
-private const val SUFFIX_COUNT = 19L

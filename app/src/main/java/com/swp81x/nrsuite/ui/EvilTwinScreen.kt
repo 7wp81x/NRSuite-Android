@@ -70,11 +70,10 @@ import com.swp81x.nrsuite.core.eapol.EapolHandshake
 import com.swp81x.nrsuite.core.portal.PortalSessionMetrics
 import com.swp81x.nrsuite.core.portal.PortalVisitor
 import com.swp81x.nrsuite.core.wpa.EvilTwinResult
+import com.swp81x.nrsuite.ui.components.AdvancedPortalOptions
 import com.swp81x.nrsuite.ui.components.ScanButtonContent
 import com.swp81x.nrsuite.ui.components.HtmlTemplatesTab
 import com.swp81x.nrsuite.ui.components.HtmlUploadSection
-import com.swp81x.nrsuite.ui.components.PortalDnsHijackToggle
-import com.swp81x.nrsuite.ui.components.PortalFirmwareNoticeToggle
 import com.swp81x.nrsuite.ui.components.PortalVisitorsTab
 import com.swp81x.nrsuite.ui.components.RoundedTabRow
 import com.swp81x.nrsuite.ui.components.ScanTargetList
@@ -130,6 +129,7 @@ fun EvilTwinScreen(
     htmlTemplates: List<com.swp81x.nrsuite.core.portal.HtmlTemplate> = emptyList(),
     htmlTemplateMessage: String? = null,
     htmlTemplateMessageIsError: Boolean = false,
+    onRefreshHtmlTemplates: () -> Unit = {},
     onImportHtmlTemplate: () -> Unit = {},
     onUseHtmlTemplate: (String) -> Unit = {},
     onRenameHtmlTemplate: (String, String) -> Unit = { _, _ -> },
@@ -148,6 +148,9 @@ fun EvilTwinScreen(
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == 3) onRefreshHtmlTemplates()
+    }
 
     val effectiveAllowedChannels = allowedChannels.ifEmpty { WIFI_AUTO_CHANNELS }
     LaunchedEffect(effectiveAllowedChannels) {
@@ -165,15 +168,6 @@ fun EvilTwinScreen(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-        PortalFirmwareNoticeToggle(
-            enabled = firmwareNoticeEnabled,
-            onEnabledChange = onFirmwareNoticeEnabledChange,
-        )
-        PortalDnsHijackToggle(
-            enabled = dnsHijackEnabled,
-            onEnabledChange = onDnsHijackEnabledChange,
-        )
-        Spacer(Modifier.height(6.dp))
         RoundedTabRow(
             selectedIndex = selectedTab,
             tabs = listOf(
@@ -343,13 +337,11 @@ fun EvilTwinScreen(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(
-                                text = "Save 4-way handshake PCAP",
+                                text = "Export handshake PCAP",
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             Text(
-                                text = "Off by default to avoid filling storage. " +
-                                    "Password verification still runs in memory; enable " +
-                                    "only when you need a PCAP for later analysis.",
+                                text = "Optional; password verification still runs in memory.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = NrOnSurfaceVariant,
                             )
@@ -372,6 +364,14 @@ fun EvilTwinScreen(
                         templates = htmlTemplates,
                         onSelectTemplate = onUseHtmlTemplate,
                         onChoose = onChooseHtml,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    AdvancedPortalOptions(
+                        firmwareNoticeEnabled = firmwareNoticeEnabled,
+                        onFirmwareNoticeEnabledChange = onFirmwareNoticeEnabledChange,
+                        dnsHijackEnabled = dnsHijackEnabled,
+                        onDnsHijackEnabledChange = onDnsHijackEnabledChange,
+                        controlsEnabled = !running,
                     )
                 }
             }
@@ -446,6 +446,7 @@ fun EvilTwinScreen(
                 messageIsError = htmlTemplateMessageIsError,
                 enabled = !running && !htmlUploading,
                 selectedName = selectedHtmlName,
+                onRefresh = onRefreshHtmlTemplates,
                 onImport = onImportHtmlTemplate,
                 onUse = {
                     onUseHtmlTemplate(it.id)

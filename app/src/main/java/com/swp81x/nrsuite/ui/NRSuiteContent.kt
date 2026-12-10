@@ -539,6 +539,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
         ouiDatabaseStatus,
         meshActive,
         blePinBruteforce.running,
+        crackerRunning,
         rfid.running,
         wpsLockDetectorState.scanning,
         wpsAttemptDetectorState.starting,
@@ -558,6 +559,8 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             module.id == "credential_manager" ||
             module.id == "wpa_cracker" ||
             module.id == "pcap22000" ||
+            module.id == "wordlist_generator" ||
+            module.id == "wordlist_manager" ||
             module.id == "mac_lookup" ||
             module.id == "bssid_geolocation" ||
             module.id == "serial_monitor" ||
@@ -678,6 +681,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 "remote_evil_twin" ->
                     remotePortalStatus.running &&
                         remotePortalActiveFeature == RemotePortalFeature.EVIL_TWIN
+                "wpa_cracker" -> crackerRunning
                 "ble" -> bleSessionActive
                 "ble_pin_bruteforce" -> blePinBruteforce.running
                 "ble_scanner" -> bleScannerScanRunning || bleScannerScanStarting
@@ -2155,6 +2159,8 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             activeModuleId == "wordlist_generator" -> {
                 WordlistGeneratorRoute(
                     viewModel = viewModel,
+                    onOpenCracker = { activeModuleId = "wpa_cracker" },
+                    onOpenWordlistManager = { activeModuleId = "wordlist_manager" },
                     modifier = Modifier,
                 )
             }

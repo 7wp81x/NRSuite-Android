@@ -21,7 +21,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
-import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.StatusAmber
 import kotlinx.coroutines.delay
 
@@ -34,6 +33,7 @@ import kotlinx.coroutines.delay
 fun PortalFirmwareNoticeToggle(
     enabled: Boolean,
     onEnabledChange: (Boolean) -> Unit,
+    controlEnabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     var showDisableConfirmation by remember { mutableStateOf(false) }
@@ -62,15 +62,13 @@ fun PortalFirmwareNoticeToggle(
                 style = MaterialTheme.typography.bodyMedium,
                 color = NrOnSurface,
             )
-            Text(
-                text = if (enabled) {
-                    "The firmware notice page is shown before portal HTML."
-                } else {
-                    "Portal HTML opens directly; firmware notice is disabled for this app run."
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = if (enabled) NrOnSurfaceVariant else StatusAmber,
-            )
+            if (!enabled) {
+                Text(
+                    text = "Off for this app run.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StatusAmber,
+                )
+            }
         }
         Switch(
             checked = enabled,
@@ -82,6 +80,7 @@ fun PortalFirmwareNoticeToggle(
                     showDisableConfirmation = true
                 }
             },
+            enabled = controlEnabled,
         )
     }
 

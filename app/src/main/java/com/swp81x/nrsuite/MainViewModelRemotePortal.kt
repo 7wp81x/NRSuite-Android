@@ -5,6 +5,8 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.util.Base64
 import com.swp81x.nrsuite.core.credentials.CredentialSession
+import com.swp81x.nrsuite.core.credentials.RemoteHandshakeAttachment
+import com.swp81x.nrsuite.core.credentials.RemoteHandshakeAttachmentSource
 import com.swp81x.nrsuite.core.credentials.CredentialSource
 import com.swp81x.nrsuite.core.eapol.EapolHandshake
 import com.swp81x.nrsuite.core.pcap.PcapReader
@@ -540,6 +542,16 @@ private suspend fun MainViewModel.syncRemoteEvilTwinCaptureImpl(
                 append('|').append(complete.m2ReplayCounter)
             }
             _portalWpaHandshake.value = complete
+            recordActiveRemoteEvilTwinHandshakeAttachment(
+                RemoteHandshakeAttachment(
+                    reference = destination.absolutePath,
+                    displayName = destination.name,
+                    source = RemoteHandshakeAttachmentSource.REMOTE_CAPTURE,
+                    bssid = bssid.ifBlank { analysis.bssid.orEmpty() },
+                    ssid = resolvedSsid,
+                    attachedAt = timestampNow(),
+                ),
+            )
             verifyEvilTwinPasswordsImpl(forceReevaluate = true)
         }
         synchronized(credentialLock) {
@@ -754,6 +766,11 @@ internal suspend fun MainViewModel.refreshRemotePortalStatusImpl(feature: Remote
         _portalMode.value = feature.apiMode
     }
     if (!parsed.running && !parsed.transitionPending) {
+        if (_remotePortalActiveFeature.value == RemotePortalFeature.EVIL_TWIN &&
+            activeRemoteEvilTwinSession != null
+        ) {
+            finishRemoteEvilTwinSessionImpl()
+        }
         _remotePortalActiveFeature.value = null
         _portalMode.value = null
     }
@@ -1280,14 +1297,24 @@ internal fun MainViewModel.startRemotePortalImpl(
                         updatedAtMs = System.currentTimeMillis(),
                     )
                 }
+                val remoteSessionId = System.currentTimeMillis().toString()
                 if (feature == RemotePortalFeature.EVIL_TWIN) {
                     remoteHandshakeDownloadedToken = ""
                     _evilTwinCapturePath.value = remoteCapturePcapFile?.absolutePath
                     activePortalTargetBssid = cleanBssid
+                    startRemoteEvilTwinSessionTracking(
+                        sessionId = remoteSessionId,
+                        remoteDeviceId = _networkModeProfile.value.expectedDeviceId
+                            .ifBlank { _activeNetworkDeviceId.value.orEmpty() },
+                        ssid = cleanSsid,
+                        bssid = cleanBssid,
+                        channel = channel.coerceIn(1, 13),
+                        pcapPath = remoteCapturePcapFile?.absolutePath,
+                    )
                 }
                 synchronized(credentialLock) {
                     activeCredentialSession = CredentialSession(
-                        id = System.currentTimeMillis().toString(),
+                        id = remoteSessionId,
                         source = if (feature == RemotePortalFeature.EVIL_TWIN) {
                             CredentialSource.EVIL_TWIN
                         } else {
@@ -1366,7 +1393,11 @@ internal fun MainViewModel.stopRemotePortalImpl(feature: RemotePortalFeature) {
                     // Allow the final status, submission, and capture-drain poll
                     // to run before closing the credential session.
                     delay(5_000)
-                    finishActiveCredentialSession()
+                    if (feature == RemotePortalFeature.EVIL_TWIN) {
+                        finishRemoteEvilTwinSessionImpl()
+                    } else {
+                        finishActiveCredentialSession()
+                    }
                     finishRemoteEvilTwinCaptureImpl()
                     if (_remotePortalActiveFeature.value == feature) {
                         _remotePortalActiveFeature.value = null

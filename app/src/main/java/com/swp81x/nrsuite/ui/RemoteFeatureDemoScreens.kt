@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,6 +42,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -69,6 +71,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.NrSuiteApplication
 import com.swp81x.nrsuite.core.credentials.CredentialSource
+import com.swp81x.nrsuite.core.credentials.CredentialStatus
+import com.swp81x.nrsuite.core.credentials.RemoteEvilTwinSession
+import com.swp81x.nrsuite.core.credentials.RemoteEvilTwinSessionState
+import com.swp81x.nrsuite.core.handshake.CapturedHandshakeEntry
 import com.swp81x.nrsuite.RemotePortalFeature
 import com.swp81x.nrsuite.clearEvilTwinPasswordsImpl
 import com.swp81x.nrsuite.clearRemotePortalEventsImpl
@@ -82,6 +88,8 @@ import com.swp81x.nrsuite.clearRemotePortalLogsImpl
 import com.swp81x.nrsuite.core.wpa.EvilTwinResult
 import com.swp81x.nrsuite.core.portal.PortalVisitor
 import com.swp81x.nrsuite.kickRemotePortalVisitorImpl
+import com.swp81x.nrsuite.deleteRemoteEvilTwinSessionImpl
+import com.swp81x.nrsuite.loadRemoteEvilTwinSessionsImpl
 import com.swp81x.nrsuite.refreshRemotePortalStatusImpl
 import com.swp81x.nrsuite.refreshRemoteWifiScanImpl
 import com.swp81x.nrsuite.remotePortalPollDelayMs
@@ -90,13 +98,17 @@ import com.swp81x.nrsuite.stageRemoteHandshakeTarget
 import com.swp81x.nrsuite.startRemotePortalImpl
 import com.swp81x.nrsuite.startRemoteWifiScanImpl
 import com.swp81x.nrsuite.stopRemotePortalImpl
+import com.swp81x.nrsuite.verifyRemoteEvilTwinSessionWith22000Impl
+import com.swp81x.nrsuite.verifyRemoteEvilTwinSessionWithPcapImpl
+import com.swp81x.nrsuite.verifyRemoteEvilTwinSessionWithScannedCaptureImpl
+import com.swp81x.nrsuite.resolveSafDisplayName
+import com.swp81x.nrsuite.ui.components.AdvancedPortalOptions
 import com.swp81x.nrsuite.ui.components.HtmlTemplatesTab
 import com.swp81x.nrsuite.ui.components.HtmlUploadSection
 import com.swp81x.nrsuite.ui.components.NrAnimatedVisibility
 import com.swp81x.nrsuite.ui.components.NrFilterChip
+import com.swp81x.nrsuite.ui.components.NetworkStatusBadge
 import com.swp81x.nrsuite.ui.components.NrStatusAction
-import com.swp81x.nrsuite.ui.components.PortalDnsHijackToggle
-import com.swp81x.nrsuite.ui.components.PortalFirmwareNoticeToggle
 import com.swp81x.nrsuite.ui.components.PortalVisitorsTab
 import com.swp81x.nrsuite.ui.components.RoundedTabRow
 import com.swp81x.nrsuite.ui.components.ScanButtonContent
@@ -176,6 +188,8 @@ private fun RemotePortalFeatureScreen(
     val saveHandshakePcap by viewModel.evilTwinSavePcap.collectAsState()
     val remoteHandshakeArtifact by viewModel.remoteHandshakeArtifact.collectAsState()
     val capturedHandshakes by viewModel.autoHandshake.captures.collectAsState()
+    val remoteSessions by viewModel.remoteEvilTwinSessions.collectAsState()
+    val remoteSessionUiState by viewModel.remoteEvilTwinSessionUiState.collectAsState()
     val autoOpenWifiSettings by viewModel.remoteAutoOpenWifiSettings.collectAsState()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -188,6 +202,12 @@ private fun RemotePortalFeatureScreen(
     var targetBssid by rememberSaveable(feature) { mutableStateOf("") }
     var idleKickSeconds by rememberSaveable(feature) { mutableIntStateOf(120) }
     var selectedTab by rememberSaveable(feature) { mutableIntStateOf(0) }
+    var pendingSessionPcapId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingSession22000Id by rememberSaveable { mutableStateOf<String?>(null) }
+    var scannedHandshakeSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        viewModel.loadRemoteEvilTwinSessionsImpl()
+    }
     var targetExpanded by rememberSaveable { mutableStateOf(true) }
     var configExpanded by rememberSaveable(feature) { mutableStateOf(true) }
     var confirmStart by rememberSaveable { mutableStateOf(false) }
@@ -216,6 +236,46 @@ private fun RemotePortalFeatureScreen(
     ) { uri ->
         if (uri != null) {
             viewModel.importHtmlTemplate(uri, null)
+        }
+    }
+
+    val remoteSessionPcapPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val sessionId = pendingSessionPcapId
+        pendingSessionPcapId = null
+        if (uri != null && sessionId != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            viewModel.verifyRemoteEvilTwinSessionWithPcapImpl(
+                sessionId = sessionId,
+                uri = uri,
+                displayName = viewModel.resolveSafDisplayName(uri, "handshake.pcap"),
+            )
+        }
+    }
+
+    val remoteSession22000Picker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val sessionId = pendingSession22000Id
+        pendingSession22000Id = null
+        if (uri != null && sessionId != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            viewModel.verifyRemoteEvilTwinSessionWith22000Impl(
+                sessionId = sessionId,
+                uri = uri,
+                displayName = viewModel.resolveSafDisplayName(uri, "handshake.22000"),
+            )
         }
     }
 
@@ -313,12 +373,27 @@ private fun RemotePortalFeatureScreen(
     } else {
         emptyList()
     }
-    val tabs = listOf(
-        "Overview",
-        "Logs (${remoteEventLogLines.size})",
-        "Visitors ($featureVisitorCount)",
-        "HTML Templates",
-    )
+
+    val tabs = if (feature == RemotePortalFeature.EVIL_TWIN) {
+        listOf(
+            "Overview",
+            "Sessions (${remoteSessions.size})",
+            "Logs (${remoteEventLogLines.size})",
+            "Visitors ($featureVisitorCount)",
+            "HTML Templates",
+        )
+    } else {
+        listOf(
+            "Overview",
+            "Logs (${remoteEventLogLines.size})",
+            "Visitors ($featureVisitorCount)",
+            "HTML Templates",
+        )
+    }
+    val selectedTabLabel = tabs.getOrNull(selectedTab) ?: "Overview"
+    LaunchedEffect(selectedTabLabel) {
+        if (selectedTabLabel.startsWith("HTML Templates")) viewModel.refreshHtmlTemplates()
+    }
 
     LaunchedEffect(featureRunning) {
         if (featureRunning) {
@@ -334,14 +409,6 @@ private fun RemotePortalFeatureScreen(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            PortalFirmwareNoticeToggle(
-                enabled = firmwareNoticeEnabled,
-                onEnabledChange = viewModel::setPortalFirmwareNoticeEnabled,
-            )
-            PortalDnsHijackToggle(
-                enabled = dnsHijackEnabled,
-                onEnabledChange = viewModel::setPortalDnsHijackEnabled,
-            )
             if (otherRemoteSession != null) {
                 Text(
                     text = "A Remote ${otherRemoteSession.label} session is active. " +
@@ -358,8 +425,8 @@ private fun RemotePortalFeatureScreen(
                 enabled = { !busy },
             )
 
-            when (selectedTab) {
-                0 -> {
+            when {
+                selectedTabLabel.startsWith("Overview") -> {
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -419,6 +486,11 @@ private fun RemotePortalFeatureScreen(
                                 onChannelChange = { channel = normalizeWifiChannel(it, channel) },
                                 saveHandshakePcap = saveHandshakePcap,
                                 onSaveHandshakePcapChange = viewModel::setEvilTwinSavePcap,
+                                firmwareNoticeEnabled = firmwareNoticeEnabled,
+                                onFirmwareNoticeEnabledChange =
+                                    viewModel::setPortalFirmwareNoticeEnabled,
+                                dnsHijackEnabled = dnsHijackEnabled,
+                                onDnsHijackEnabledChange = viewModel::setPortalDnsHijackEnabled,
                                 selectedHtmlName = remoteTemplateName,
                                 selectedHtmlSize = selectedHtmlSize,
                                 htmlUploading = remoteTemplateUploading,
@@ -444,6 +516,37 @@ private fun RemotePortalFeatureScreen(
                                     onClear = viewModel::clearEvilTwinPasswordsImpl,
                                     clipboard = clipboard,
                                 )
+                            }
+                            val waitingRemoteSessions = remoteSessions.count {
+                                it.state == RemoteEvilTwinSessionState.PENDING_HANDSHAKE ||
+                                    it.state == RemoteEvilTwinSessionState.NO_MATCH
+                            }
+                            if (waitingRemoteSessions > 0) {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = MaterialTheme.colorScheme.surface,
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                ) {
+                                    Column(Modifier.padding(14.dp)) {
+                                        Text(
+                                            text = "$waitingRemoteSessions captured session(s) " +
+                                                "are waiting for handshake verification.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = StatusAmber,
+                                        )
+                                        TextButton(
+                                            onClick = {
+                                                selectedTab = tabs.indexOfFirst {
+                                                    it.startsWith("Sessions")
+                                                }.coerceAtLeast(0)
+                                            },
+                                        ) {
+                                            Text("Review sessions")
+                                        }
+                                    }
+                                }
                             }
                         } else {
                             if (showFeatureStatus) {
@@ -486,6 +589,11 @@ private fun RemotePortalFeatureScreen(
                                 htmlProgress = remoteTemplateProgress,
                                 htmlComplete = status.templateComplete,
                                 templates = templates,
+                                firmwareNoticeEnabled = firmwareNoticeEnabled,
+                                onFirmwareNoticeEnabledChange =
+                                    viewModel::setPortalFirmwareNoticeEnabled,
+                                dnsHijackEnabled = dnsHijackEnabled,
+                                onDnsHijackEnabledChange = viewModel::setPortalDnsHijackEnabled,
                                 onSelectTemplate = viewModel::selectRemoteHtmlTemplateImpl,
                                 onChooseHtml = {
                                     remoteHtmlFilePicker.launch(
@@ -514,7 +622,35 @@ private fun RemotePortalFeatureScreen(
                         Spacer(Modifier.height(80.dp))
                     }
                 }
-                1 -> {
+                selectedTabLabel.startsWith("Sessions") -> {
+                    RemoteEvilTwinSessionsTab(
+                        sessions = remoteSessions,
+                        uiState = remoteSessionUiState,
+                        capturedHandshakes = capturedHandshakes,
+                        onAttachPcap = { sessionId ->
+                            pendingSessionPcapId = sessionId
+                            remoteSessionPcapPicker.launch(
+                                arrayOf(
+                                    "application/vnd.tcpdump.pcap",
+                                    "application/octet-stream",
+                                    "*/*",
+                                ),
+                            )
+                        },
+                        onImport22000 = { sessionId ->
+                            pendingSession22000Id = sessionId
+                            remoteSession22000Picker.launch(
+                                arrayOf("application/octet-stream", "text/plain", "*/*"),
+                            )
+                        },
+                        onUseScannedHandshake = { sessionId ->
+                            scannedHandshakeSessionId = sessionId
+                        },
+                        onDelete = viewModel::deleteRemoteEvilTwinSessionImpl,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                selectedTabLabel.startsWith("Logs") -> {
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -529,7 +665,7 @@ private fun RemotePortalFeatureScreen(
                         Spacer(Modifier.height(80.dp))
                     }
                 }
-                2 -> {
+                selectedTabLabel.startsWith("Visitors") -> {
                     PortalVisitorsTab(
                         visitors = featureVisitors,
                         onClearVisitors = {},
@@ -545,6 +681,7 @@ private fun RemotePortalFeatureScreen(
                         messageIsError = templateMessageIsError,
                         enabled = !featureRunning && !remoteTemplateUploading,
                         selectedName = remoteTemplateName,
+                        onRefresh = viewModel::refreshHtmlTemplates,
                         onImport = {
                             templateImportPicker.launch(
                                 arrayOf("text/html", "text/plain", "*/*"),
@@ -751,6 +888,292 @@ private fun RemotePortalFeatureScreen(
             },
         )
     }
+
+    scannedHandshakeSessionId?.let { sessionId ->
+        val session = remoteSessions.firstOrNull { it.id == sessionId }
+        val matches = capturedHandshakes.filter { entry ->
+            remoteSessionBssidMatches(session, entry)
+        }
+        AlertDialog(
+            onDismissRequest = { scannedHandshakeSessionId = null },
+            title = { Text("Attach saved handshake") },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (matches.isEmpty()) {
+                        Text(
+                            text = "No saved handshake matches this session's BSSID.",
+                            color = StatusAmber,
+                        )
+                    } else {
+                        matches.forEach { entry ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Column(Modifier.padding(10.dp)) {
+                                    Text(
+                                        text = entry.ssid.ifBlank { "(hidden)" },
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = "${entry.bssid} · ${entry.displayName}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                        ),
+                                        color = NrOnSurfaceVariant,
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            viewModel.verifyRemoteEvilTwinSessionWithScannedCaptureImpl(
+                                                sessionId,
+                                                entry,
+                                            )
+                                            scannedHandshakeSessionId = null
+                                        },
+                                    ) {
+                                        Text("Use this handshake")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { scannedHandshakeSessionId = null }) {
+                    Text("Close")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun RemoteEvilTwinSessionsTab(
+    sessions: List<RemoteEvilTwinSession>,
+    uiState: com.swp81x.nrsuite.RemoteEvilTwinSessionUiState,
+    capturedHandshakes: List<CapturedHandshakeEntry>,
+    onAttachPcap: (String) -> Unit,
+    onImport22000: (String) -> Unit,
+    onUseScannedHandshake: (String) -> Unit,
+    onDelete: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expandedSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+    Column(
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (uiState.message != null || uiState.error != null) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    uiState.message?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = StatusGreen)
+                    }
+                    uiState.error?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = StatusRed)
+                    }
+                }
+            }
+        }
+        if (sessions.isEmpty()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "No Remote Evil Twin sessions",
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Stopped sessions with captured credentials will appear here " +
+                            "when they need a matching handshake.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                }
+            }
+        }
+        sessions.forEach { session ->
+            val verifying = uiState.verifyingSessionId == session.id
+            val matchingHandshakes = capturedHandshakes.count { remoteSessionBssidMatches(session, it) }
+            val stateColor = remoteSessionStateColor(session.state)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = session.ssid.ifBlank { "(hidden)" },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = session.bssid.ifBlank { "unknown BSSID" },
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                ),
+                                color = NrOnSurfaceVariant,
+                            )
+                        }
+                        NetworkStatusBadge(
+                            text = remoteSessionStateLabel(session.state),
+                            color = stateColor,
+                        )
+                    }
+                    Text(
+                        text = "${session.candidates.size} captured candidate(s) · " +
+                            "started ${session.startedAt}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                    session.attachedHandshake?.let { handshake ->
+                        Text(
+                            text = "Handshake: ${handshake.displayName} · ${handshake.source.name}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                            ),
+                            color = NrOnSurfaceVariant,
+                        )
+                    }
+                    if (verifying) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = "Verifying candidates…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusAmber,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(
+                            onClick = { expandedSessionId = if (expandedSessionId == session.id) null else session.id },
+                        ) {
+                            Text(
+                                if (expandedSessionId == session.id) {
+                                    "Hide credentials"
+                                } else {
+                                    "Show credentials (${session.candidates.size})"
+                                },
+                            )
+                        }
+                        TextButton(
+                            onClick = { onAttachPcap(session.id) },
+                            enabled = session.state != RemoteEvilTwinSessionState.ACTIVE && !verifying,
+                        ) {
+                            Text("Attach PCAP")
+                        }
+                        TextButton(
+                            onClick = { onImport22000(session.id) },
+                            enabled = session.state != RemoteEvilTwinSessionState.ACTIVE && !verifying,
+                        ) {
+                            Text("Import .22000")
+                        }
+                        if (matchingHandshakes > 0) {
+                            TextButton(
+                                onClick = { onUseScannedHandshake(session.id) },
+                                enabled = session.state != RemoteEvilTwinSessionState.ACTIVE && !verifying,
+                            ) {
+                                Text("Saved ($matchingHandshakes)")
+                            }
+                        }
+                        TextButton(
+                            onClick = { onDelete(session.id) },
+                            enabled = session.state != RemoteEvilTwinSessionState.ACTIVE && !verifying,
+                        ) {
+                            Text("Delete", color = StatusRed)
+                        }
+                    }
+                    if (expandedSessionId == session.id) {
+                        if (session.candidates.isEmpty()) {
+                            Text(
+                                text = "No captured credentials in this session.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NrOnSurfaceVariant,
+                            )
+                        } else {
+                            session.candidates.forEach { credential ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = credential.value,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                        ),
+                                        color = remoteCandidateStatusColor(credential.status),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    NetworkStatusBadge(
+                                        text = remoteCandidateStatusLabel(credential.status),
+                                        color = remoteCandidateStatusColor(credential.status),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(80.dp))
+    }
+}
+
+private fun remoteSessionBssidMatches(
+    session: RemoteEvilTwinSession?,
+    entry: CapturedHandshakeEntry,
+): Boolean {
+    if (session == null) return false
+    val sessionBssid = session.bssid.replace(":", "").replace("-", "").uppercase()
+    val entryBssid = entry.bssid.replace(":", "").replace("-", "").uppercase()
+    return sessionBssid.isNotBlank() && sessionBssid == entryBssid
+}
+
+private fun remoteSessionStateLabel(state: RemoteEvilTwinSessionState): String = when (state) {
+    RemoteEvilTwinSessionState.ACTIVE -> "Active"
+    RemoteEvilTwinSessionState.PENDING_HANDSHAKE -> "Needs handshake"
+    RemoteEvilTwinSessionState.VERIFYING -> "Verifying"
+    RemoteEvilTwinSessionState.VERIFIED -> "Verified"
+    RemoteEvilTwinSessionState.NO_MATCH -> "No match"
+}
+
+@Composable
+private fun remoteSessionStateColor(state: RemoteEvilTwinSessionState): Color = when (state) {
+    RemoteEvilTwinSessionState.ACTIVE -> StatusGreen
+    RemoteEvilTwinSessionState.PENDING_HANDSHAKE -> StatusAmber
+    RemoteEvilTwinSessionState.VERIFYING -> StatusAmber
+    RemoteEvilTwinSessionState.VERIFIED -> StatusGreen
+    RemoteEvilTwinSessionState.NO_MATCH -> StatusRed
+}
+
+private fun remoteCandidateStatusLabel(status: CredentialStatus): String = when (status) {
+    CredentialStatus.CORRECT -> "Cracked"
+    CredentialStatus.PENDING -> "Pending"
+    CredentialStatus.INVALID_LENGTH -> "Invalid length"
+    CredentialStatus.UNVERIFIED -> "No match"
+}
+
+@Composable
+private fun remoteCandidateStatusColor(status: CredentialStatus): Color = when (status) {
+    CredentialStatus.CORRECT -> StatusGreen
+    CredentialStatus.PENDING -> RemoteStatusCyan
+    CredentialStatus.INVALID_LENGTH -> StatusAmber
+    CredentialStatus.UNVERIFIED -> StatusRed
 }
 
 @Composable
@@ -852,6 +1275,10 @@ private fun RemoteCaptivePortalOverview(
     htmlProgress: Int,
     htmlComplete: Boolean,
     templates: List<com.swp81x.nrsuite.core.portal.HtmlTemplate>,
+    firmwareNoticeEnabled: Boolean,
+    onFirmwareNoticeEnabledChange: (Boolean) -> Unit,
+    dnsHijackEnabled: Boolean,
+    onDnsHijackEnabledChange: (Boolean) -> Unit,
     onSelectTemplate: (String) -> Unit,
     onChooseHtml: () -> Unit,
     idleKickSeconds: Int,
@@ -928,6 +1355,14 @@ private fun RemoteCaptivePortalOverview(
                         onSelectTemplate = onSelectTemplate,
                         onChoose = onChooseHtml,
                     )
+                    Spacer(Modifier.height(8.dp))
+                    AdvancedPortalOptions(
+                        firmwareNoticeEnabled = firmwareNoticeEnabled,
+                        onFirmwareNoticeEnabledChange = onFirmwareNoticeEnabledChange,
+                        dnsHijackEnabled = dnsHijackEnabled,
+                        onDnsHijackEnabledChange = onDnsHijackEnabledChange,
+                        controlsEnabled = !status.running && !busy,
+                    )
                     Spacer(Modifier.height(10.dp))
                     RemoteIdleKickChips(
                         idleKickSeconds = idleKickSeconds,
@@ -963,6 +1398,10 @@ private fun RemoteEvilTwinOverview(
     onChannelChange: (Int) -> Unit,
     saveHandshakePcap: Boolean,
     onSaveHandshakePcapChange: (Boolean) -> Unit,
+    firmwareNoticeEnabled: Boolean,
+    onFirmwareNoticeEnabledChange: (Boolean) -> Unit,
+    dnsHijackEnabled: Boolean,
+    onDnsHijackEnabledChange: (Boolean) -> Unit,
     selectedHtmlName: String?,
     selectedHtmlSize: Long?,
     htmlUploading: Boolean,
@@ -1109,7 +1548,7 @@ private fun RemoteEvilTwinOverview(
                         Column(Modifier.weight(1f)) {
                             Text("Export handshake PCAP", style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                text = "Captured EAPOL frames are synced over the authenticated Remote API when enabled.",
+                                text = "Optional; captured EAPOL frames sync when enabled.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = NrOnSurfaceVariant,
                             )
@@ -1132,6 +1571,14 @@ private fun RemoteEvilTwinOverview(
                         templates = templates,
                         onSelectTemplate = onSelectTemplate,
                         onChoose = onChooseHtml,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    AdvancedPortalOptions(
+                        firmwareNoticeEnabled = firmwareNoticeEnabled,
+                        onFirmwareNoticeEnabledChange = onFirmwareNoticeEnabledChange,
+                        dnsHijackEnabled = dnsHijackEnabled,
+                        onDnsHijackEnabledChange = onDnsHijackEnabledChange,
+                        controlsEnabled = !status.running && !busy,
                     )
                     Spacer(Modifier.height(10.dp))
                     RemoteIdleKickChips(

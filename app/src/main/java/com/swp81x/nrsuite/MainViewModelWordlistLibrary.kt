@@ -7,6 +7,7 @@ import com.swp81x.nrsuite.core.wordlist.ManagedWordlist
 import com.swp81x.nrsuite.core.wordlist.WORDLIST_FILE_EXTENSIONS
 import com.swp81x.nrsuite.core.wordlist.isWordlistFileName
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
@@ -166,7 +167,7 @@ internal fun MainViewModel.renameManagedWordlistImpl(uriString: String, newName:
     }
 }
 
-private fun uniqueWordlistName(directory: DocumentFile, requested: String): String {
+internal fun uniqueWordlistName(directory: DocumentFile, requested: String): String {
     if (directory.findFile(requested) == null) return requested
     val base = requested.substringBeforeLast('.', requested)
     val extension = requested.substringAfterLast('.', "txt")
@@ -178,7 +179,7 @@ private fun uniqueWordlistName(directory: DocumentFile, requested: String): Stri
     }
 }
 
-private fun safeWordlistName(raw: String): String {
+internal fun safeWordlistName(raw: String): String {
     val cleaned = raw.trim()
         .replace(Regex("[\\\\/:*?\"<>|]"), "_")
         .replace(Regex("\\s+"), " ")
@@ -191,6 +192,37 @@ private fun safeWordlistName(raw: String): String {
     } else {
         "${cleaned.substringBeforeLast('.', cleaned)}.txt"
     }
+}
+
+internal suspend fun MainViewModel.storeTempWordlistInManagedDirectory(
+    rootUri: Uri,
+    requestedName: String,
+    temp: File,
+): ManagedWordlist = withContext(Dispatchers.IO) {
+    if (!temp.exists() || temp.length() == 0L) {
+        throw IOException("Generated or downloaded wordlist is empty.")
+    }
+    val directory = ensureChildDirectory(rootUri, "Wordlists")
+        ?: throw IOException("Could not open or create NRSuite/Wordlists.")
+    val targetName = uniqueWordlistName(directory, safeWordlistName(requestedName))
+    val target = directory.createFile("text/plain", targetName)
+        ?: throw IOException("Could not create $targetName in NRSuite/Wordlists.")
+    try {
+        val output = app.contentResolver.openOutputStream(target.uri, "wt")
+            ?: throw IOException("Could not write $targetName.")
+        temp.inputStream().use { source ->
+            output.use { sink -> source.copyTo(sink, 256 * 1024) }
+        }
+    } catch (error: Throwable) {
+        runCatching { target.delete() }
+        throw error
+    }
+    ManagedWordlist(
+        name = target.name ?: targetName,
+        uri = target.uri.toString(),
+        sizeBytes = target.length(),
+        lastModified = target.lastModified(),
+    )
 }
 
 private fun MainViewModel.validatePlainTextWordlist(uri: Uri) {

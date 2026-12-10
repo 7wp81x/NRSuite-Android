@@ -61,8 +61,11 @@ import java.util.Locale
 internal fun WordlistGeneratorScreen(
     state: WordlistGeneratorUiState,
     nativeAvailable: Boolean,
-    onGenerate: (WordlistGeneratorOptions) -> Unit,
+    managedDestinationAvailable: Boolean,
+    onGenerate: (WordlistGeneratorOptions, String) -> Unit,
     onCancel: () -> Unit,
+    onUseInCracker: () -> Unit,
+    onOpenWordlistManager: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val clipboard = LocalClipboardManager.current
@@ -71,15 +74,22 @@ internal fun WordlistGeneratorScreen(
     var minLengthText by rememberSaveable { mutableStateOf("8") }
     var maxLengthText by rememberSaveable { mutableStateOf("20") }
     var maxCandidatesText by rememberSaveable { mutableStateOf("1000000") }
+    var outputFileName by rememberSaveable { mutableStateOf("nrsuite-wordlist.txt") }
     var caseVariants by rememberSaveable { mutableStateOf(false) }
     var leetVariants by rememberSaveable { mutableStateOf(false) }
     var includeSuffixes by rememberSaveable { mutableStateOf(true) }
+    var suffixesText by rememberSaveable {
+        mutableStateOf(WordlistGeneratorOptions.DEFAULT_SUFFIXES.joinToString(", "))
+    }
     var alphaFirst by rememberSaveable { mutableStateOf(true) }
     var deduplicate by rememberSaveable { mutableStateOf(true) }
     var confirmLargeOutput by remember { mutableStateOf(false) }
 
     val tokens = remember(tokensText) {
         tokensText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+    }
+    val suffixes = remember(suffixesText) {
+        suffixesText.split(Regex("[,;\n]")).map { it.trim() }.filter { it.isNotEmpty() }
     }
     val options = WordlistGeneratorOptions(
         tokens = tokens,
@@ -89,6 +99,7 @@ internal fun WordlistGeneratorScreen(
         caseVariants = caseVariants,
         leetVariants = leetVariants,
         includeSuffixes = includeSuffixes,
+        suffixes = suffixes,
         alphaFirst = alphaFirst,
         deduplicate = deduplicate,
         maxCandidates = maxCandidatesText.toIntOrNull() ?: 0,
@@ -133,6 +144,7 @@ internal fun WordlistGeneratorScreen(
                             caseVariants = false
                             leetVariants = false
                             includeSuffixes = true
+                            suffixesText = WordlistGeneratorOptions.DEFAULT_SUFFIXES.joinToString(", ")
                             alphaFirst = true
                             deduplicate = true
                         },
@@ -206,6 +218,19 @@ internal fun WordlistGeneratorScreen(
                 GeneratorToggle("Common suffixes", includeSuffixes, !state.running) {
                     includeSuffixes = it
                 }
+                if (includeSuffixes) {
+                    OutlinedTextField(
+                        value = suffixesText,
+                        onValueChange = { suffixesText = it },
+                        enabled = !state.running,
+                        singleLine = true,
+                        label = { Text("Custom suffixes") },
+                        supportingText = {
+                            Text("Comma-separated; appended to complete token sequences.")
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 GeneratorToggle("Alpha first", alphaFirst, !state.running) { alphaFirst = it }
                 GeneratorToggle("Deduplicate", deduplicate, !state.running) { deduplicate = it }
             }
@@ -251,6 +276,23 @@ internal fun WordlistGeneratorScreen(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = NrOnSurface,
+                )
+                OutlinedTextField(
+                    value = outputFileName,
+                    onValueChange = { outputFileName = it },
+                    enabled = !state.running,
+                    singleLine = true,
+                    label = { Text("Output filename") },
+                    supportingText = {
+                        Text(
+                            if (managedDestinationAvailable) {
+                                "Saved directly to NRSuite/Wordlists."
+                            } else {
+                                "NRSuite root not configured; a file picker will be used."
+                            },
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = maxCandidatesText,
@@ -313,7 +355,7 @@ internal fun WordlistGeneratorScreen(
                                 if (estimate.exceedsLimit) {
                                     confirmLargeOutput = true
                                 } else {
-                                    onGenerate(options)
+                                    onGenerate(options, outputFileName)
                                 }
                             },
                             enabled = nativeAvailable && validationError == null,
@@ -370,6 +412,16 @@ internal fun WordlistGeneratorScreen(
                         }
                     }
                 }
+                if (state.completed && state.managedOutput && state.outputUri != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(onClick = onUseInCracker) {
+                            Text("Use in WPA Cracker")
+                        }
+                        TextButton(onClick = onOpenWordlistManager) {
+                            Text("Open Wordlist Manager")
+                        }
+                    }
+                }
             }
         }
 
@@ -390,7 +442,7 @@ internal fun WordlistGeneratorScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmLargeOutput = false
-                    onGenerate(options)
+                    onGenerate(options, outputFileName)
                 }) {
                     Text("Continue")
                 }
@@ -453,9 +505,10 @@ private fun buildGeneratorExamples(options: WordlistGeneratorOptions): List<Stri
         examples += (listOf(leet) + tokens.drop(1)).joinToString(options.separator)
     }
     val first = examples.firstOrNull().orEmpty()
-    if (options.includeSuffixes && first.length < options.minLength) {
-        examples += "${first}123"
-        examples += "${first}2026"
+    if (options.includeSuffixes && first.isNotEmpty()) {
+        options.suffixes.take(2).forEach { suffix ->
+            examples += "$first$suffix"
+        }
     }
     return examples.take(5).toList()
 }

@@ -662,6 +662,10 @@ internal fun MainViewModel.verifyEvilTwinPasswordsImpl(forceReevaluate: Boolean 
             }
         }
     }
+    updateActiveRemoteEvilTwinCandidateStatuses(
+        statusByPassword = statusByPassword,
+        handshakeComplete = handshake.isComplete,
+    )
 
     val correct = correctResults.firstOrNull() ?: return
     val shouldStop = synchronized(credentialLock) {

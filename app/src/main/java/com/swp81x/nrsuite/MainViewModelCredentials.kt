@@ -11,6 +11,7 @@ import com.swp81x.nrsuite.core.credentials.hideDuplicateCredentialSessions
 import com.swp81x.nrsuite.core.handshake.CapturedHandshakeEntry
 import com.swp81x.nrsuite.core.history.HistoryLevel
 import com.swp81x.nrsuite.core.log.LogLevel
+import com.swp81x.nrsuite.core.wordlist.NativeWordlistCounter
 import com.swp81x.nrsuite.core.pcap.PcapReader
 import com.swp81x.nrsuite.core.wpa.CrackerSessionSnapshot
 import com.swp81x.nrsuite.core.wpa.CrackerSessionStatus
@@ -773,6 +774,7 @@ internal fun MainViewModel.setCrackerWordlistImpl(uri: Uri, name: String?) {
     _crackerTested.value = 0
     _crackerSpeed.value = 0.0
     _crackerRecentSpeed.value = 0.0
+    _crackerWordlistCandidateCount.value = null
     _crackerResult.value = null
     _crackerProgressFraction.value = 0f
     _crackerProgressKnown.value = false
@@ -795,6 +797,7 @@ private fun MainViewModel.resetCrackerProgressState() {
     _crackerTested.value = 0L
     _crackerSpeed.value = 0.0
     _crackerRecentSpeed.value = 0.0
+    _crackerWordlistCandidateCount.value = null
     _crackerProgressFraction.value = 0f
     _crackerProgressKnown.value = false
     _crackerEtaSeconds.value = null
@@ -878,6 +881,7 @@ internal fun MainViewModel.startCrackerImpl() {
     _crackerResult.value = null
     _crackerSpeed.value = 0.0
     _crackerRecentSpeed.value = 0.0
+    _crackerWordlistCandidateCount.value = null
     _crackerTested.value = 0
     _crackerSelectedTargetCount.value = selected.size
     _crackerCurrentTargetIndex.value = 0
@@ -894,6 +898,9 @@ internal fun MainViewModel.startCrackerImpl() {
         var lastNotificationAt = 0L
         var lastCheckpointAt = 0L
         try {
+            _crackerStatus.value = "Counting wordlist candidates..."
+            _crackerWordlistCandidateCount.value =
+                countCrackerWordlistCandidates(wordlist.uri)
             selected.forEachIndexed { index, initialTarget ->
                 if (job?.isActive != true || crackerStopRequested) return@forEachIndexed
                 _crackerCurrentTargetIndex.value = index
@@ -1077,6 +1084,16 @@ private fun MainViewModel.updateCrackerTarget(
         targets.map { if (it.id == id) transform(it) else it }
     }
 }
+
+private suspend fun MainViewModel.countCrackerWordlistCandidates(uri: Uri): Long? =
+    withContext(Dispatchers.IO) {
+        if (!NativeWordlistCounter.isAvailable) return@withContext null
+        runCatching {
+            app.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+                NativeWordlistCounter.countCandidates(descriptor.fd)
+            }
+        }.getOrNull()
+    }
 
 private suspend fun MainViewModel.openCrackerWordlist(uri: Uri): CrackerWordlistStream =
     withContext(Dispatchers.IO) {

@@ -13,8 +13,36 @@ import java.util.ArrayDeque
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
+internal const val CRACKER_HANDSHAKE_AUTO_SCAN_INTERVAL_MS = 60_000L
+
+internal fun shouldAutoScanCrackerHandshakes(
+    nowMs: Long,
+    lastScanAtMs: Long,
+    crackerRunning: Boolean,
+    scanRunning: Boolean,
+    intervalMs: Long = CRACKER_HANDSHAKE_AUTO_SCAN_INTERVAL_MS,
+): Boolean {
+    if (crackerRunning || scanRunning) return false
+    if (lastScanAtMs <= 0L) return true
+    return nowMs - lastScanAtMs >= intervalMs
+}
+
+internal fun MainViewModel.scanCrackerHandshakesIfStaleImpl() {
+    if (!shouldAutoScanCrackerHandshakes(
+            nowMs = System.currentTimeMillis(),
+            lastScanAtMs = lastCrackerHandshakeScanAtMs,
+            crackerRunning = _crackerRunning.value,
+            scanRunning = _crackerHandshakeScanRunning.value,
+        )
+    ) {
+        return
+    }
+    scanCrackerHandshakesImpl()
+}
+
 internal fun MainViewModel.scanCrackerHandshakesImpl() {
     if (_crackerRunning.value || _crackerHandshakeScanRunning.value) return
+    lastCrackerHandshakeScanAtMs = System.currentTimeMillis()
     _crackerHandshakeScanRunning.value = true
     _crackerHandshakeScanMessage.value = null
 

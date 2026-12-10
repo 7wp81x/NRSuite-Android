@@ -13,7 +13,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
-import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.StatusAmber
 
 /**
@@ -24,6 +23,7 @@ import com.swp81x.nrsuite.ui.theme.StatusAmber
 fun PortalDnsHijackToggle(
     enabled: Boolean,
     onEnabledChange: (Boolean) -> Unit,
+    controlEnabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -39,19 +39,18 @@ fun PortalDnsHijackToggle(
                 style = MaterialTheme.typography.bodyMedium,
                 color = NrOnSurface,
             )
-            Text(
-                text = if (enabled) {
-                    "Plaintext external DNS is redirected to 192.168.4.1."
-                } else {
-                    "Disabled for this app run. DHCP DNS, wildcard DNS, and forced routes still work."
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = if (enabled) NrOnSurfaceVariant else StatusAmber,
-            )
+            if (!enabled) {
+                Text(
+                    text = "DHCP, wildcard DNS, and forced routes remain active.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StatusAmber,
+                )
+            }
         }
         Switch(
             checked = enabled,
             onCheckedChange = onEnabledChange,
+            enabled = controlEnabled,
         )
     }
 }

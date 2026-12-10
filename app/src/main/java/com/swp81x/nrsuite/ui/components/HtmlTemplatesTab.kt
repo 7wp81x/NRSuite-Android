@@ -1,20 +1,24 @@
 package com.swp81x.nrsuite.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -34,10 +38,12 @@ import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.core.portal.HtmlTemplate
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
-import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrSurface
 import com.swp81x.nrsuite.ui.theme.StatusGreen
 import com.swp81x.nrsuite.ui.theme.StatusRed
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun HtmlTemplatesTab(
@@ -46,6 +52,7 @@ fun HtmlTemplatesTab(
     messageIsError: Boolean,
     enabled: Boolean,
     selectedName: String?,
+    onRefresh: () -> Unit,
     onImport: () -> Unit,
     onUse: (HtmlTemplate) -> Unit,
     onRename: (HtmlTemplate, String) -> Unit,
@@ -57,7 +64,7 @@ fun HtmlTemplatesTab(
     var deleteTarget by remember { mutableStateOf<HtmlTemplate?>(null) }
 
     Column(
-        modifier = modifier.fillMaxSize().padding(12.dp),
+        modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Card(
@@ -75,10 +82,13 @@ fun HtmlTemplatesTab(
                             color = NrOnSurface,
                         )
                         Text(
-                            text = "${templates.size} saved · 24 KB limit · duplicate content is rejected",
+                            text = "NRSuite/Portals · ${templates.size} saved · 24 KB limit",
                             style = MaterialTheme.typography.bodySmall,
                             color = NrOnSurfaceVariant,
                         )
+                    }
+                    TextButton(onClick = onRefresh) {
+                        Text("Refresh")
                     }
                     OutlinedButton(onClick = onImport, enabled = enabled) {
                         Text("Import")
@@ -108,7 +118,7 @@ fun HtmlTemplatesTab(
                         color = NrOnSurface,
                     )
                     Text(
-                        text = "Import an HTML file to reuse it for Captive Portal and Evil Twin.",
+                        text = "Import an HTML file into NRSuite/Portals, or add one there and tap Refresh.",
                         style = MaterialTheme.typography.bodySmall,
                         color = NrOnSurfaceVariant,
                     )
@@ -120,52 +130,77 @@ fun HtmlTemplatesTab(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 items(templates, key = { it.id }) { template ->
+                    var menuExpanded by remember(template.id) { mutableStateOf(false) }
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = NrSurface),
                         shape = RoundedCornerShape(10.dp),
                     ) {
-                        Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        text = template.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = NrOnSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = "${template.sizeBytes} bytes · SHA-256 ${template.sha256.take(12)}…",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                        color = NrOnSurfaceVariant,
-                                        maxLines = 1,
-                                    )
-                                    if (template.name == selectedName) {
-                                        Text(
-                                            text = "Selected",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = StatusGreen,
-                                        )
-                                    }
-                                }
-                                TextButton(onClick = { onUse(template) }, enabled = enabled) {
-                                    Text("Use")
-                                }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = template.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = NrOnSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${formatTemplateSize(template.sizeBytes)} · " +
+                                        formatTemplateDate(template.updatedAt),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                    ),
+                                    color = NrOnSurfaceVariant,
+                                    maxLines = 1,
+                                )
                             }
-                            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                                TextButton(
-                                    onClick = {
-                                        renameTarget = template
-                                        renameText = template.name
-                                    },
-                                    enabled = enabled,
-                                ) {
-                                    Text("Rename")
+                            if (template.name == selectedName) {
+                                NetworkStatusBadge(text = "Selected", color = StatusGreen)
+                            }
+                            Box {
+                                IconButton(onClick = { menuExpanded = true }) {
+                                    Icon(
+                                        imageVector = Icons.Default.MoreVert,
+                                        contentDescription = "Template actions",
+                                        tint = NrOnSurfaceVariant,
+                                    )
                                 }
-                                TextButton(onClick = { deleteTarget = template }, enabled = enabled) {
-                                    Text("Delete")
+                                DropdownMenu(
+                                    expanded = menuExpanded,
+                                    onDismissRequest = { menuExpanded = false },
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Use template") },
+                                        enabled = enabled,
+                                        onClick = {
+                                            menuExpanded = false
+                                            onUse(template)
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Rename") },
+                                        enabled = enabled,
+                                        onClick = {
+                                            menuExpanded = false
+                                            renameTarget = template
+                                            renameText = template.name
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Delete", color = StatusRed) },
+                                        enabled = enabled,
+                                        onClick = {
+                                            menuExpanded = false
+                                            deleteTarget = template
+                                        },
+                                    )
                                 }
                             }
                         }
@@ -228,4 +263,15 @@ fun HtmlTemplatesTab(
             },
         )
     }
+}
+
+private fun formatTemplateSize(bytes: Long): String = when {
+    bytes >= 1_048_576L -> String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
+    bytes >= 1_024L -> String.format(Locale.US, "%.1f KB", bytes / 1_024.0)
+    else -> "$bytes B"
+}
+
+private fun formatTemplateDate(timestamp: Long): String {
+    if (timestamp <= 0L) return "unknown date"
+    return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(timestamp))
 }

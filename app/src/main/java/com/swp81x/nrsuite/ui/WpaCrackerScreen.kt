@@ -104,6 +104,7 @@ fun WpaCrackerScreen(
     tested: Long,
     speed: Double,
     recentSpeed: Double,
+    wordlistCandidateCount: Long?,
     result: String?,
     status: String,
     currentTargetIndex: Int,
@@ -125,7 +126,6 @@ fun WpaCrackerScreen(
     handshakeScanMessage: String?,
     onSourceSelected: (CrackerSourceType) -> Unit,
     onSelectSession: (CredentialSession?) -> Unit,
-    onDeleteCredentialSession: (String) -> Unit,
     onSelectCapturedHandshake: (CapturedHandshakeEntry) -> Unit,
     onChooseCustomPcap: () -> Unit,
     onChoose22000: () -> Unit,
@@ -171,7 +171,6 @@ fun WpaCrackerScreen(
     var crackedHandshakeTarget by remember { mutableStateOf<CapturedHandshakeEntry?>(null) }
     var benchmarkTab by rememberSaveable { mutableStateOf(false) }
     var crackedCredentialSession by remember { mutableStateOf<CredentialSession?>(null) }
-    var deleteCredentialSession by remember { mutableStateOf<CredentialSession?>(null) }
     val resumableSessions = savedSessions.filter {
         it.status != CrackerSessionStatus.COMPLETED
     }
@@ -271,7 +270,6 @@ fun WpaCrackerScreen(
                                                 onSelectSession(session)
                                             }
                                         },
-                                        onDelete = { deleteCredentialSession = session },
                                     )
                                 }
                             }
@@ -632,13 +630,14 @@ fun WpaCrackerScreen(
                     }
                     if (running || tested > 0L) {
                         Text(
-                            text = buildString {
-                                append("$tested tested · now ${"%.1f".format(recentSpeed)}/s")
-                                append(" · avg ${"%.1f".format(speed)}/s")
-                                if (running && !paused && etaSeconds != null) {
-                                    append(" · ETA ${formatEta(etaSeconds)}")
-                                }
-                            },
+                            text = buildCrackerProgressText(
+                                tested = tested,
+                                wordlistCandidateCount = wordlistCandidateCount,
+                                recentSpeed = recentSpeed,
+                                averageSpeed = speed,
+                                etaSeconds = etaSeconds,
+                                showEta = running && !paused,
+                            ),
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             color = NrOnSurfaceVariant,
                         )
@@ -785,33 +784,6 @@ fun WpaCrackerScreen(
             },
             dismissButton = {
                 TextButton(onClick = { crackedCredentialSession = null }) {
-                    Text("Cancel")
-                }
-            },
-        )
-    }
-
-    deleteCredentialSession?.let { session ->
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { deleteCredentialSession = null },
-            title = { Text("Delete credential session?") },
-            text = {
-                Text(
-                    "Delete the saved ${session.ssid.ifBlank { "credential" }} session? " +
-                        "Its local PCAP file will be deleted too.",
-                    color = NrOnSurfaceVariant,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    onDeleteCredentialSession(session.id)
-                    deleteCredentialSession = null
-                }) {
-                    Text("Delete")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteCredentialSession = null }) {
                     Text("Cancel")
                 }
             },
@@ -1046,6 +1018,28 @@ private fun isCapturedHandshakeCracked(
     }
 }
 
+internal fun buildCrackerProgressText(
+    tested: Long,
+    wordlistCandidateCount: Long?,
+    recentSpeed: Double,
+    averageSpeed: Double,
+    etaSeconds: Long?,
+    showEta: Boolean,
+): String = buildString {
+    if (wordlistCandidateCount != null && wordlistCandidateCount > 0L) {
+        append("$tested/$wordlistCandidateCount")
+    } else {
+        append("$tested tested")
+    }
+    append(" - ${formatCompactCandidateRate(recentSpeed)}")
+    if (wordlistCandidateCount == null) {
+        append(" - avg ${formatCompactCandidateRate(averageSpeed)}")
+    }
+    if (showEta && etaSeconds != null) {
+        append(" - ETA ${formatEta(etaSeconds)}")
+    }
+}
+
 private fun formatEta(seconds: Long): String = when {
     seconds <= 0L -> "<1s"
     seconds < 60L -> "${seconds}s"
@@ -1059,6 +1053,12 @@ private fun formatCandidateRate(rate: Double): String = when {
     else -> String.format(Locale.US, "%.0f/s", rate)
 }
 
+private fun formatCompactCandidateRate(rate: Double): String = when {
+    rate >= 1_000_000.0 -> String.format(Locale.US, "%.2fM/s", rate / 1_000_000.0)
+    rate >= 10_000.0 -> String.format(Locale.US, "%.1fk/s", rate / 1_000.0)
+    else -> String.format(Locale.US, "%.0f/s", rate)
+}
+
 @Composable
 private fun SourceSessionRow(
     session: CredentialSession,
@@ -1066,7 +1066,6 @@ private fun SourceSessionRow(
     selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
-    onDelete: () -> Unit,
 ) {
     Card(
         modifier = Modifier
@@ -1095,13 +1094,6 @@ private fun SourceSessionRow(
                     text = if (alreadyCracked) "Cracked" else "No result",
                     color = if (alreadyCracked) StatusGreen else StatusNeutral,
                 )
-                IconButton(onClick = onDelete, enabled = enabled) {
-                    Icon(
-                        Icons.Default.Delete,
-                        contentDescription = "Delete credential session",
-                        tint = NrOnSurfaceVariant,
-                    )
-                }
             }
             Text(
                 text = session.pcapPath?.substringAfterLast('/') ?: "no PCAP",

@@ -46,6 +46,8 @@ import com.swp81x.nrsuite.core.credentials.CredentialSession
 import com.swp81x.nrsuite.core.credentials.CredentialSource
 import com.swp81x.nrsuite.core.credentials.CredentialStatus
 import com.swp81x.nrsuite.core.credentials.CredentialStore
+import com.swp81x.nrsuite.core.credentials.RemoteEvilTwinSession
+import com.swp81x.nrsuite.core.credentials.RemoteEvilTwinSessionStore
 import com.swp81x.nrsuite.core.eapol.EapolHandshake
 import com.swp81x.nrsuite.core.flasher.Esp32Flasher
 import com.swp81x.nrsuite.core.handshake.AutoHandshakeConfig
@@ -129,6 +131,7 @@ import com.swp81x.nrsuite.core.wifi.PcapSsidParser
 import com.swp81x.nrsuite.core.wpa.CrackerSessionSnapshot
 import com.swp81x.nrsuite.core.wpa.CrackerSessionStatus
 import com.swp81x.nrsuite.core.wordlist.NativeWordlistGenerator
+import com.swp81x.nrsuite.core.wordlist.WordlistDownloadMetadataStore
 import com.swp81x.nrsuite.core.wordlist.WordlistGeneratorOptions
 import com.swp81x.nrsuite.core.wpa.CrackerSessionStore
 import com.swp81x.nrsuite.core.wpa.NativeWpaCracker
@@ -1148,14 +1151,22 @@ class MainViewModel(internal val app: Application) {
 
     internal val credentialStore = CredentialStore(File(app.filesDir, "Credentials"))
     internal val wpsPinStore = WpsPinStore(File(app.filesDir, "Credentials"))
-    internal val htmlTemplateStore = com.swp81x.nrsuite.core.portal.HtmlTemplateStore(
-        app,
-        File(app.filesDir, "PortalTemplates"),
-    )
+    internal val htmlTemplateStore = com.swp81x.nrsuite.core.portal.HtmlTemplateStore(app)
     internal val _credentialSessions = MutableStateFlow<List<CredentialSession>>(emptyList())
     val credentialSessions: StateFlow<List<CredentialSession>> = _credentialSessions.asStateFlow()
     internal val credentialLock = Any()
     internal var activeCredentialSession: CredentialSession? = null
+    internal val remoteEvilTwinSessionStore =
+        RemoteEvilTwinSessionStore(File(app.filesDir, "RemoteEvilTwinSessions"))
+    internal val _remoteEvilTwinSessions =
+        MutableStateFlow<List<RemoteEvilTwinSession>>(emptyList())
+    val remoteEvilTwinSessions: StateFlow<List<RemoteEvilTwinSession>> =
+        _remoteEvilTwinSessions.asStateFlow()
+    internal val _remoteEvilTwinSessionUiState =
+        MutableStateFlow(RemoteEvilTwinSessionUiState())
+    val remoteEvilTwinSessionUiState: StateFlow<RemoteEvilTwinSessionUiState> =
+        _remoteEvilTwinSessionUiState.asStateFlow()
+    internal var activeRemoteEvilTwinSession: RemoteEvilTwinSession? = null
     internal var evilTwinAutoStopIssued = false
     internal var activePortalTargetBssid: String = ""
 
@@ -1204,6 +1215,9 @@ class MainViewModel(internal val app: Application) {
     val crackerSpeed: StateFlow<Double> = _crackerSpeed.asStateFlow()
     internal val _crackerRecentSpeed = MutableStateFlow(0.0)
     val crackerRecentSpeed: StateFlow<Double> = _crackerRecentSpeed.asStateFlow()
+    internal val _crackerWordlistCandidateCount = MutableStateFlow<Long?>(null)
+    val crackerWordlistCandidateCount: StateFlow<Long?> =
+        _crackerWordlistCandidateCount.asStateFlow()
 
     internal val _crackerResult = MutableStateFlow<String?>(null)
     val crackerResult: StateFlow<String?> = _crackerResult.asStateFlow()
@@ -1263,6 +1277,7 @@ class MainViewModel(internal val app: Application) {
     internal val _crackerHandshakeScanMessage = MutableStateFlow<String?>(null)
     val crackerHandshakeScanMessage: StateFlow<String?> =
         _crackerHandshakeScanMessage.asStateFlow()
+    internal var lastCrackerHandshakeScanAtMs: Long = 0L
 
     internal val _wordlistLibraryState = MutableStateFlow(WordlistLibraryUiState())
     val wordlistLibraryState: StateFlow<WordlistLibraryUiState> =
@@ -1275,6 +1290,12 @@ class MainViewModel(internal val app: Application) {
     val wordlistGeneratorState: StateFlow<WordlistGeneratorUiState> =
         _wordlistGeneratorState.asStateFlow()
     internal var wordlistGeneratorJob: Job? = null
+    internal val _wordlistDownloadState = MutableStateFlow(WordlistDownloadUiState())
+    val wordlistDownloadState: StateFlow<WordlistDownloadUiState> =
+        _wordlistDownloadState.asStateFlow()
+    internal var wordlistDownloadJob: Job? = null
+    internal val wordlistDownloadMetadataStore =
+        WordlistDownloadMetadataStore(File(app.filesDir, "Wordlists"))
 
     internal val _crackerSessions = MutableStateFlow<List<CrackerSessionSnapshot>>(emptyList())
     val crackerSessions: StateFlow<List<CrackerSessionSnapshot>> = _crackerSessions.asStateFlow()
@@ -1933,6 +1954,7 @@ class MainViewModel(internal val app: Application) {
         _exportDirectoryName.value = displayNameForTreeUri(uri)
         appendLog("Capture export folder: ${_exportDirectoryName.value}")
         ensureRootStructure(uri)
+        refreshHtmlTemplatesImpl()
         refreshIrDatabasePresenceImpl()
     }
 
@@ -1954,6 +1976,7 @@ class MainViewModel(internal val app: Application) {
         _exportDirectory.value = uri
         _exportDirectoryName.value = displayNameForTreeUri(uri!!)
         ensureRootStructure(uri)
+        refreshHtmlTemplatesImpl()
     }
 
     /**
@@ -2482,6 +2505,8 @@ class MainViewModel(internal val app: Application) {
 
     fun loadHtmlTemplates() = this.loadHtmlTemplatesImpl()
 
+    fun refreshHtmlTemplates() = this.refreshHtmlTemplatesImpl()
+
     fun renameHtmlTemplate(id: String, name: String) = this.renameHtmlTemplateImpl(id, name)
 
     fun deleteHtmlTemplate(id: String) = this.deleteHtmlTemplateImpl(id)
@@ -2547,6 +2572,10 @@ class MainViewModel(internal val app: Application) {
     }
 
     internal fun finishActiveCredentialSession() {
+        if (activeRemoteEvilTwinSession != null) {
+            finishRemoteEvilTwinSessionImpl()
+            return
+        }
         synchronized(credentialLock) {
             finishActiveCredentialSessionLocked()
         }
@@ -2664,13 +2693,26 @@ class MainViewModel(internal val app: Application) {
 
     fun scanCrackerHandshakes() = this.scanCrackerHandshakesImpl()
 
+    fun scanCrackerHandshakesIfStale() = this.scanCrackerHandshakesIfStaleImpl()
+
     fun startWordlistGeneration(
         options: WordlistGeneratorOptions,
         outputUri: Uri,
         outputName: String,
     ) = this.startWordlistGenerationImpl(options, outputUri, outputName)
 
+    fun startManagedWordlistGeneration(
+        options: WordlistGeneratorOptions,
+        outputName: String,
+    ) = this.startManagedWordlistGenerationImpl(options, outputName)
+
     fun cancelWordlistGeneration() = this.cancelWordlistGenerationImpl()
+
+    fun loadWordlistDownloadState() = this.loadWordlistDownloadStateImpl()
+
+    fun downloadWordlistSource(sourceId: String) = this.downloadWordlistSourceImpl(sourceId)
+
+    fun cancelWordlistDownload() = this.cancelWordlistDownloadImpl()
 
     fun refreshManagedWordlists() = this.refreshManagedWordlistsImpl()
 
@@ -3857,6 +3899,7 @@ internal fun MainViewModel.handleCaptiveDataEventImpl(event: JSONObject) {
                 ?.takeIf { it.source == CredentialSource.EVIL_TWIN }
                 ?.let { it.copy(credentials = it.credentials + credential) }
         }
+        recordRemoteEvilTwinCredentialCandidate(credential)
         _portalCredentials.update { (it + credential).takeLast(100) }
         appendLog("Evil Twin credential captured (${details.size} field(s)).")
         NrSuiteNotifications.notifyCredential(

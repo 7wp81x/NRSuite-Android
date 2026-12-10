@@ -74,4 +74,50 @@ class WordlistGeneratorTest {
         )
         assertTrue(transformed.upperBound > plain.upperBound)
     }
+
+    @Test
+    fun `supports sixteen tokens and validates custom suffixes`() {
+        val sixteen = (1..WordlistGeneratorOptions.MAX_TOKENS).map { "token$it" }
+        assertNull(
+            WordlistGeneratorOptions(
+                tokens = sixteen,
+                minLength = 1,
+                maxLength = WordlistGeneratorOptions.MAX_OUTPUT_LENGTH,
+                suffixes = listOf("123"),
+            ).validationError(),
+        )
+        assertNotNull(
+            WordlistGeneratorOptions(
+                tokens = listOf("family"),
+                suffixes = emptyList(),
+            ).validationError(),
+        )
+        assertNotNull(
+            WordlistGeneratorOptions(
+                tokens = listOf("family"),
+                suffixes = listOf("bad\nsuffix"),
+            ).validationError(),
+        )
+    }
+
+    @Test
+    fun `custom suffix count contributes to estimate`() {
+        val oneSuffix = estimateWordlistGeneration(
+            WordlistGeneratorOptions(
+                tokens = listOf("abcd"),
+                minLength = 1,
+                maxLength = 32,
+                suffixes = listOf("123"),
+            ),
+        ).upperBound
+        val twoSuffixes = estimateWordlistGeneration(
+            WordlistGeneratorOptions(
+                tokens = listOf("abcd"),
+                minLength = 1,
+                maxLength = 32,
+                suffixes = listOf("123", "!"),
+            ),
+        ).upperBound
+        assertTrue(twoSuffixes > oneSuffix)
+    }
 }

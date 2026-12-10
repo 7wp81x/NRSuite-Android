@@ -54,7 +54,11 @@ internal object NativeWordlistGenerator {
             maxLength = options.maxLength,
             caseVariants = options.caseVariants,
             leetVariants = options.leetVariants,
-            suffixes = options.includeSuffixes,
+            suffixes = if (options.includeSuffixes) {
+                options.suffixes.toTypedArray()
+            } else {
+                emptyArray()
+            },
             alphaFirst = options.alphaFirst,
             deduplicate = options.deduplicate,
             maxCandidates = options.maxCandidates,
@@ -103,7 +107,7 @@ internal object NativeWordlistGenerator {
         maxLength: Int,
         caseVariants: Boolean,
         leetVariants: Boolean,
-        suffixes: Boolean,
+        suffixes: Array<String>,
         alphaFirst: Boolean,
         deduplicate: Boolean,
         maxCandidates: Int,

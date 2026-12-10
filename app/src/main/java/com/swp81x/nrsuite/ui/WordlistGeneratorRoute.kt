@@ -16,10 +16,14 @@ import com.swp81x.nrsuite.core.wordlist.WordlistGeneratorOptions
 @Composable
 internal fun WordlistGeneratorRoute(
     viewModel: MainViewModel,
+    onOpenCracker: () -> Unit,
+    onOpenWordlistManager: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.wordlistGeneratorState.collectAsState()
+    val exportDirectory by viewModel.exportDirectory.collectAsState()
     var pendingOptions by remember { mutableStateOf<WordlistGeneratorOptions?>(null) }
+    var pendingFileName by remember { mutableStateOf("nrsuite-wordlist.txt") }
 
     val outputPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain"),
@@ -36,8 +40,7 @@ internal fun WordlistGeneratorRoute(
             viewModel.startWordlistGeneration(
                 options = options,
                 outputUri = uri,
-                outputName = uri.lastPathSegment?.substringAfterLast('/')
-                    ?: "nrsuite-wordlist.txt",
+                outputName = pendingFileName,
             )
         }
     }
@@ -45,11 +48,26 @@ internal fun WordlistGeneratorRoute(
     WordlistGeneratorScreen(
         state = state,
         nativeAvailable = viewModel.wordlistGeneratorNativeAvailable,
-        onGenerate = { options ->
-            pendingOptions = options
-            outputPicker.launch("nrsuite-wordlist-${System.currentTimeMillis()}.txt")
+        managedDestinationAvailable = exportDirectory != null,
+        onGenerate = { options, fileName ->
+            if (exportDirectory != null) {
+                viewModel.startManagedWordlistGeneration(options, fileName)
+            } else {
+                pendingOptions = options
+                pendingFileName = fileName
+                outputPicker.launch(fileName)
+            }
         },
         onCancel = viewModel::cancelWordlistGeneration,
+        onUseInCracker = {
+            val uri = state.outputUri?.let(Uri::parse)
+            val name = state.outputName
+            if (uri != null && name != null) {
+                viewModel.setCrackerWordlist(uri, name)
+                onOpenCracker()
+            }
+        },
+        onOpenWordlistManager = onOpenWordlistManager,
         modifier = modifier,
     )
 }

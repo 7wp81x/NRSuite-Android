@@ -55,28 +55,58 @@ internal fun MainViewModel.querySafSize(uri: Uri): Long? = runCatching {
     }
 }.getOrNull()
 
-internal fun MainViewModel.loadHtmlTemplatesImpl() {
+internal fun MainViewModel.loadHtmlTemplatesImpl() = refreshHtmlTemplatesImpl()
+
+/**
+ * Scans the shared managed template library at <NRSuite root>/Portals.
+ * All USB and Remote Captive Portal / Evil Twin screens observe the same
+ * [_htmlTemplates] state updated by this function.
+ */
+internal fun MainViewModel.refreshHtmlTemplatesImpl() {
+    val rootUri = _exportDirectory.value
+    if (rootUri == null) {
+        _htmlTemplates.value = emptyList()
+        _htmlTemplateMessage.value = "Choose the NRSuite root directory in Settings to scan NRSuite/Portals."
+        _htmlTemplateMessageIsError.value = true
+        return
+    }
     scope.launch(Dispatchers.IO) {
-        runCatching { htmlTemplateStore.load() }
-            .onSuccess { templates -> _htmlTemplates.value = templates }
+        runCatching { htmlTemplateStore.scan(rootUri) }
+            .onSuccess { templates ->
+                _htmlTemplates.value = templates
+                _htmlTemplateMessage.value = if (templates.isEmpty()) {
+                    "No HTML templates found in NRSuite/Portals."
+                } else {
+                    "${templates.size} template(s) in NRSuite/Portals."
+                }
+                _htmlTemplateMessageIsError.value = false
+            }
             .onFailure { error ->
-                _htmlTemplateMessage.value = error.message ?: error.javaClass.simpleName
+                _htmlTemplates.value = emptyList()
+                _htmlTemplateMessage.value =
+                    "HTML template scan failed: ${error.message ?: error.javaClass.simpleName}"
                 _htmlTemplateMessageIsError.value = true
             }
     }
 }
 
 internal fun MainViewModel.importHtmlTemplateImpl(uri: Uri, name: String?) {
+    val rootUri = _exportDirectory.value
+    if (rootUri == null) {
+        _htmlTemplateMessage.value = "Choose the NRSuite root directory in Settings first."
+        _htmlTemplateMessageIsError.value = true
+        return
+    }
     val displayName = name?.let { safeSafBasename(it, "HTML template.html") }
         ?: resolveSafDisplayName(uri, "HTML template.html")
     scope.launch(Dispatchers.IO) {
         try {
             val stream = app.contentResolver.openInputStream(uri)
                 ?: throw IOException("Could not open the selected HTML file.")
-            val template = htmlTemplateStore.import(displayName, stream)
-            val refreshed = htmlTemplateStore.load()
-            _htmlTemplates.value = refreshed
-            _htmlTemplateMessage.value = "Imported '${template.name}' (${template.sizeBytes} bytes)."
+            val template = htmlTemplateStore.import(rootUri, displayName, stream)
+            _htmlTemplates.value = htmlTemplateStore.scan(rootUri)
+            _htmlTemplateMessage.value =
+                "Imported '${template.name}' (${template.sizeBytes} bytes) into NRSuite/Portals."
             _htmlTemplateMessageIsError.value = false
             appendLog("HTML template imported: ${template.name} (${template.sizeBytes} bytes).")
         } catch (error: Throwable) {
@@ -91,11 +121,17 @@ internal fun MainViewModel.importHtmlTemplateImpl(uri: Uri, name: String?) {
 }
 
 internal fun MainViewModel.renameHtmlTemplateImpl(id: String, name: String) {
+    val rootUri = _exportDirectory.value
+    if (rootUri == null) {
+        _htmlTemplateMessage.value = "Choose the NRSuite root directory in Settings first."
+        _htmlTemplateMessageIsError.value = true
+        return
+    }
     scope.launch(Dispatchers.IO) {
         try {
             val previous = _htmlTemplates.value.firstOrNull { it.id == id }
             htmlTemplateStore.rename(id, name)
-            val refreshed = htmlTemplateStore.load()
+            val refreshed = htmlTemplateStore.scan(rootUri)
             _htmlTemplates.value = refreshed
             val renamed = refreshed.firstOrNull { it.id == id }
             if (previous != null && renamed != null) {
@@ -104,6 +140,9 @@ internal fun MainViewModel.renameHtmlTemplateImpl(id: String, name: String) {
                 }
                 if (_evilTwinHtmlName.value == previous.name) {
                     _evilTwinHtmlName.value = renamed.name
+                }
+                if (_remoteHtmlTemplateName.value == previous.name) {
+                    _remoteHtmlTemplateName.value = renamed.name
                 }
                 _htmlTemplateMessage.value = "Renamed '${previous.name}' to '${renamed.name}'."
                 _htmlTemplateMessageIsError.value = false
@@ -121,23 +160,34 @@ internal fun MainViewModel.renameHtmlTemplateImpl(id: String, name: String) {
 }
 
 internal fun MainViewModel.deleteHtmlTemplateImpl(id: String) {
+    val rootUri = _exportDirectory.value
+    if (rootUri == null) {
+        _htmlTemplateMessage.value = "Choose the NRSuite root directory in Settings first."
+        _htmlTemplateMessageIsError.value = true
+        return
+    }
     scope.launch(Dispatchers.IO) {
         runCatching {
             val template = _htmlTemplates.value.firstOrNull { it.id == id }
             htmlTemplateStore.delete(id)
-            val refreshed = htmlTemplateStore.load()
+            val refreshed = htmlTemplateStore.scan(rootUri)
             _htmlTemplates.value = refreshed
-            if (template != null && _portalHtmlName.value == template.name) {
+            if (template != null && _portalHtmlUri.value?.toString() == template.uri) {
                 _portalHtmlUri.value = null
                 _portalHtmlName.value = null
                 _portalHtmlSelectedSize.value = null
                 _portalHtmlComplete.value = false
             }
-            if (template != null && _evilTwinHtmlName.value == template.name) {
+            if (template != null && _evilTwinHtmlUri.value?.toString() == template.uri) {
                 _evilTwinHtmlUri.value = null
                 _evilTwinHtmlName.value = null
                 _evilTwinHtmlSelectedSize.value = null
                 _evilTwinHtmlComplete.value = false
+            }
+            if (template != null && _remoteHtmlTemplateId.value == template.id) {
+                _remoteHtmlTemplateId.value = null
+                _remoteHtmlTemplateName.value = null
+                _remoteHtmlSelectedSize.value = null
             }
             _htmlTemplateMessage.value = template?.let { "Deleted '${it.name}'." } ?: "Template deleted."
             _htmlTemplateMessageIsError.value = false

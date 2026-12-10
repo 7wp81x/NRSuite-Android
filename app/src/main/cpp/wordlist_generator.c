@@ -13,12 +13,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_TOKENS 8
+#define MAX_TOKENS 16
 #define MAX_TOKEN_LEN 128
 #define MAX_SEPARATOR_LEN 32
 #define MAX_BUILT_LEN 1024
 #define MAX_LEET_POSITIONS 8
 #define MAX_VARIANTS_PER_TOKEN 8192
+#define MAX_SUFFIXES 64
+#define MAX_SUFFIX_LEN 32
 
 #define GEN_OK 0
 #define GEN_CANCELLED 1
@@ -216,16 +218,10 @@ typedef struct {
     int alpha_first;
     int min_length;
     int max_length;
-    int include_suffixes;
+    const char **suffixes;
+    int suffix_count;
     int max_candidates;
 } generate_context;
-
-static const char *SUFFIXES[] = {
-    "", "!", "@", "#", "123", "1234", "12345", "01", "007",
-    "2020", "2021", "2022", "2023", "2024", "2025", "2026",
-    "!!", "99", "01!",
-};
-#define SUFFIX_COUNT ((int)(sizeof(SUFFIXES) / sizeof(SUFFIXES[0])))
 
 static int emit_candidate(generate_context *ctx, const char *candidate) {
     if (atomic_load_explicit(&g_cancel_requested, memory_order_relaxed)) return 0;
@@ -260,13 +256,15 @@ static int build_sequence(generate_context *ctx, const string_vec *variants,
                           const char *separator, char *built, int built_length) {
     if (atomic_load_explicit(&g_cancel_requested, memory_order_relaxed)) return 0;
     if (depth == token_count) {
-        if (built_length < ctx->min_length && ctx->include_suffixes) {
-            for (int i = 0; i < SUFFIX_COUNT; i++) {
-                char suffixed[MAX_BUILT_LEN];
-                int written = snprintf(suffixed, sizeof(suffixed), "%s%s", built, SUFFIXES[i]);
-                if (written < 0 || written >= (int)sizeof(suffixed)) continue;
-                if (!emit_candidate(ctx, suffixed)) return 0;
-            }
+        // The unsuffixed complete sequence is emitted by the parent depth when
+        // it meets min_length. Emit suffix variants for every complete sequence
+        // here, including bases that are already long enough; suffixes must not
+        // be limited to padding short candidates.
+        for (int i = 0; i < ctx->suffix_count; i++) {
+            char suffixed[MAX_BUILT_LEN];
+            int written = snprintf(suffixed, sizeof(suffixed), "%s%s", built, ctx->suffixes[i]);
+            if (written < 0 || written >= (int)sizeof(suffixed)) continue;
+            if (!emit_candidate(ctx, suffixed)) return 0;
         }
         return 1;
     }
@@ -333,7 +331,7 @@ Java_com_swp81x_nrsuite_core_wordlist_NativeWordlistGenerator_generateNative(
         jint j_max_length,
         jboolean j_case_variants,
         jboolean j_leet_variants,
-        jboolean j_suffixes,
+        jobjectArray j_suffixes,
         jboolean j_alpha_first,
         jboolean j_deduplicate,
         jint j_max_candidates,
@@ -381,9 +379,54 @@ Java_com_swp81x_nrsuite_core_wordlist_NativeWordlistGenerator_generateNative(
     strcpy(output_path, output_path_chars);
     (*env)->ReleaseStringUTFChars(env, j_output_path, output_path_chars);
 
+    int result = GEN_OK;
+    jsize suffix_count = 0;
+    char **suffix_values = NULL;
+    if (j_suffixes != NULL) {
+        suffix_count = (*env)->GetArrayLength(env, j_suffixes);
+        if (suffix_count > MAX_SUFFIXES) {
+            pthread_mutex_unlock(&g_lock);
+            return GEN_INVALID;
+        }
+    }
+    if (suffix_count > 0) {
+        suffix_values = (char **)calloc((size_t)suffix_count, sizeof(char *));
+        if (suffix_values == NULL) {
+            pthread_mutex_unlock(&g_lock);
+            return GEN_MEMORY_ERROR;
+        }
+        for (jsize i = 0; i < suffix_count; i++) {
+            jstring suffix = (jstring)(*env)->GetObjectArrayElement(env, j_suffixes, i);
+            if (suffix == NULL) {
+                result = GEN_INVALID;
+                break;
+            }
+            const char *chars = (*env)->GetStringUTFChars(env, suffix, NULL);
+            if (chars == NULL) {
+                (*env)->DeleteLocalRef(env, suffix);
+                result = GEN_MEMORY_ERROR;
+                break;
+            }
+            size_t length = strlen(chars);
+            if (length < 1 || length > MAX_SUFFIX_LEN ||
+                strchr(chars, '\n') != NULL || strchr(chars, '\r') != NULL) {
+                (*env)->ReleaseStringUTFChars(env, suffix, chars);
+                (*env)->DeleteLocalRef(env, suffix);
+                result = GEN_INVALID;
+                break;
+            }
+            suffix_values[i] = strdup(chars);
+            (*env)->ReleaseStringUTFChars(env, suffix, chars);
+            (*env)->DeleteLocalRef(env, suffix);
+            if (suffix_values[i] == NULL) {
+                result = GEN_MEMORY_ERROR;
+                break;
+            }
+        }
+    }
+
     string_vec variants[MAX_TOKENS];
     memset(variants, 0, sizeof(variants));
-    int result = GEN_OK;
     for (jsize i = 0; i < token_count; i++) {
         jstring token = (jstring)(*env)->GetObjectArrayElement(env, j_tokens, i);
         if (token == NULL) {
@@ -436,7 +479,8 @@ Java_com_swp81x_nrsuite_core_wordlist_NativeWordlistGenerator_generateNative(
             .alpha_first = j_alpha_first != JNI_FALSE,
             .min_length = j_min_length,
             .max_length = j_max_length,
-            .include_suffixes = j_suffixes != JNI_FALSE,
+            .suffixes = (const char **)suffix_values,
+            .suffix_count = (int)suffix_count,
             .max_candidates = j_max_candidates,
         };
         int permutation[MAX_TOKENS] = {0};
@@ -459,6 +503,10 @@ Java_com_swp81x_nrsuite_core_wordlist_NativeWordlistGenerator_generateNative(
     }
 
     for (int i = 0; i < MAX_TOKENS; i++) vec_free(&variants[i]);
+    if (suffix_values != NULL) {
+        for (jsize i = 0; i < suffix_count; i++) free(suffix_values[i]);
+        free(suffix_values);
+    }
     pthread_mutex_unlock(&g_lock);
     return result;
 }
