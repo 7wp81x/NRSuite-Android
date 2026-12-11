@@ -202,7 +202,7 @@ val CategoryHidPurple: Color
 val CategoryStorageTeal: Color
     @Composable
     @ReadOnlyComposable
-    get() = categoryColor("Storage")
+    get() = categoryColor("Data")
 
 val CategoryFirmwareGreen: Color
     @Composable
@@ -253,10 +253,9 @@ internal fun categoryColor(category: String, isLight: Boolean): Color = if (isLi
         "WiFi Recon" -> Color(0xFF2563EB)
         "WiFi Attacks" -> Color(0xFFC2410C)
         "WiFi Defense" -> Color(0xFF15803D)
-        "Tools" -> Color(0xFF64748B)
-        "Credentials" -> Color(0xFFB45309)
+        "Utilities" -> Color(0xFF4F6B8A)
         "HID" -> Color(0xFF7C3AED)
-        "Storage" -> Color(0xFF0F766E)
+        "Data" -> Color(0xFF0F766E)
         "Firmware" -> Color(0xFF15803D)
         "BLE" -> Color(0xFF0891B2)
         "Sensors" -> Color(0xFF0284C7)
@@ -275,10 +274,9 @@ internal fun categoryColor(category: String, isLight: Boolean): Color = if (isLi
         "WiFi Recon" -> Color(0xFF60A5FA)
         "WiFi Attacks" -> Color(0xFFFB923C)
         "WiFi Defense" -> Color(0xFF22C55E)
-        "Tools" -> Color(0xFF8B949E)
-        "Credentials" -> Color(0xFFF59E0B)
+        "Utilities" -> Color(0xFF93B4D0)
         "HID" -> Color(0xFFA78BFA)
-        "Storage" -> Color(0xFF14B8A6)
+        "Data" -> Color(0xFF14B8A6)
         "Firmware" -> Color(0xFF22C55E)
         "BLE" -> Color(0xFF22D3EE)
         "Sensors" -> Color(0xFF38BDF8)

@@ -67,6 +67,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeveloperBoard
@@ -562,23 +563,15 @@ internal fun HomeScreen(
                     available = true,
                 ),
                 CategorySpec(
-                    name = "Tools",
-                    icon = Icons.Default.Search,
-                    iconTint = categoryColor("Tools"),
-                    moduleIds = listOf("mac_lookup", "bssid_geolocation"),
-                    available = true,
-                ),
-                CategorySpec(
-                    name = "Credentials",
-                    icon = Icons.Default.Key,
-                    iconTint = categoryColor("Credentials"),
+                    name = "Utilities",
+                    icon = Icons.Default.Build,
+                    iconTint = categoryColor("Utilities"),
                     moduleIds = listOf(
-                        "credential_manager",
                         "wpa_cracker",
                         "pcap22000",
-                        "pcap_manager",
                         "wordlist_generator",
-                        "wordlist_manager",
+                        "mac_lookup",
+                        "bssid_geolocation",
                     ),
                     available = true,
                 ),
@@ -590,10 +583,15 @@ internal fun HomeScreen(
                     available = true,
                 ),
                 CategorySpec(
-                    name = "Storage",
-                    icon = Icons.Default.Folder,
-                    iconTint = categoryColor("Storage"),
-                    moduleIds = listOf("storage"),
+                    name = "Data",
+                    icon = Icons.Default.Storage,
+                    iconTint = categoryColor("Data"),
+                    moduleIds = listOf(
+                        "credential_manager",
+                        "pcap_manager",
+                        "wordlist_manager",
+                        "storage",
+                    ),
                     available = true,
                 ),
                 CategorySpec(
@@ -1987,13 +1985,13 @@ private fun OuiDatabaseDashboardWarning(
     val error = status is OuiDatabaseStatus.Error
     val borderColor = when {
         error -> StatusRed
-        downloading -> categoryColor("Tools")
+        downloading -> categoryColor("Utilities")
         else -> StatusAmber
     }
     val icon = if (downloading) Icons.Default.Download else Icons.Default.WarningAmber
     val iconTint = when {
         error -> StatusRed
-        downloading -> categoryColor("Tools")
+        downloading -> categoryColor("Utilities")
         else -> StatusAmber
     }
     val title = when (status) {
