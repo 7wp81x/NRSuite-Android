@@ -3091,6 +3091,7 @@ private fun NRSuiteSettingsRoute(
     val selectedFlashTargetChip by viewModel.firmwareTargetChip.collectAsState()
     val selectedFlashTargetFirmwareVersion by
         viewModel.firmwareTargetFirmwareVersion.collectAsState()
+    val selectedFlashTargetFlashSize by viewModel.firmwareTargetFlashSize.collectAsState()
     SettingsScreen(
         connectionState = connectionState,
         exportDirectoryName = exportDirectoryName,
@@ -3106,6 +3107,7 @@ private fun NRSuiteSettingsRoute(
         selectedFlashTarget = selectedFlashTarget,
         selectedFlashTargetChip = selectedFlashTargetChip,
         selectedFlashTargetFirmwareVersion = selectedFlashTargetFirmwareVersion,
+        selectedFlashTargetFlashSize = selectedFlashTargetFlashSize,
         onChooseExportDirectory = onChooseExportDirectory,
         onChooseFirmware = onChooseFirmware,
         onClearFirmware = viewModel::clearFirmwareFlashFile,
@@ -3113,6 +3115,8 @@ private fun NRSuiteSettingsRoute(
         onRequestPermission = onRequestPermission,
         onSelectFlashTarget = viewModel::selectFirmwareTarget,
         onStartFirmwareFlash = viewModel::startFirmwareFlash,
+        onSetFirmwareCustomOffsetMode = viewModel::setFirmwareCustomOffsetMode,
+        onSetFirmwareCustomOffset = viewModel::setFirmwareCustomOffset,
         firmwareReleases = firmwareReleases,
         firmwareAssetDownload = firmwareAssetDownload,
         onDownloadFirmwareAsset = viewModel::downloadFirmwareAsset,

@@ -7,6 +7,9 @@ import com.swp81x.nrsuite.core.flasher.Esp32Flasher
 import com.swp81x.nrsuite.core.flasher.FirmwareFlashDevicePhase
 import com.swp81x.nrsuite.core.flasher.FirmwareFlashDeviceState
 import com.swp81x.nrsuite.core.flasher.UsbSerialFlasherTransport
+import com.swp81x.nrsuite.core.flasher.formatFirmwareHex
+import com.swp81x.nrsuite.core.flasher.firmwareFlashWriteOffset
+import com.swp81x.nrsuite.core.flasher.validateFirmwareFlashRange
 import com.swp81x.nrsuite.core.flasher.looksLikeTinyUsbFirmware
 import com.swp81x.nrsuite.core.flasher.recommendedEsp32ResetMode
 import com.swp81x.nrsuite.core.flasher.triggerTinyUsbBootloaderReboot
@@ -98,6 +101,20 @@ internal fun MainViewModel.clearFirmwareFlashFileImpl() {
     _firmwareFlashStatus.value = null
 }
 
+internal fun MainViewModel.setFirmwareCustomOffsetModeImpl(enabled: Boolean) {
+    _firmwareCustomOffsetMode.value = enabled
+    if (!enabled) {
+        _firmwareCustomOffset.value = null
+    }
+}
+
+internal fun MainViewModel.setFirmwareCustomOffsetImpl(offset: Long?) {
+    _firmwareCustomOffset.value = offset?.takeIf { it >= 0L }
+}
+
+private fun MainViewModel.activeCustomFlashOffset(): Long? =
+    if (_firmwareCustomOffsetMode.value) _firmwareCustomOffset.value else null
+
 internal fun MainViewModel.selectFirmwareTargetImpl(device: UsbDevice) {
     if (!usbManager.hasPermission(device)) {
         _firmwareTargetDevice.value = null
@@ -121,6 +138,7 @@ internal fun MainViewModel.selectFirmwareTargetImpl(device: UsbDevice) {
     if (targetChanged) {
         _firmwareTargetChip.value = null
         _firmwareTargetFirmwareVersion.value = null
+        _firmwareTargetFlashSize.value = null
         _firmwareAssetDownload.value =
             com.swp81x.nrsuite.core.update.FirmwareAssetDownloadState.Idle
     }
@@ -133,7 +151,8 @@ internal fun MainViewModel.selectFirmwareTargetImpl(device: UsbDevice) {
         ?: firmwareTargetChipHints[device.deviceId]
     _firmwareTargetChip.value = targetChip
     _firmwareTargetFirmwareVersion.value = targetState?.firmwareVersion
-    if (!targetChip.isNullOrBlank()) {
+    _firmwareTargetFlashSize.value = targetState?.flashSize
+    if (!_firmwareCustomOffsetMode.value && !targetChip.isNullOrBlank()) {
         val imageChip = firmwareChipFromFirmwareName(_firmwareFlashName.value)
         if (imageChip != null && !imageChip.equals(targetChip, ignoreCase = true)) {
             clearFirmwareFlashFileImpl()
@@ -163,7 +182,10 @@ internal fun MainViewModel.armManualFirmwareRecoveryImpl(targetChip: String) {
     _firmwareFlashStatus.value =
         "Manual bootloader armed. Hold BOOT, unplug/replug USB, release BOOT. " +
             "Then select the bootloader device from Target device; flashing starts automatically."
-    appendLog("Manual bootloader recovery armed for $targetChip.", tag = "flasher")
+    val offsetLabel = activeCustomFlashOffset()
+        ?.let { " at ${formatFirmwareHex(it)}" }
+        .orEmpty()
+    appendLog("Manual bootloader recovery armed for $targetChip$offsetLabel.", tag = "flasher")
 }
 
 internal fun MainViewModel.disarmManualFirmwareRecoveryImpl() {
@@ -203,6 +225,7 @@ internal fun MainViewModel.flashManualFirmwareNowImpl() {
         skipReset = true,
         eraseBeforeFlash = false,
         manualResetFallback = true,
+        customOffset = activeCustomFlashOffset(),
     )
 }
 
@@ -230,6 +253,7 @@ internal fun MainViewModel.flashManualFirmwareWithResetImpl() {
         targetChip = chip,
         skipReset = false,
         eraseBeforeFlash = false,
+        customOffset = activeCustomFlashOffset(),
     )
 }
 
@@ -280,6 +304,7 @@ internal fun MainViewModel.startFirmwareFlashImpl(
     skipReset: Boolean,
     eraseBeforeFlash: Boolean = false,
     manualResetFallback: Boolean = false,
+    customOffset: Long? = null,
 ) {
     val uri = _firmwareFlashUri.value
     if (uri == null) {
@@ -298,12 +323,31 @@ internal fun MainViewModel.startFirmwareFlashImpl(
         return
     }
 
-    val imageChip = firmwareChipFromFirmwareName(_firmwareFlashName.value)
-    if (imageChip != null && !imageChip.equals(targetChip, ignoreCase = true)) {
-        val message = "Firmware image targets $imageChip but the selected flash target is $targetChip."
-        _firmwareFlashStatus.value = "Target mismatch: $message"
-        appendLog(message, level = LogLevel.ERROR)
-        return
+    if (customOffset != null) {
+        _firmwareCustomOffsetMode.value = true
+        _firmwareCustomOffset.value = customOffset
+        val knownImageSize = _firmwareFlashSize.value
+        if (knownImageSize > 0L) {
+            val validation = validateFirmwareFlashRange(
+                offset = customOffset,
+                imageSize = knownImageSize,
+                flashSizeBytes = _firmwareTargetFlashSize.value,
+            )
+            if (!validation.isValid) {
+                val message = "Invalid custom flash offset: ${validation.error}"
+                _firmwareFlashStatus.value = message
+                appendLog(message, level = LogLevel.ERROR)
+                return
+            }
+        }
+    } else {
+        val imageChip = firmwareChipFromFirmwareName(_firmwareFlashName.value)
+        if (imageChip != null && !imageChip.equals(targetChip, ignoreCase = true)) {
+            val message = "Firmware image targets $imageChip but the selected flash target is $targetChip."
+            _firmwareFlashStatus.value = "Target mismatch: $message"
+            appendLog(message, level = LogLevel.ERROR)
+            return
+        }
     }
 
     val targetFingerprint = deviceFingerprintImpl(entry.device)
@@ -328,6 +372,25 @@ internal fun MainViewModel.startFirmwareFlashImpl(
             }
             if (bytes == null || bytes.isEmpty()) {
                 throw IOException("Could not read the selected firmware image.")
+            }
+
+            val writeOffset = firmwareFlashWriteOffset(customOffset)
+            if (customOffset != null) {
+                val validation = validateFirmwareFlashRange(
+                    offset = customOffset,
+                    imageSize = bytes.size.toLong(),
+                    flashSizeBytes = _firmwareTargetFlashSize.value,
+                )
+                if (!validation.isValid) {
+                    throw IOException("Invalid custom flash offset: ${validation.error}")
+                }
+                val range = requireNotNull(validation.range)
+                appendLog(
+                    "Custom flash range: ${formatFirmwareHex(range.startAddress)}–" +
+                        "${formatFirmwareHex(range.endAddressInclusive)} " +
+                        "(${bytes.size} bytes; NRSuite compatibility checks disabled).",
+                    tag = "flasher",
+                )
             }
 
             _firmwareFlashStatus.value = "Stopping active modules..."
@@ -428,7 +491,7 @@ internal fun MainViewModel.startFirmwareFlashImpl(
             withContext(Dispatchers.IO) {
                 flasher.flash(
                     firmware = bytes,
-                    offset = 0,
+                    offset = writeOffset.toInt(),
                     resetMode = resetMode,
                     fallbackResetMode = fallbackResetMode,
                     eraseBeforeFlash = eraseBeforeFlash,
@@ -451,10 +514,19 @@ internal fun MainViewModel.startFirmwareFlashImpl(
             _firmwareFlashDeviceState.value = _firmwareFlashDeviceState.value?.copy(
                 phase = FirmwareFlashDevicePhase.FLASHED,
             )
+            val writtenAt = formatFirmwareHex(writeOffset)
             _firmwareFlashStatus.value =
-                "Flash complete. Reconnect over USB to restore Remote Mode settings and re-pair the API key."
-            appendLog("Firmware flash complete (${bytes.size} bytes at 0x0).", level = LogLevel.SUCCESS)
-            addHistory("firmware", "Flashed ${bytes.size} bytes at 0x0", HistoryLevel.SUCCESS)
+                "Flash complete at $writtenAt. Reconnect over USB to restore Remote Mode settings " +
+                    "and re-pair the API key."
+            appendLog(
+                "Firmware flash complete (${bytes.size} bytes at $writtenAt).",
+                level = LogLevel.SUCCESS,
+            )
+            addHistory(
+                "firmware",
+                "Flashed ${bytes.size} bytes at $writtenAt",
+                HistoryLevel.SUCCESS,
+            )
             NrSuiteNotifications.notifyTaskAlert(
                 app,
                 "Firmware flash complete",

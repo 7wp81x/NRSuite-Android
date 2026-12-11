@@ -421,6 +421,21 @@ class Esp32FlasherTest {
         }
     }
 
+    @Test
+    fun `forwards custom flash offset to rom flash begin command`() {
+        val transport = FakeFlasherTransport()
+        val flasher = Esp32Flasher(transport, supportsEncryptedFlash = false)
+
+        flasher.flash(
+            firmware = ByteArray(8) { it.toByte() },
+            offset = 0x10000,
+            resetMode = Esp32Flasher.ResetMode.NONE,
+        )
+
+        val flashBegin = transport.writtenCommands().single { it.op == 0x02 }
+        assertEquals(0x10000, readIntLe(flashBegin.data, 12))
+    }
+
     private data class DecodedCommand(
         val op: Int,
         val data: ByteArray,

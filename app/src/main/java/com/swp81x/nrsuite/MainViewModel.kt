@@ -536,6 +536,16 @@ class MainViewModel(internal val app: Application) {
     val firmwareTargetFirmwareVersion: StateFlow<String?> =
         _firmwareTargetFirmwareVersion.asStateFlow()
 
+    internal val _firmwareTargetFlashSize = MutableStateFlow<Long?>(null)
+    val firmwareTargetFlashSize: StateFlow<Long?> = _firmwareTargetFlashSize.asStateFlow()
+
+    internal val _firmwareCustomOffsetMode = MutableStateFlow(false)
+    val firmwareCustomOffsetMode: StateFlow<Boolean> =
+        _firmwareCustomOffsetMode.asStateFlow()
+
+    internal val _firmwareCustomOffset = MutableStateFlow<Long?>(null)
+    val firmwareCustomOffset: StateFlow<Long?> = _firmwareCustomOffset.asStateFlow()
+
     internal val firmwareTargetChipHints = mutableMapOf<Int, String>()
 
     internal val _badUsbTargetDevice = MutableStateFlow<UsbSerialDevice?>(null)
@@ -2403,7 +2413,19 @@ class MainViewModel(internal val app: Application) {
         targetChip: String,
         skipReset: Boolean,
         eraseBeforeFlash: Boolean = false,
-    ) = this.startFirmwareFlashImpl(targetChip, skipReset, eraseBeforeFlash)
+        customOffset: Long? = null,
+    ) = this.startFirmwareFlashImpl(
+        targetChip = targetChip,
+        skipReset = skipReset,
+        eraseBeforeFlash = eraseBeforeFlash,
+        customOffset = customOffset,
+    )
+
+    fun setFirmwareCustomOffsetMode(enabled: Boolean) =
+        this.setFirmwareCustomOffsetModeImpl(enabled)
+
+    fun setFirmwareCustomOffset(offset: Long?) =
+        this.setFirmwareCustomOffsetImpl(offset)
 
     internal fun stopActiveOperations() {
         portalPcapJob?.cancel()

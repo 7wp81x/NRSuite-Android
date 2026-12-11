@@ -137,6 +137,8 @@ import com.swp81x.nrsuite.core.defense.OuiRule
 import com.swp81x.nrsuite.core.oui.OuiDatabaseStatus
 import com.swp81x.nrsuite.core.defense.OuiRuleAction
 import com.swp81x.nrsuite.core.defense.normalizeOuiPrefix
+import com.swp81x.nrsuite.core.flasher.formatFirmwareHex
+import com.swp81x.nrsuite.core.flasher.validateFirmwareCustomFlashOffset
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.core.update.AppUpdateInfo
 import com.swp81x.nrsuite.core.update.FirmwareAssetDownloadState
@@ -196,13 +198,17 @@ internal fun SettingsScreen(
     selectedFlashTarget: UsbSerialDevice?,
     selectedFlashTargetChip: String? = null,
     selectedFlashTargetFirmwareVersion: String? = null,
+    selectedFlashTargetFlashSize: Long? = null,
     onChooseExportDirectory: () -> Unit,
     onChooseFirmware: () -> Unit,
     onClearFirmware: () -> Unit,
     onRefreshDevices: () -> Unit,
     onRequestPermission: (UsbDevice) -> Unit,
     onSelectFlashTarget: (UsbDevice) -> Unit,
-    onStartFirmwareFlash: (targetChip: String, skipReset: Boolean, eraseBeforeFlash: Boolean) -> Unit,
+    onStartFirmwareFlash:
+        (targetChip: String, skipReset: Boolean, eraseBeforeFlash: Boolean, customOffset: Long?) -> Unit,
+    onSetFirmwareCustomOffsetMode: (Boolean) -> Unit = {},
+    onSetFirmwareCustomOffset: (Long?) -> Unit = {},
     firmwareManualRecovery: Boolean = false,
     onArmManualFirmwareRecovery: (targetChip: String) -> Unit = {},
     onFlashManualFirmwareNow: () -> Unit = {},
@@ -269,6 +275,8 @@ internal fun SettingsScreen(
     permissionRevision
     var manualBootloader by remember { mutableStateOf(false) }
     var advancedExpanded by remember { mutableStateOf(false) }
+    var customOffsetMode by rememberSaveable { mutableStateOf(false) }
+    var customOffsetInput by rememberSaveable { mutableStateOf("") }
     var showFlashConfirm by remember { mutableStateOf(false) }
     var selectedFirmwareReleaseTag by remember { mutableStateOf<String?>(null) }
     var selectedFirmwareAssetName by remember { mutableStateOf<String?>(null) }
@@ -329,12 +337,35 @@ internal fun SettingsScreen(
     val selectedBoardProfile = firmwareBoardProfileForTarget(selectedTargetChip)
     val selectedBoardFamily = selectedBoardProfile?.family
     val selectedImageChip = localFirmwareChip
-    val targetChipMismatch = selectedImageChip != null &&
+    val customOffsetValidation = remember(
+        customOffsetInput,
+        firmwareFlashSize,
+        selectedFlashTargetFlashSize,
+    ) {
+        validateFirmwareCustomFlashOffset(
+            input = customOffsetInput,
+            imageSize = firmwareFlashSize,
+            flashSizeBytes = selectedFlashTargetFlashSize,
+        )
+    }
+    val customOffset = if (customOffsetMode) {
+        customOffsetValidation.range?.startAddress
+    } else {
+        null
+    }
+    val customOffsetReady = !customOffsetMode || customOffsetValidation.isValid
+    LaunchedEffect(customOffsetMode, customOffset) {
+        onSetFirmwareCustomOffsetMode(customOffsetMode)
+        onSetFirmwareCustomOffset(customOffset)
+    }
+    val targetChipMismatch = !customOffsetMode &&
+        selectedImageChip != null &&
         selectedTargetChip.isNotBlank() &&
         !selectedImageChip.equals(selectedTargetChip, ignoreCase = true)
     val selectedHardwareChip = firmwareHardwareChip(selectedTargetChip)
     val reportedHardwareChip = firmwareHardwareChip(selectedFlashTargetChip)
-    val connectedChipMismatch = !selectedFlashTargetChip.isNullOrBlank() &&
+    val connectedChipMismatch = !customOffsetMode &&
+        !selectedFlashTargetChip.isNullOrBlank() &&
         selectedTargetChip.isNotBlank() &&
         !selectedHardwareChip.isNullOrBlank() &&
         !reportedHardwareChip.isNullOrBlank() &&
@@ -875,7 +906,7 @@ internal fun SettingsScreen(
 
                 Spacer(Modifier.height(12.dp))
 
-                if (!firmwareSourceRemote) {
+                if (!firmwareSourceRemote && !customOffsetMode) {
                     Text(
                         text = "Target check",
                         fontWeight = FontWeight.SemiBold,
@@ -938,6 +969,83 @@ internal fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = NrOnSurfaceVariant,
                     )
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(
+                            checked = customOffsetMode,
+                            onCheckedChange = { checked ->
+                                customOffsetMode = checked
+                                onSetFirmwareCustomOffsetMode(checked)
+                                if (!checked) onSetFirmwareCustomOffset(null)
+                            },
+                            enabled = !firmwareFlashing,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Advanced custom offset mode",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NrOnSurfaceVariant,
+                        )
+                    }
+                    if (customOffsetMode) {
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = customOffsetInput,
+                            onValueChange = { customOffsetInput = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Custom flash offset (hex)") },
+                            placeholder = { Text("0x10000") },
+                            singleLine = true,
+                            enabled = !firmwareFlashing,
+                            isError = customOffsetInput.isNotBlank() &&
+                                !customOffsetValidation.isValid,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Writes any .bin at this address. NRSuite firmware/chip " +
+                                "compatibility checks are disabled in this mode.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusAmber,
+                        )
+                        customOffsetValidation.error?.let { error ->
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = error,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StatusRed,
+                            )
+                        }
+                        customOffsetValidation.range?.let { range ->
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Start ${formatFirmwareHex(range.startAddress)} · " +
+                                    "${range.imageSize} bytes · " +
+                                    "End ${formatFirmwareHex(range.endAddressInclusive)}",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                ),
+                                color = StatusGreen,
+                            )
+                            Text(
+                                text = if (range.boundsChecked) {
+                                    "Within reported ${formatFirmwareHex(range.flashSizeBytes!!)} flash."
+                                } else {
+                                    "Target flash size is unknown; bounds are rechecked when " +
+                                        "the device reports it."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (range.boundsChecked) StatusGreen else StatusAmber,
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Destructive: writing an incorrect image or offset can " +
+                                "overwrite bootloader, partition, or application data and make " +
+                                "the target unbootable.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusRed,
+                        )
+                    }
                 }
                 if (connectedChipMismatch) {
                     Spacer(Modifier.height(6.dp))
@@ -950,12 +1058,17 @@ internal fun SettingsScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 NrPrimaryButton(
-                    text = if (firmwareFlashing) "Flashing..." else "Flash firmware",
+                    text = when {
+                        firmwareFlashing -> "Flashing..."
+                        customOffsetMode -> "Flash at custom offset"
+                        else -> "Flash firmware"
+                    },
                     onClick = { showFlashConfirm = true },
                     enabled = selectedFlashTarget != null &&
                         targetHasPermission &&
                         firmwareReadyForFlash &&
                         selectedTargetChip.isNotBlank() &&
+                        customOffsetReady &&
                         !targetChipMismatch &&
                         !connectedChipMismatch &&
                         !firmwareFlashing,
@@ -965,21 +1078,40 @@ internal fun SettingsScreen(
                         onDismissRequest = { showFlashConfirm = false },
                         title = { Text("Flash firmware?") },
                         text = {
-                            Text(
-                                "This is a full merged-image flash. It writes from offset 0x0 and " +
-                                    "will reset the firmware's NVS-backed Remote Mode Wi-Fi settings " +
-                                    "and API pairing.\n\n" +
-                                    "After reboot, reconnect over USB and re-pair the Remote API key. " +
-                                    "Do not unplug during the process.",
-                                color = NrOnSurfaceVariant,
-                            )
+                            if (customOffsetMode) {
+                                val range = customOffsetValidation.range
+                                Text(
+                                    "Write ${firmwareFileName ?: "the selected image"} at " +
+                                        "${formatFirmwareHex(range?.startAddress ?: 0L)} " +
+                                        "through ${formatFirmwareHex(range?.endAddressInclusive ?: 0L)}?\n\n" +
+                                        "NRSuite firmware/chip compatibility validation is disabled. " +
+                                        "This arbitrary-image write can overwrite critical flash " +
+                                        "regions and make the target unbootable.\n\n" +
+                                        "Do not unplug during the process.",
+                                    color = StatusAmber,
+                                )
+                            } else {
+                                Text(
+                                    "This is a full merged-image flash. It writes from offset 0x0 and " +
+                                        "will reset the firmware's NVS-backed Remote Mode Wi-Fi settings " +
+                                        "and API pairing.\n\n" +
+                                        "After reboot, reconnect over USB and re-pair the Remote API key. " +
+                                        "Do not unplug during the process.",
+                                    color = NrOnSurfaceVariant,
+                                )
+                            }
                         },
                         confirmButton = {
                             NrDangerButton(
                                 text = "Flash now",
                                 onClick = {
                                     showFlashConfirm = false
-                                    onStartFirmwareFlash(selectedTargetChip, manualBootloader, false)
+                                    onStartFirmwareFlash(
+                                        selectedTargetChip,
+                                        manualBootloader,
+                                        false,
+                                        customOffset,
+                                    )
                                 },
                                 filled = true,
                             )
@@ -1064,7 +1196,9 @@ internal fun SettingsScreen(
                         text = "Use manual bootloader",
                         onClick = { onArmManualFirmwareRecovery(selectedTargetChip) },
                         modifier = Modifier.fillMaxWidth(),
-                        enabled = selectedTargetChip.isNotBlank() && !targetChipMismatch,
+                        enabled = selectedTargetChip.isNotBlank() &&
+                            customOffsetReady &&
+                            !targetChipMismatch,
                     )
                 }
             }
