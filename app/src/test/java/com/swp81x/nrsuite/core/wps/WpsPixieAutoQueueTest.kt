@@ -22,15 +22,15 @@ class WpsPixieAutoQueueTest {
     )
 
     @Test
-    fun `rssi cap is inclusive at minus seventy five dbm`() {
-        assertTrue(isWpsPixieRssiEligible(-40))
-        assertTrue(isWpsPixieRssiEligible(-75))
-        assertFalse(isWpsPixieRssiEligible(-76))
-        assertFalse(isWpsPixieRssiEligible(-90))
+    fun `recommended rssi is inclusive at minus seventy five dbm`() {
+        assertTrue(isWpsPixieRssiRecommended(-40))
+        assertTrue(isWpsPixieRssiRecommended(-75))
+        assertFalse(isWpsPixieRssiRecommended(-76))
+        assertFalse(isWpsPixieRssiRecommended(-90))
     }
 
     @Test
-    fun `queue is snapshot filtered sorted and marks weaker targets skipped`() {
+    fun `recommended queue is snapshot filtered sorted and marks weaker targets skipped`() {
         val queue = buildWpsPixieAutoQueue(
             listOf(
                 target("AA:AA:AA:AA:AA:01", rssi = -82),
@@ -54,6 +54,23 @@ class WpsPixieAutoQueueTest {
         assertEquals(WpsPixieAutoTargetStatus.QUEUED, queue[1].status)
         assertEquals(WpsPixieAutoTargetStatus.SKIPPED, queue[2].status)
         assertTrue(queue[2].message.contains("-75 dBm"))
+    }
+
+    @Test
+    fun `include weak policy queues weak targets with warning`() {
+        val queue = buildWpsPixieAutoQueue(
+            targets = listOf(
+                target("AA:AA:AA:AA:AA:01", rssi = -82),
+                target("AA:AA:AA:AA:AA:02", rssi = -55),
+            ),
+            policy = WpsPixieAutoQueuePolicy.INCLUDE_WEAK,
+        )
+
+        assertEquals(2, queue.size)
+        assertEquals(WpsPixieAutoTargetStatus.QUEUED, queue[0].status)
+        assertEquals(WpsPixieAutoTargetStatus.QUEUED, queue[1].status)
+        assertTrue(queue[1].message.contains("weak signal"))
+        assertTrue(queue[1].message.contains("-82 dBm"))
     }
 
     @Test

@@ -1324,6 +1324,8 @@ class MainViewModel(internal val app: Application) {
     val wpsPixieLive: StateFlow<WpsPixieLiveUiState> = _wpsPixieLive.asStateFlow()
     internal var wpsPixieLiveJob: Job? = null
     internal var wpsPixieAutoAdvanceJob: Job? = null
+    internal var wpsPixieAutoTerminalFallbackJob: Job? = null
+    internal var wpsPixieAutoTargetWatchdogJob: Job? = null
     internal val _wpsLockDetector = MutableStateFlow(WpsLockDetectorUiState())
     val wpsLockDetector: StateFlow<WpsLockDetectorUiState> = _wpsLockDetector.asStateFlow()
     internal var wpsLockScanJob: Job? = null
@@ -2677,7 +2679,8 @@ class MainViewModel(internal val app: Application) {
 
     fun setWpsOnlyFilter(enabled: Boolean) = this.setWpsOnlyFilterImpl(enabled)
     fun setAutoPixieEnabled(enabled: Boolean) = this.setAutoPixieEnabledImpl(enabled)
-    fun startAutoPixie() = this.startAutoPixieImpl()
+    fun startAutoPixie(includeWeakTargets: Boolean = false) =
+        this.startAutoPixieImpl(includeWeakTargets)
     fun setWpsCandidatePin(value: String) = this.setWpsCandidatePinImpl(value)
     fun useGeneratedWpsPin() = this.useGeneratedWpsPinImpl()
 

@@ -73,6 +73,17 @@ Baseline commit before this batch:
   password into Credential Manager.
 - See `docs/REMOTE-EVIL-TWIN-SESSIONS.md`.
 
+### WPS Pixie Auto Queue reliability and RSSI policy
+- Replaced the -75 dBm hard cap with a recommended signal threshold.
+- Manual weak-target attempts now require an explicit `Try anyway` confirmation.
+- Auto Pixie confirmation now offers `Recommended only`, `Try all`, or Cancel.
+- Added `INCLUDE_WEAK` queue policy with per-target weak-signal warnings.
+- Fixed stuck queue paths:
+  - blank PSK result now marks the target failed and advances;
+  - terminal progress without a result schedules a fallback advance;
+  - added a 120-second per-target watchdog.
+- Added queue-policy tests and documentation in `docs/WPS-PIXIE-AUTO-QUEUE.md`.
+
 ### Post-validation UI and cleanup fixes
 
 - Remote Evil Twin session actions were reorganized to prevent clipping:

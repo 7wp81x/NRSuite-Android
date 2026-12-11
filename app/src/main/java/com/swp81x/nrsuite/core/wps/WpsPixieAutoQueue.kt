@@ -2,8 +2,13 @@ package com.swp81x.nrsuite.core.wps
 
 import com.swp81x.nrsuite.core.wifi.NetworkTarget
 
-/** Hard lower bound for every Pixie attempt, in dBm (not dBi). */
-internal const val WPS_PIXIE_RSSI_CAP_DBM = -75
+/** Recommended minimum signal for a reliable Pixie attempt, in dBm. */
+internal const val WPS_PIXIE_RECOMMENDED_RSSI_DBM = -75
+
+enum class WpsPixieAutoQueuePolicy {
+    RECOMMENDED_ONLY,
+    INCLUDE_WEAK,
+}
 
 enum class WpsPixieAutoTargetStatus {
     QUEUED,
@@ -22,17 +27,23 @@ data class WpsPixieAutoTarget(
     val psk: String? = null,
 )
 
-internal fun isWpsPixieRssiEligible(rssi: Int): Boolean = rssi >= WPS_PIXIE_RSSI_CAP_DBM
+internal fun isWpsPixieRssiRecommended(rssi: Int): Boolean =
+    rssi >= WPS_PIXIE_RECOMMENDED_RSSI_DBM
+
+/** Compatibility alias for callers that previously treated this as a hard cap. */
+internal fun isWpsPixieRssiEligible(rssi: Int): Boolean =
+    isWpsPixieRssiRecommended(rssi)
 
 /**
  * Builds an Auto Pixie queue from the current scan snapshot only.
  *
- * Ineligible targets are retained as [WpsPixieAutoTargetStatus.SKIPPED] so the
- * UI can explain why they will not be attempted. Non-WPS and unsupported
- * security targets are omitted entirely.
+ * Weak targets are retained so the UI can warn and let the user opt into trying
+ * them. By default they remain [WpsPixieAutoTargetStatus.SKIPPED] for the
+ * recommended-only policy. Non-WPS and unsupported security targets are omitted.
  */
 internal fun buildWpsPixieAutoQueue(
     targets: List<NetworkTarget>,
+    policy: WpsPixieAutoQueuePolicy = WpsPixieAutoQueuePolicy.RECOMMENDED_ONLY,
 ): List<WpsPixieAutoTarget> = targets
     .asSequence()
     .filter(::isActionableWpsPixieTarget)
@@ -43,17 +54,22 @@ internal fun buildWpsPixieAutoQueue(
             .thenBy { it.bssid.lowercase() },
     )
     .map { target ->
-        if (isWpsPixieRssiEligible(target.rssi)) {
-            WpsPixieAutoTarget(
+        when {
+            isWpsPixieRssiRecommended(target.rssi) -> WpsPixieAutoTarget(
                 target = target,
                 status = WpsPixieAutoTargetStatus.QUEUED,
                 message = "Queued · strongest targets first",
             )
-        } else {
-            WpsPixieAutoTarget(
+            policy == WpsPixieAutoQueuePolicy.INCLUDE_WEAK -> WpsPixieAutoTarget(
+                target = target,
+                status = WpsPixieAutoTargetStatus.QUEUED,
+                message = "Queued · weak signal (${target.rssi} dBm; recommended " +
+                    "$WPS_PIXIE_RECOMMENDED_RSSI_DBM dBm or stronger)",
+            )
+            else -> WpsPixieAutoTarget(
                 target = target,
                 status = WpsPixieAutoTargetStatus.SKIPPED,
-                message = "Skipped · RSSI below $WPS_PIXIE_RSSI_CAP_DBM dBm",
+                message = "Skipped · RSSI below $WPS_PIXIE_RECOMMENDED_RSSI_DBM dBm",
             )
         }
     }

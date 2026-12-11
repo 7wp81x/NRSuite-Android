@@ -67,7 +67,8 @@ import com.swp81x.nrsuite.WpsPixieLiveLogEntry
 import com.swp81x.nrsuite.WpsPixieLiveUiState
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.core.wifi.NetworkTarget
-import com.swp81x.nrsuite.core.wps.WPS_PIXIE_RSSI_CAP_DBM
+import com.swp81x.nrsuite.core.wps.WPS_PIXIE_RECOMMENDED_RSSI_DBM
+import com.swp81x.nrsuite.core.wps.WpsPixieAutoQueuePolicy
 import com.swp81x.nrsuite.core.wps.WpsPinSource
 import com.swp81x.nrsuite.core.wps.WpsPixieAutoTarget
 import com.swp81x.nrsuite.core.wps.WpsPixieAutoTargetStatus
@@ -106,7 +107,7 @@ fun WpsPixieLiveRoute(
         onCandidatePinChange = viewModel::setWpsCandidatePin,
         onUseGeneratedPin = viewModel::useGeneratedWpsPin,
         onStart = { viewModel.startWpsPixieLiveAttempt() },
-        onStartAuto = viewModel::startAutoPixie,
+        onStartAuto = { includeWeak -> viewModel.startAutoPixie(includeWeak) },
         onStop = viewModel::stopWpsPixieLiveAttempt,
         onClearLogs = viewModel::clearWpsPixieLiveLog,
         modifier = modifier,
@@ -124,7 +125,7 @@ fun WpsPixieLiveScreen(
     onCandidatePinChange: (String) -> Unit,
     onUseGeneratedPin: () -> Unit,
     onStart: () -> Unit,
-    onStartAuto: () -> Unit,
+    onStartAuto: (Boolean) -> Unit,
     onStop: () -> Unit,
     onClearLogs: () -> Unit,
     modifier: Modifier = Modifier,
@@ -156,8 +157,17 @@ fun WpsPixieLiveScreen(
     val autoSnapshotQueue = remember(state.targets) {
         buildWpsPixieAutoQueue(state.targets)
     }
+    val autoSnapshotAllQueue = remember(state.targets) {
+        buildWpsPixieAutoQueue(
+            targets = state.targets,
+            policy = WpsPixieAutoQueuePolicy.INCLUDE_WEAK,
+        )
+    }
     val autoSnapshotEligibleCount = autoSnapshotQueue.count {
         it.status == WpsPixieAutoTargetStatus.QUEUED
+    }
+    val autoSnapshotWeakCount = autoSnapshotQueue.count {
+        it.status == WpsPixieAutoTargetStatus.SKIPPED
     }
     val autoStatusPillLabel = when {
         state.autoPixieRunning && state.running -> "Running"
@@ -178,6 +188,7 @@ fun WpsPixieLiveScreen(
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var configExpanded by rememberSaveable { mutableStateOf(true) }
     var confirmStart by remember { mutableStateOf(false) }
+    var confirmWeakStart by remember { mutableStateOf(false) }
     val logListState = rememberLazyListState()
 
     LaunchedEffect(active) {
@@ -280,11 +291,10 @@ fun WpsPixieLiveScreen(
                     when {
                         active -> onStop()
                         state.autoPixieEnabled -> {
-                            if (autoSnapshotEligibleCount == 0) {
+                            if (autoSnapshotAllQueue.isEmpty()) {
                                 Toast.makeText(
                                     context,
-                                    "No eligible WPS targets at or stronger than " +
-                                        "$WPS_PIXIE_RSSI_CAP_DBM dBm.",
+                                    "No actionable WPS targets in the current scan snapshot.",
                                     Toast.LENGTH_SHORT,
                                 ).show()
                             } else {
@@ -294,11 +304,6 @@ fun WpsPixieLiveScreen(
                         selected == null -> Toast.makeText(
                             context,
                             "Select a WPS target first.",
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                        selected.rssi < WPS_PIXIE_RSSI_CAP_DBM -> Toast.makeText(
-                            context,
-                            "Target is weaker than the $WPS_PIXIE_RSSI_CAP_DBM dBm hard cap.",
                             Toast.LENGTH_SHORT,
                         ).show()
                         state.locked -> Toast.makeText(
@@ -311,6 +316,7 @@ fun WpsPixieLiveScreen(
                             "Enter a 4- or 8-digit WPS PIN.",
                             Toast.LENGTH_SHORT,
                         ).show()
+                        selected.rssi < WPS_PIXIE_RECOMMENDED_RSSI_DBM -> confirmWeakStart = true
                         else -> confirmStart = true
                     }
                 },
@@ -339,20 +345,39 @@ fun WpsPixieLiveScreen(
             title = { Text("Run Auto Pixie queue?") },
             text = {
                 Text(
-                    "Eligible: $autoSnapshotEligibleCount · Skipped: " +
-                        "${autoSnapshotQueue.count { it.status == WpsPixieAutoTargetStatus.SKIPPED }}\n\n" +
-                        "Current snapshot only. Strongest first, one at a time, stops after first PSK.",
+                    "Recommended: $autoSnapshotEligibleCount · " +
+                        "Below $WPS_PIXIE_RECOMMENDED_RSSI_DBM dBm: $autoSnapshotWeakCount\n\n" +
+                        "Current snapshot only. Strongest first, one at a time, stops after first PSK.\n\n" +
+                        if (autoSnapshotWeakCount > 0) {
+                            "Weak targets may be unreliable or fail to complete Pixie. " +
+                                "Choose whether to include them."
+                        } else {
+                            "All targets are at or above the recommended signal level."
+                        },
                 )
             },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmStart = false
-                        onStartAuto()
-                    },
-                    enabled = autoSnapshotEligibleCount > 0,
-                ) {
-                    Text("Run queue")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (autoSnapshotWeakCount > 0) {
+                        TextButton(
+                            onClick = {
+                                confirmStart = false
+                                onStartAuto(true)
+                            },
+                            enabled = autoSnapshotAllQueue.isNotEmpty(),
+                        ) {
+                            Text("Try all")
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            confirmStart = false
+                            onStartAuto(false)
+                        },
+                        enabled = autoSnapshotEligibleCount > 0,
+                    ) {
+                        Text("Recommended only")
+                    }
                 }
             },
             dismissButton = {
@@ -395,6 +420,34 @@ fun WpsPixieLiveScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmStart = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    if (confirmWeakStart) {
+        AlertDialog(
+            onDismissRequest = { confirmWeakStart = false },
+            title = { Text("Weak WPS signal") },
+            text = {
+                Text(
+                    "Target RSSI is ${selected?.rssi ?: "unknown"} dBm. The recommended minimum is " +
+                        "$WPS_PIXIE_RECOMMENDED_RSSI_DBM dBm.\n\n" +
+                        "A weak signal can make Pixie Dust unreliable and may cause repeated failures. " +
+                        "Do you want to try anyway?",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmWeakStart = false
+                    onStart()
+                }) {
+                    Text("Try anyway")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmWeakStart = false }) {
                     Text("Cancel")
                 }
             },
@@ -521,7 +574,7 @@ private fun TargetConfigCard(
                             color = NrOnSurface,
                         )
                         Text(
-                            text = "Current scan only · $WPS_PIXIE_RSSI_CAP_DBM dBm cap",
+                            text = "Current scan only · recommended ≥ $WPS_PIXIE_RECOMMENDED_RSSI_DBM dBm",
                             style = MaterialTheme.typography.labelSmall,
                             color = NrOnSurfaceVariant,
                         )
