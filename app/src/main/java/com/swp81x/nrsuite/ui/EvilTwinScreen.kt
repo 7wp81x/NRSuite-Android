@@ -2,7 +2,6 @@ package com.swp81x.nrsuite.ui
 
 import com.swp81x.nrsuite.ui.components.NrAnimatedVisibility
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -83,7 +82,6 @@ import com.swp81x.nrsuite.ui.components.WifiChannelSummaryPill
 import com.swp81x.nrsuite.ui.util.copyWithToast
 import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
-import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.StatusAmber
 import com.swp81x.nrsuite.ui.theme.StatusGreen
@@ -561,7 +559,6 @@ private fun EapolBadge(label: String, captured: Boolean) {
             containerColor = if (captured) StatusGreen.copy(alpha = 0.16f) else NrSurfaceVariant,
         ),
         shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(0.5.dp, if (captured) StatusGreen else NrOutline),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),

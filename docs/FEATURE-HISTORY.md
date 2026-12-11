@@ -73,6 +73,20 @@ Baseline commit before this batch:
   password into Credential Manager.
 - See `docs/REMOTE-EVIL-TWIN-SESSIONS.md`.
 
+### Post-validation UI and cleanup fixes
+
+- Remote Evil Twin session actions were reorganized to prevent clipping:
+  - Attach handshake now opens a menu for saved handshakes, PCAP, and `.22000`.
+  - Delete moved into a per-session overflow menu with confirmation.
+- Verified remote sessions now show only a prominent verified-password card by
+  default, with a copy button and optional candidate expansion.
+- Candidate rows now use tonal rows, status pills, and copy actions.
+- USB Evil Twin M1–M4 milestone badges are borderless.
+- NruGochi clears text-field focus when tapping elsewhere in the screen.
+- Credential duplicate detection now groups the same target/password across
+  Evil Twin, WPA Cracker, and WPS Pixie sources and keeps the newest session.
+- Advanced Portal Options uses the WiFi Attacks accent for its label/icon.
+
 ### Documentation
 
 - Added this feature history.

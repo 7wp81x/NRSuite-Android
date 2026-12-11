@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
+import com.swp81x.nrsuite.ui.theme.categoryColor
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.StatusAmber
 
@@ -36,6 +37,7 @@ fun AdvancedPortalOptions(
     modifier: Modifier = Modifier,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
+    val accent = categoryColor("WiFi Attacks")
     val summary = buildString {
         append("Firmware notice ")
         append(if (firmwareNoticeEnabled) "on" else "off")
@@ -55,7 +57,7 @@ fun AdvancedPortalOptions(
                 Text(
                     text = "Advanced portal options",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = NrOnSurface,
+                    color = accent,
                 )
                 Text(
                     text = summary,
@@ -71,7 +73,7 @@ fun AdvancedPortalOptions(
                 } else {
                     "Expand advanced portal options"
                 },
-                tint = NrOnSurfaceVariant,
+                tint = accent,
             )
         }
         NrAnimatedVisibility(visible = expanded) {

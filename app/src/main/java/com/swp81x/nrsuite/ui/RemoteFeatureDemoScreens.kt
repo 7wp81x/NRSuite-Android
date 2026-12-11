@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
@@ -41,6 +42,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.IconButton
@@ -966,6 +969,12 @@ private fun RemoteEvilTwinSessionsTab(
     modifier: Modifier = Modifier,
 ) {
     var expandedSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var attachMenuSessionId by remember { mutableStateOf<String?>(null) }
+    var actionMenuSessionId by remember { mutableStateOf<String?>(null) }
+    var deleteTarget by remember { mutableStateOf<RemoteEvilTwinSession?>(null) }
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -993,10 +1002,7 @@ private fun RemoteEvilTwinSessionsTab(
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "No Remote Evil Twin sessions",
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Text("No Remote Evil Twin sessions", fontWeight = FontWeight.SemiBold)
                     Text(
                         text = "Stopped sessions with captured credentials will appear here " +
                             "when they need a matching handshake.",
@@ -1009,13 +1015,15 @@ private fun RemoteEvilTwinSessionsTab(
         sessions.forEach { session ->
             val verifying = uiState.verifyingSessionId == session.id
             val matchingHandshakes = capturedHandshakes.count { remoteSessionBssidMatches(session, it) }
+            val correct = session.candidates.firstOrNull { it.status == CredentialStatus.CORRECT }
+            val showCandidates = expandedSessionId == session.id
             val stateColor = remoteSessionStateColor(session.state)
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 shape = RoundedCornerShape(12.dp),
             ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -1044,7 +1052,7 @@ private fun RemoteEvilTwinSessionsTab(
                     )
                     session.attachedHandshake?.let { handshake ->
                         Text(
-                            text = "Handshake: ${handshake.displayName} · ${handshake.source.name}",
+                            text = "Handshake: ${handshake.displayName}",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = FontFamily.Monospace,
                             ),
@@ -1059,46 +1067,130 @@ private fun RemoteEvilTwinSessionsTab(
                             color = StatusAmber,
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(
-                            onClick = { expandedSessionId = if (expandedSessionId == session.id) null else session.id },
+
+                    if (correct != null) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(
+                                containerColor = StatusGreen.copy(alpha = 0.12f),
+                            ),
+                            shape = RoundedCornerShape(10.dp),
                         ) {
-                            Text(
-                                if (expandedSessionId == session.id) {
-                                    "Hide credentials"
-                                } else {
-                                    "Show credentials (${session.candidates.size})"
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Verified password",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = StatusGreen,
+                                    )
+                                    Text(
+                                        text = correct.value,
+                                        style = MaterialTheme.typography.titleLarge.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                        ),
+                                        color = StatusGreen,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        clipboard.copyWithToast(
+                                            context,
+                                            correct.value,
+                                            "Password copied",
+                                        )
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "Copy verified password",
+                                        tint = StatusGreen,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { attachMenuSessionId = session.id },
+                            enabled = session.state != RemoteEvilTwinSessionState.ACTIVE && !verifying,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Attach handshake")
+                        }
+                        TextButton(
+                            onClick = {
+                                expandedSessionId = if (showCandidates) null else session.id
+                            },
+                        ) {
+                            Text(if (showCandidates) "Hide" else "Candidates")
+                        }
+                        Box {
+                            IconButton(
+                                onClick = { actionMenuSessionId = session.id },
+                                enabled = session.state != RemoteEvilTwinSessionState.ACTIVE && !verifying,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = "Session actions",
+                                    tint = NrOnSurfaceVariant,
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = actionMenuSessionId == session.id,
+                                onDismissRequest = { actionMenuSessionId = null },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Delete session", color = StatusRed) },
+                                    onClick = {
+                                        actionMenuSessionId = null
+                                        deleteTarget = session
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    Box {
+                        DropdownMenu(
+                            expanded = attachMenuSessionId == session.id,
+                            onDismissRequest = { attachMenuSessionId = null },
+                        ) {
+                            if (matchingHandshakes > 0) {
+                                DropdownMenuItem(
+                                    text = { Text("Saved handshake ($matchingHandshakes)") },
+                                    onClick = {
+                                        attachMenuSessionId = null
+                                        onUseScannedHandshake(session.id)
+                                    },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Attach PCAP") },
+                                onClick = {
+                                    attachMenuSessionId = null
+                                    onAttachPcap(session.id)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Import .22000") },
+                                onClick = {
+                                    attachMenuSessionId = null
+                                    onImport22000(session.id)
                                 },
                             )
                         }
-                        TextButton(
-                            onClick = { onAttachPcap(session.id) },
-                            enabled = session.state != RemoteEvilTwinSessionState.ACTIVE && !verifying,
-                        ) {
-                            Text("Attach PCAP")
-                        }
-                        TextButton(
-                            onClick = { onImport22000(session.id) },
-                            enabled = session.state != RemoteEvilTwinSessionState.ACTIVE && !verifying,
-                        ) {
-                            Text("Import .22000")
-                        }
-                        if (matchingHandshakes > 0) {
-                            TextButton(
-                                onClick = { onUseScannedHandshake(session.id) },
-                                enabled = session.state != RemoteEvilTwinSessionState.ACTIVE && !verifying,
-                            ) {
-                                Text("Saved ($matchingHandshakes)")
-                            }
-                        }
-                        TextButton(
-                            onClick = { onDelete(session.id) },
-                            enabled = session.state != RemoteEvilTwinSessionState.ACTIVE && !verifying,
-                        ) {
-                            Text("Delete", color = StatusRed)
-                        }
                     }
-                    if (expandedSessionId == session.id) {
+
+                    if (showCandidates) {
                         if (session.candidates.isEmpty()) {
                             Text(
                                 text = "No captured credentials in this session.",
@@ -1107,22 +1199,44 @@ private fun RemoteEvilTwinSessionsTab(
                             )
                         } else {
                             session.candidates.forEach { credential ->
+                                val candidateColor = remoteCandidateStatusColor(credential.status)
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(
+                                            NrSurfaceVariant.copy(alpha = 0.45f),
+                                            RoundedCornerShape(8.dp),
+                                        )
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
                                         text = credential.value,
-                                        style = MaterialTheme.typography.bodySmall.copy(
+                                        style = MaterialTheme.typography.bodyMedium.copy(
                                             fontFamily = FontFamily.Monospace,
                                         ),
-                                        color = remoteCandidateStatusColor(credential.status),
+                                        color = candidateColor,
                                         modifier = Modifier.weight(1f),
                                     )
                                     NetworkStatusBadge(
                                         text = remoteCandidateStatusLabel(credential.status),
-                                        color = remoteCandidateStatusColor(credential.status),
+                                        color = candidateColor,
                                     )
+                                    IconButton(
+                                        onClick = {
+                                            clipboard.copyWithToast(
+                                                context,
+                                                credential.value,
+                                                "Candidate copied",
+                                            )
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ContentCopy,
+                                            contentDescription = "Copy candidate",
+                                            tint = NrOnSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1131,6 +1245,34 @@ private fun RemoteEvilTwinSessionsTab(
             }
         }
         Spacer(Modifier.height(80.dp))
+    }
+
+    deleteTarget?.let { session ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Delete remote session?") },
+            text = {
+                Text(
+                    "Delete the session for ${session.ssid.ifBlank { "this target" }} and its " +
+                        "captured candidates? A verified credential already saved in " +
+                        "Credential Manager will not be deleted.",
+                    color = NrOnSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDelete(session.id)
+                    deleteTarget = null
+                }) {
+                    Text("Delete", color = StatusRed)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
 

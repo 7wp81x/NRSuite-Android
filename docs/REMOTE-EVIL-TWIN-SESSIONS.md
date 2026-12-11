@@ -30,6 +30,21 @@ Remote Captive Portal does not show the Sessions tab.
 The Overview tab shows a compact callout when sessions are waiting for a
 handshake. The button opens the Sessions tab.
 
+## Session card behavior
+
+Session actions use a compact layout:
+
+```text
+[ Attach handshake ]  [ Candidates ]  [ ⋮ ]
+```
+
+The attach-handshake menu offers saved handshakes, custom PCAP, and `.22000`
+import. Delete is in the overflow menu and requires confirmation.
+
+When a session becomes `Verified`, the card shows only a prominent verified
+password with a copy action by default. The full candidate list remains
+available through the Candidates expansion.
+
 ## Session states
 
 ```text
