@@ -68,6 +68,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SettingsInputAntenna
@@ -83,6 +84,31 @@ import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.WifiFind
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.automirrored.filled.BluetoothSearching
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.BroadcastOnHome
+import androidx.compose.material.icons.filled.CellTower
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Handshake
+import androidx.compose.material.icons.automirrored.filled.Input
+import androidx.compose.material.icons.automirrored.filled.ListAlt
+import androidx.compose.material.icons.filled.LocationSearching
+import androidx.compose.material.icons.automirrored.filled.ManageSearch
+import androidx.compose.material.icons.filled.NotificationImportant
+import androidx.compose.material.icons.filled.Pin
+import androidx.compose.material.icons.filled.Podcasts
+import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.filled.SettingsInputComposite
+import androidx.compose.material.icons.filled.TravelExplore
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VpnKey
+import androidx.compose.material.icons.filled.WifiPassword
+import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.AssistChip
@@ -236,7 +262,7 @@ internal val modules = listOf(
         id = "remote_mode_config",
         title = "Remote Mode Config",
         description = "Configure the management AP and persistent Remote API.",
-        icon = Icons.Default.Settings,
+        icon = Icons.Default.Cloud,
         category = "WiFi",
         radio = "2.4GHz",
         available = true,
@@ -246,7 +272,7 @@ internal val modules = listOf(
         id = "client_mode_config",
         title = "Client Mode Config",
         description = "Connect the ESP32 to an existing Wi-Fi network for USB-controlled AP+STA workflows.",
-        icon = Icons.Default.Settings,
+        icon = Icons.Default.Devices,
         category = "Networking",
         radio = "2.4GHz",
         available = true,
@@ -256,7 +282,7 @@ internal val modules = listOf(
         id = "remote_handshake_capture",
         title = "Handshake Capture",
         description = "Capture a target AP's EAPOL handshake over the Remote API.",
-        icon = Icons.Default.Wifi,
+        icon = Icons.Default.Handshake,
         category = "WiFi",
         radio = "2.4GHz",
         available = true,
@@ -266,7 +292,7 @@ internal val modules = listOf(
         id = "remote_evil_twin",
         title = "Evil Twin",
         description = "Run Evil Twin and capture handshakes over the authenticated Remote API.",
-        icon = Icons.Default.ContentCopy,
+        icon = Icons.Default.BroadcastOnHome,
         category = "WiFi",
         radio = "2.4GHz",
         available = true,
@@ -306,7 +332,7 @@ internal val modules = listOf(
         id = "handshake_capture_usb",
         title = "Handshake Capture",
         description = "Capture a selected target AP's EAPOL handshake.",
-        icon = Icons.Default.Wifi,
+        icon = Icons.Default.Usb,
         category = "WiFi Recon",
         radio = "2.4GHz",
         available = true,
@@ -326,7 +352,7 @@ internal val modules = listOf(
         id = "probe_monitor",
         title = "Probe Request Monitor",
         description = "Aggregate nearby client probe requests by MAC, SSID, channel, and RSSI.",
-        icon = Icons.Default.Radar,
+        icon = Icons.Default.Sensors,
         category = "WiFi Recon",
         radio = "2.4GHz",
         available = true,
@@ -346,7 +372,7 @@ internal val modules = listOf(
         id = "beacon",
         title = "Beacon",
         description = "Broadcast custom or hidden SSIDs.",
-        icon = Icons.Default.SettingsInputAntenna,
+        icon = Icons.Default.Campaign,
         category = "WiFi Attacks",
         radio = "2.4GHz",
         available = true,
@@ -356,7 +382,7 @@ internal val modules = listOf(
         id = "deauth",
         title = "Deauth",
         description = "Send a targeted deauth burst to a BSSID.",
-        icon = Icons.Default.WifiOff,
+        icon = Icons.Default.Bolt,
         category = "WiFi Attacks",
         radio = "2.4GHz",
         available = true,
@@ -376,7 +402,7 @@ internal val modules = listOf(
         id = "evil_twin",
         title = "Evil Twin",
         description = "Portal + deauth + EAPOL capture workflow.",
-        icon = Icons.Default.ContentCopy,
+        icon = Icons.Default.WifiTethering,
         category = "WiFi Attacks",
         radio = "2.4GHz",
         available = true,
@@ -386,7 +412,7 @@ internal val modules = listOf(
         id = "nrugochi",
         title = "NRuGochi",
         description = "Pwnagotchi-style channel hunting and automatic WPA2 handshake capture.",
-        icon = Icons.Default.Key,
+        icon = Icons.Default.TravelExplore,
         category = "WiFi Attacks",
         radio = "2.4GHz",
         available = true,
@@ -396,7 +422,7 @@ internal val modules = listOf(
         id = "deauth_detector",
         title = "Deauth Detector",
         description = "Passively detect deauth and disassoc frames around you.",
-        icon = Icons.Default.WifiFind,
+        icon = Icons.Default.Security,
         category = "WiFi Defense",
         radio = "2.4GHz",
         available = true,
@@ -436,7 +462,7 @@ internal val modules = listOf(
         id = "wps_attempt_detector",
         title = "WPS Attempt Detector",
         description = "Passively observe WPS Identity/M1–M8 activity with source-MAC vendor and risk context.",
-        icon = Icons.Default.WifiFind,
+        icon = Icons.Default.NotificationImportant,
         category = "WiFi Defense",
         radio = "2.4 / 5 GHz",
         available = true,
@@ -446,7 +472,7 @@ internal val modules = listOf(
         id = "ble_scanner",
         title = "BLE Scanner",
         description = "Discover nearby BLE devices, services, and manufacturer data.",
-        icon = Icons.Default.Bluetooth,
+        icon = Icons.AutoMirrored.Filled.BluetoothSearching,
         category = "BLE",
         radio = "BLE",
         available = true,
@@ -456,7 +482,7 @@ internal val modules = listOf(
         id = "ble_profile",
         title = "BLE GATT Profile",
         description = "Read-only service and characteristic enumeration for a BLE device.",
-        icon = Icons.Default.DeveloperBoard,
+        icon = Icons.Default.AccountTree,
         category = "BLE",
         radio = "BLE",
         available = true,
@@ -466,7 +492,7 @@ internal val modules = listOf(
         id = "tracker_detector",
         title = "Tracker Detector",
         description = "Detect Find My / AirTag-style BLE tracker advertisements.",
-        icon = Icons.Default.Radar,
+        icon = Icons.Default.LocationSearching,
         category = "BLE",
         radio = "BLE",
         available = true,
@@ -516,7 +542,7 @@ internal val modules = listOf(
         id = "credential_manager",
         title = "Credential Manager",
         description = "Review Evil Twin captures, offline crack results, and saved credentials.",
-        icon = Icons.Default.Lock,
+        icon = Icons.Default.VpnKey,
         category = "Credentials",
         available = true,
     ),
@@ -534,7 +560,7 @@ internal val modules = listOf(
         id = "pcap22000",
         title = "PCAP to .hs22000",
         description = "Merge captures and export Hashcat mode 22000 handshakes.",
-        icon = Icons.Default.Folder,
+        icon = Icons.Default.FileDownload,
         category = "Credentials",
         available = true,
     ),
@@ -542,7 +568,7 @@ internal val modules = listOf(
         id = "pcap_manager",
         title = "PCAP Manager",
         description = "Inspect, deduplicate, share, and safely manage saved capture files.",
-        icon = Icons.Default.Folder,
+        icon = Icons.Default.FolderOpen,
         category = "Credentials",
         available = true,
     ),
@@ -558,7 +584,7 @@ internal val modules = listOf(
         id = "wordlist_manager",
         title = "Wordlist Manager",
         description = "Import, validate, rename, and manage wordlists under NRSuite/Wordlists.",
-        icon = Icons.Default.Storage,
+        icon = Icons.AutoMirrored.Filled.ListAlt,
         category = "Credentials",
         available = true,
     ),
@@ -566,7 +592,7 @@ internal val modules = listOf(
         id = "wps_pixie_live",
         title = "WPS Pixie Dust",
         description = "Try a likely PIN, crack if needed, and recover the WPS PSK.",
-        icon = Icons.Default.Wifi,
+        icon = Icons.Default.WifiPassword,
         category = "WiFi Attacks",
         radio = "2.4GHz",
         available = true,
@@ -596,7 +622,7 @@ internal val modules = listOf(
         id = "pin_bruteforce",
         title = "PIN Bruteforce",
         description = "Supervised HID PIN range and wordlist testing.",
-        icon = Icons.Default.Lock,
+        icon = Icons.Default.Pin,
         category = "HID",
         radio = "USB",
         available = true,
@@ -616,7 +642,7 @@ internal val modules = listOf(
         id = "storage",
         title = "Mass Storage",
         description = "Browse and manage files on the device.",
-        icon = Icons.Default.Folder,
+        icon = Icons.Default.Storage,
         category = "Storage",
         radio = "USB",
         available = true,
@@ -636,7 +662,7 @@ internal val modules = listOf(
         id = "serial_monitor",
         title = "Serial Monitor",
         description = "Raw USB serial monitor for any ESP32 or USB-UART firmware.",
-        icon = Icons.Default.DeveloperBoard,
+        icon = Icons.Default.Terminal,
         category = "Firmware",
         radio = "USB",
         available = true,
@@ -656,7 +682,7 @@ internal val modules = listOf(
         id = "ir_receiver",
         title = "IR Receiver",
         description = "Capture raw IR signals from the ESP32 receiver and save them as Flipper .ir files.",
-        icon = Icons.Default.SettingsRemote,
+        icon = Icons.AutoMirrored.Filled.Input,
         category = "IR",
         radio = "IR",
         available = true,
@@ -666,7 +692,7 @@ internal val modules = listOf(
         id = "ir_search",
         title = "IR Finder",
         description = "Find a working IR button by stepping through matching category, brand, and button candidates.",
-        icon = Icons.Default.Search,
+        icon = Icons.AutoMirrored.Filled.ManageSearch,
         category = "IR",
         radio = "IR",
         available = true,
@@ -686,7 +712,7 @@ internal val modules = listOf(
         id = "ir_config",
         title = "IR Configuration",
         description = "Choose the IR backend, manage the IR database, and configure ESP32 RX/TX pins.",
-        icon = Icons.Default.Settings,
+        icon = Icons.Default.Tune,
         category = "IR",
         radio = "IR",
         available = true,
@@ -696,7 +722,7 @@ internal val modules = listOf(
         id = "nrf24_config",
         title = "NRF24 Config",
         description = "Configure the external NRF24 GPIO profile, radio status, heap telemetry, and diagnostics.",
-        icon = Icons.Default.Settings,
+        icon = Icons.Default.SettingsInputComposite,
         category = "NRF24",
         radio = "2.4GHz",
         available = true,
@@ -706,7 +732,7 @@ internal val modules = listOf(
         id = "nrf24",
         title = "Spectrum Analyzer",
         description = "Live nRF24 2.4 GHz channel spectrum, RPD/carrier activity, diagnostics, monitoring, and packet observation.",
-        icon = Icons.Default.BarChart,
+        icon = Icons.Default.GraphicEq,
         category = "NRF24",
         radio = "2.4GHz",
         available = true,
@@ -727,7 +753,7 @@ internal val modules = listOf(
         id = "cc1101_config",
         title = "CC1101 Config",
         description = "Review the shared external SPI header, 433 MHz CC1101 radio status, heap telemetry, and diagnostics.",
-        icon = Icons.Default.Settings,
+        icon = Icons.Default.CellTower,
         category = "CC1101",
         radio = "Sub-GHz",
         available = true,
@@ -737,7 +763,7 @@ internal val modules = listOf(
         id = "cc1101",
         title = "Sub-GHz Spectrum",
         description = "Live 433 MHz CC1101 RSSI spectrum across the 425–450 MHz band.",
-        icon = Icons.Default.SettingsInputAntenna,
+        icon = Icons.Default.Podcasts,
         category = "CC1101",
         radio = "Sub-GHz",
         available = true,
