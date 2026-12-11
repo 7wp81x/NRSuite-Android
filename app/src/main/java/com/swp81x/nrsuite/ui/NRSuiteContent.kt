@@ -2185,6 +2185,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 PcapManagerRoute(
                     viewModel = viewModel,
                     onOpenCracker = { activeModuleId = "wpa_cracker" },
+                    onOpenCredentials = { activeModuleId = "credential_manager" },
                     modifier = Modifier,
                 )
             }

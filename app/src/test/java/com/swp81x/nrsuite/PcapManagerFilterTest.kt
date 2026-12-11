@@ -180,6 +180,24 @@ class PcapManagerFilterTest {
     }
 
     @Test
+    fun handshakeTargetsGroupBySsidAndBssid() {
+        val targets = groupPcapHandshakeTargets(
+            listOf(
+                "HomeNet" to "aa:bb:cc:dd:ee:ff",
+                "HomeNet" to "AA:BB:CC:DD:EE:FF",
+                null to "11:22:33:44:55:66",
+                "Lab" to "11:22:33:44:55:66",
+                "Ignored" to " ",
+            ),
+        )
+
+        assertEquals(3, targets.size)
+        assertEquals(PcapHandshakeTarget("HomeNet", "AA:BB:CC:DD:EE:FF", 2), targets[0])
+        assertEquals(PcapHandshakeTarget("Lab", "11:22:33:44:55:66", 1), targets[1])
+        assertEquals(PcapHandshakeTarget("", "11:22:33:44:55:66", 1), targets[2])
+    }
+
+    @Test
     fun deleteFeedbackReportsSuccessAndPartialFailureCounts() {
         assertEquals("1 PCAP deleted", formatPcapManagerDeleteMessage(1, 0, 0))
         assertEquals("3 PCAPs deleted", formatPcapManagerDeleteMessage(3, 0, 0))

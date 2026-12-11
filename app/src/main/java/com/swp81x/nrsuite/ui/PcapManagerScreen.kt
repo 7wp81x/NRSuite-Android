@@ -5,9 +5,9 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,7 +23,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -61,10 +64,12 @@ import com.swp81x.nrsuite.PcapManagerStatusFilter
 import com.swp81x.nrsuite.PcapManagerUiState
 import com.swp81x.nrsuite.filterPcapManagerEntries
 import com.swp81x.nrsuite.ui.components.NetworkStatusBadge
+import com.swp81x.nrsuite.ui.components.NrAnimatedVisibility
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrSurface
+import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.RemoteStatusCyan
 import com.swp81x.nrsuite.ui.theme.StatusAmber
 import com.swp81x.nrsuite.ui.theme.StatusGreen
@@ -78,6 +83,7 @@ import java.util.Locale
 internal fun PcapManagerRoute(
     viewModel: MainViewModel,
     onOpenCracker: () -> Unit,
+    onOpenCredentials: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -98,8 +104,12 @@ internal fun PcapManagerRoute(
         onToggleSelection = viewModel::togglePcapManagerSelection,
         onClearSelection = viewModel::clearPcapManagerSelection,
         onDeleteEntries = viewModel::deletePcapManagerEntries,
-        onOpen = { id ->
-            if (viewModel.openPcapManagerEntryInCracker(id)) onOpenCracker()
+        onOpen = { id, openCredentials ->
+            if (openCredentials) {
+                onOpenCredentials()
+            } else if (viewModel.openPcapManagerEntryInCracker(id)) {
+                onOpenCracker()
+            }
         },
         modifier = modifier,
     )
@@ -112,7 +122,7 @@ internal fun PcapManagerScreen(
     onToggleSelection: (String, Boolean) -> Unit,
     onClearSelection: () -> Unit,
     onDeleteEntries: (Set<String>) -> Unit,
-    onOpen: (String) -> Unit,
+    onOpen: (String, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -120,6 +130,8 @@ internal fun PcapManagerScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var sourceFilter by rememberSaveable { mutableStateOf(PcapManagerSourceFilter.ALL) }
     var statusFilter by rememberSaveable { mutableStateOf(PcapManagerStatusFilter.ALL) }
+    var summaryExpanded by rememberSaveable { mutableStateOf(false) }
+    var expandedEntryIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var deleteTarget by remember { mutableStateOf<PcapManagerEntry?>(null) }
     var confirmDeleteSelected by remember { mutableStateOf(false) }
 
@@ -140,6 +152,16 @@ internal fun PcapManagerScreen(
     val duplicateCount = state.entries.count { it.duplicateOfId != null }
     val protectedCount = state.entries.count { it.protectedByCount > 0 }
     val externalCount = state.entries.count { it.isExternal }
+    val activeFilterLabels = buildList {
+        if (sourceFilter != PcapManagerSourceFilter.ALL) add(sourceFilter.label)
+        if (statusFilter != PcapManagerStatusFilter.ALL) add(statusFilter.label)
+    }
+    val activeFilterSummary = activeFilterLabels.joinToString(" · ")
+
+    fun clearFilters() {
+        sourceFilter = PcapManagerSourceFilter.ALL
+        statusFilter = PcapManagerStatusFilter.ALL
+    }
 
     Column(
         modifier = modifier
@@ -181,27 +203,21 @@ internal fun PcapManagerScreen(
                     TextButton(onClick = onRefresh, enabled = !state.loading) {
                         Text("Refresh")
                     }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    PcapSummaryPill(
-                        label = pcapFileCountLabel(state.entries.size),
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    if (externalCount > 0) {
-                        PcapSummaryPill(
-                            label = "$externalCount external",
-                            color = RemoteStatusCyan,
+                    IconButton(onClick = { summaryExpanded = !summaryExpanded }) {
+                        Icon(
+                            imageVector = if (summaryExpanded) {
+                                Icons.Default.ExpandLess
+                            } else {
+                                Icons.Default.ExpandMore
+                            },
+                            contentDescription = if (summaryExpanded) {
+                                "Hide summary and filters"
+                            } else {
+                                "Show summary and filters"
+                            },
+                            tint = NrOnSurfaceVariant,
                         )
                     }
-                    PcapSummaryPill(label = "$crackedCount cracked", color = StatusGreen)
-                    PcapSummaryPill(label = "$duplicateCount duplicates", color = StatusAmber)
-                    PcapSummaryPill(label = "$protectedCount protected", color = StatusAmber)
                 }
 
                 if (state.loading) {
@@ -235,120 +251,35 @@ internal fun PcapManagerScreen(
                     shape = RoundedCornerShape(12.dp),
                 )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    NrFilterChip(
-                        selected = sourceFilter == PcapManagerSourceFilter.ALL &&
-                            statusFilter == PcapManagerStatusFilter.ALL,
-                        onClick = {
-                            focusManager.clearFocus()
-                            sourceFilter = PcapManagerSourceFilter.ALL
-                            statusFilter = PcapManagerStatusFilter.ALL
-                        },
-                        label = "All",
-                    )
-                    NrFilterChip(
-                        selected = sourceFilter == PcapManagerSourceFilter.APP_LOCAL,
-                        onClick = {
-                            focusManager.clearFocus()
-                            sourceFilter = if (sourceFilter == PcapManagerSourceFilter.APP_LOCAL) {
-                                PcapManagerSourceFilter.ALL
-                            } else {
-                                PcapManagerSourceFilter.APP_LOCAL
-                            }
-                        },
-                        label = "App-local",
-                    )
-                    NrFilterChip(
-                        selected = sourceFilter == PcapManagerSourceFilter.EXTERNAL,
-                        onClick = {
-                            focusManager.clearFocus()
-                            sourceFilter = if (sourceFilter == PcapManagerSourceFilter.EXTERNAL) {
-                                PcapManagerSourceFilter.ALL
-                            } else {
-                                PcapManagerSourceFilter.EXTERNAL
-                            }
-                        },
-                        label = "External",
-                    )
-                    NrFilterChip(
-                        selected = statusFilter == PcapManagerStatusFilter.CRACKED,
-                        onClick = {
-                            focusManager.clearFocus()
-                            statusFilter = if (statusFilter == PcapManagerStatusFilter.CRACKED) {
-                                PcapManagerStatusFilter.ALL
-                            } else {
-                                PcapManagerStatusFilter.CRACKED
-                            }
-                        },
-                        label = "Cracked ($crackedCount)",
-                    )
-                    NrFilterChip(
-                        selected = statusFilter == PcapManagerStatusFilter.USED,
-                        onClick = {
-                            focusManager.clearFocus()
-                            statusFilter = if (statusFilter == PcapManagerStatusFilter.USED) {
-                                PcapManagerStatusFilter.ALL
-                            } else {
-                                PcapManagerStatusFilter.USED
-                            }
-                        },
-                        label = "Used ($usedCount)",
-                    )
-                    NrFilterChip(
-                        selected = statusFilter == PcapManagerStatusFilter.PROTECTED,
-                        onClick = {
-                            focusManager.clearFocus()
-                            statusFilter = if (statusFilter == PcapManagerStatusFilter.PROTECTED) {
-                                PcapManagerStatusFilter.ALL
-                            } else {
-                                PcapManagerStatusFilter.PROTECTED
-                            }
-                        },
-                        label = "Protected ($protectedCount)",
-                    )
-                    NrFilterChip(
-                        selected = statusFilter == PcapManagerStatusFilter.DUPLICATE,
-                        onClick = {
-                            focusManager.clearFocus()
-                            statusFilter = if (statusFilter == PcapManagerStatusFilter.DUPLICATE) {
-                                PcapManagerStatusFilter.ALL
-                            } else {
-                                PcapManagerStatusFilter.DUPLICATE
-                            }
-                        },
-                        label = "Duplicates ($duplicateCount)",
-                    )
-                    NrFilterChip(
-                        selected = statusFilter == PcapManagerStatusFilter.UNREADABLE,
-                        onClick = {
-                            focusManager.clearFocus()
-                            statusFilter = if (statusFilter == PcapManagerStatusFilter.UNREADABLE) {
-                                PcapManagerStatusFilter.ALL
-                            } else {
-                                PcapManagerStatusFilter.UNREADABLE
-                            }
-                        },
-                        label = "Unreadable",
-                    )
-                }
-
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = "${filteredEntries.size} of ${state.entries.size} shown" +
+                            if (activeFilterSummary.isNotBlank()) {
+                                " · $activeFilterSummary"
+                            } else {
+                                ""
+                            } +
                             if (hiddenSelectedCount > 0) {
-                                " · $hiddenSelectedCount selected hidden by filter"
+                                " · $hiddenSelectedCount selected hidden"
                             } else {
                                 ""
                             },
                         style = MaterialTheme.typography.labelMedium,
                         color = NrOnSurfaceVariant,
                         modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    if (!summaryExpanded && activeFilterLabels.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                focusManager.clearFocus()
+                                clearFilters()
+                            },
+                        ) {
+                            Text("Clear filters")
+                        }
+                    }
                 }
 
                 if (selectedCount > 0) {
@@ -366,13 +297,145 @@ internal fun PcapManagerScreen(
                     }
                 }
 
-                state.message?.let {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NrOnSurfaceVariant,
-                    )
+                if (summaryExpanded) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        PcapSummaryPill(
+                            label = pcapFileCountLabel(state.entries.size),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        if (externalCount > 0) {
+                            PcapSummaryPill(
+                                label = "$externalCount external",
+                                color = RemoteStatusCyan,
+                            )
+                        }
+                        PcapSummaryPill(label = "$crackedCount cracked", color = StatusGreen)
+                        PcapSummaryPill(label = "$duplicateCount duplicates", color = StatusAmber)
+                        PcapSummaryPill(label = "$protectedCount protected", color = StatusAmber)
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        NrFilterChip(
+                            selected = sourceFilter == PcapManagerSourceFilter.ALL &&
+                                statusFilter == PcapManagerStatusFilter.ALL,
+                            onClick = {
+                                focusManager.clearFocus()
+                                clearFilters()
+                            },
+                            label = "All",
+                        )
+                        NrFilterChip(
+                            selected = sourceFilter == PcapManagerSourceFilter.APP_LOCAL,
+                            onClick = {
+                                focusManager.clearFocus()
+                                sourceFilter =
+                                    if (sourceFilter == PcapManagerSourceFilter.APP_LOCAL) {
+                                        PcapManagerSourceFilter.ALL
+                                    } else {
+                                        PcapManagerSourceFilter.APP_LOCAL
+                                    }
+                            },
+                            label = "App-local",
+                        )
+                        NrFilterChip(
+                            selected = sourceFilter == PcapManagerSourceFilter.EXTERNAL,
+                            onClick = {
+                                focusManager.clearFocus()
+                                sourceFilter =
+                                    if (sourceFilter == PcapManagerSourceFilter.EXTERNAL) {
+                                        PcapManagerSourceFilter.ALL
+                                    } else {
+                                        PcapManagerSourceFilter.EXTERNAL
+                                    }
+                            },
+                            label = "External",
+                        )
+                        NrFilterChip(
+                            selected = statusFilter == PcapManagerStatusFilter.CRACKED,
+                            onClick = {
+                                focusManager.clearFocus()
+                                statusFilter =
+                                    if (statusFilter == PcapManagerStatusFilter.CRACKED) {
+                                        PcapManagerStatusFilter.ALL
+                                    } else {
+                                        PcapManagerStatusFilter.CRACKED
+                                    }
+                            },
+                            label = "Cracked ($crackedCount)",
+                        )
+                        NrFilterChip(
+                            selected = statusFilter == PcapManagerStatusFilter.USED,
+                            onClick = {
+                                focusManager.clearFocus()
+                                statusFilter =
+                                    if (statusFilter == PcapManagerStatusFilter.USED) {
+                                        PcapManagerStatusFilter.ALL
+                                    } else {
+                                        PcapManagerStatusFilter.USED
+                                    }
+                            },
+                            label = "Used ($usedCount)",
+                        )
+                        NrFilterChip(
+                            selected = statusFilter == PcapManagerStatusFilter.PROTECTED,
+                            onClick = {
+                                focusManager.clearFocus()
+                                statusFilter =
+                                    if (statusFilter == PcapManagerStatusFilter.PROTECTED) {
+                                        PcapManagerStatusFilter.ALL
+                                    } else {
+                                        PcapManagerStatusFilter.PROTECTED
+                                    }
+                            },
+                            label = "Protected ($protectedCount)",
+                        )
+                        NrFilterChip(
+                            selected = statusFilter == PcapManagerStatusFilter.DUPLICATE,
+                            onClick = {
+                                focusManager.clearFocus()
+                                statusFilter =
+                                    if (statusFilter == PcapManagerStatusFilter.DUPLICATE) {
+                                        PcapManagerStatusFilter.ALL
+                                    } else {
+                                        PcapManagerStatusFilter.DUPLICATE
+                                    }
+                            },
+                            label = "Duplicates ($duplicateCount)",
+                        )
+                        NrFilterChip(
+                            selected = statusFilter == PcapManagerStatusFilter.UNREADABLE,
+                            onClick = {
+                                focusManager.clearFocus()
+                                statusFilter =
+                                    if (statusFilter == PcapManagerStatusFilter.UNREADABLE) {
+                                        PcapManagerStatusFilter.ALL
+                                    } else {
+                                        PcapManagerStatusFilter.UNREADABLE
+                                    }
+                            },
+                            label = "Unreadable",
+                        )
+                    }
+
+                    state.message?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NrOnSurfaceVariant,
+                        )
+                    }
                 }
+
                 state.error?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = StatusRed)
                 }
@@ -401,8 +464,7 @@ internal fun PcapManagerScreen(
                         action = {
                             TextButton(onClick = {
                                 query = ""
-                                sourceFilter = PcapManagerSourceFilter.ALL
-                                statusFilter = PcapManagerStatusFilter.ALL
+                                clearFilters()
                             }) {
                                 Text("Clear search and filters")
                             }
@@ -417,9 +479,17 @@ internal fun PcapManagerScreen(
                     PcapEntryCard(
                         entry = entry,
                         selected = entry.id in state.selectedIds,
+                        expanded = entry.id in expandedEntryIds,
                         duplicateSource = duplicateSource,
+                        onToggleExpanded = {
+                            expandedEntryIds = if (entry.id in expandedEntryIds) {
+                                expandedEntryIds - entry.id
+                            } else {
+                                expandedEntryIds + entry.id
+                            }
+                        },
                         onToggleSelection = { checked -> onToggleSelection(entry.id, checked) },
-                        onOpen = { onOpen(entry.id) },
+                        onOpen = { onOpen(entry.id, entry.credentialSessionId != null) },
                         onShare = { sharePcapEntry(context, entry) },
                         onDelete = { deleteTarget = entry },
                     )
@@ -541,19 +611,28 @@ private fun PcapEmptyCard(
 private fun PcapEntryCard(
     entry: PcapManagerEntry,
     selected: Boolean,
+    expanded: Boolean,
     duplicateSource: String?,
+    onToggleExpanded: () -> Unit,
     onToggleSelection: (Boolean) -> Unit,
     onOpen: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val credentialAvailable = entry.credentialSessionId != null
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = NrSurface),
         shape = RoundedCornerShape(12.dp),
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.Top) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpanded)
+                    .padding(start = 4.dp, top = 4.dp, end = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Checkbox(
                     checked = selected,
                     onCheckedChange = onToggleSelection,
@@ -577,123 +656,209 @@ private fun PcapEntryCard(
                         color = NrOnSurfaceVariant,
                     )
                 }
-                Spacer(Modifier.height(4.dp))
-                NetworkStatusBadge(
-                    text = if (entry.readable) {
-                        "${entry.handshakeCount} handshakes"
-                    } else {
-                        "Unreadable"
-                    },
-                    color = if (entry.readable) StatusGreen else StatusRed,
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                if (entry.cracked) NetworkStatusBadge("Cracked", StatusGreen)
-                if (entry.usedByCount > 0) NetworkStatusBadge("Used", RemoteStatusCyan)
                 if (entry.protectedByCount > 0) {
-                    NetworkStatusBadge("Protected", StatusAmber)
-                }
-                if (entry.isExternal) NetworkStatusBadge("External", StatusNeutral)
-                if (entry.duplicateOfId != null) {
-                    NetworkStatusBadge("Duplicate", StatusAmber)
-                }
-            }
-
-            if (entry.ssids.isNotEmpty()) {
-                Text(
-                    text = "SSID · ${entry.ssids.joinToString(", ")}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NrOnSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (entry.bssids.isNotEmpty()) {
-                Text(
-                    text = "BSSID · ${entry.bssids.joinToString(", ")}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                    ),
-                    color = NrOnSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            entry.sha256?.let { hash ->
-                Text(
-                    text = "SHA-256 · ${hash.take(24)}…",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                    ),
-                    color = NrOnSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            duplicateSource?.let {
-                Text(
-                    text = "Duplicate of $it",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = StatusAmber,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (entry.protectedByCount > 0) {
-                Text(
-                    text = "Deletion disabled: ${entry.protectedByCount} saved session(s) reference " +
-                        "this capture.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = StatusAmber,
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onOpen,
-                    enabled = entry.readable && entry.uriString.isNotBlank(),
-                    modifier = Modifier.weight(1.5f),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        "Open in Cracker",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = "Protected from deletion",
+                        tint = StatusAmber,
+                        modifier = Modifier
+                            .padding(horizontal = 4.dp)
+                            .size(16.dp),
                     )
                 }
-                OutlinedButton(
-                    onClick = onShare,
-                    enabled = entry.uriString.isNotBlank(),
-                    modifier = Modifier.weight(0.8f),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                ) {
-                    Text("Share", maxLines = 1)
-                }
-                TextButton(
-                    onClick = onDelete,
-                    enabled = entry.protectedByCount == 0,
-                    modifier = Modifier.weight(0.8f),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        "Delete",
-                        color = if (entry.protectedByCount > 0) {
-                            NrOnSurfaceVariant
+                IconButton(onClick = onToggleExpanded) {
+                    Icon(
+                        imageVector = if (expanded) {
+                            Icons.Default.ExpandLess
                         } else {
-                            StatusRed
+                            Icons.Default.ExpandMore
                         },
-                        maxLines = 1,
+                        contentDescription = if (expanded) {
+                            "Collapse PCAP details"
+                        } else {
+                            "Expand PCAP details"
+                        },
+                        tint = NrOnSurfaceVariant,
                     )
+                }
+            }
+
+            NrAnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+                        .background(NrSurfaceVariant, RoundedCornerShape(10.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        NetworkStatusBadge(
+                            text = if (entry.readable) {
+                                handshakeCountLabel(entry.handshakeCount)
+                            } else {
+                                "Unreadable"
+                            },
+                            color = if (entry.readable) StatusGreen else StatusRed,
+                        )
+                        if (entry.cracked) NetworkStatusBadge("Cracked", StatusGreen)
+                        if (entry.usedByCount > 0) NetworkStatusBadge("Used", RemoteStatusCyan)
+                        if (entry.protectedByCount > 0) {
+                            NetworkStatusBadge("Protected", StatusAmber)
+                        }
+                        if (entry.isExternal) NetworkStatusBadge("External", StatusNeutral)
+                        if (entry.duplicateOfId != null) {
+                            NetworkStatusBadge("Duplicate", StatusAmber)
+                        }
+                    }
+
+                    if (entry.handshakeTargets.isNotEmpty()) {
+                        Text(
+                            text = "Handshake targets · ${entry.handshakeTargets.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = NrOnSurfaceVariant,
+                        )
+                        entry.handshakeTargets.forEach { target ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                                ) {
+                                    Text(
+                                        text = target.ssid.ifBlank { "(hidden SSID)" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = NrOnSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = target.bssid,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                        ),
+                                        color = NrOnSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                                if (target.captureCount > 1) {
+                                    NetworkStatusBadge(
+                                        text = "${target.captureCount} captures",
+                                        color = StatusNeutral,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        if (entry.ssids.isNotEmpty()) {
+                            Text(
+                                text = "SSIDs · ${entry.ssids.joinToString(", ")}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NrOnSurface,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (entry.bssids.isNotEmpty()) {
+                            Text(
+                                text = "BSSIDs · ${entry.bssids.joinToString(", ")}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                ),
+                                color = NrOnSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    entry.sha256?.let { hash ->
+                        Text(
+                            text = "SHA-256 · ${hash.take(24)}…",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                            ),
+                            color = NrOnSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    duplicateSource?.let {
+                        Text(
+                            text = "Duplicate of $it",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StatusAmber,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (entry.protectedByCount > 0) {
+                        Text(
+                            text = "Deletion disabled: ${entry.protectedByCount} saved session(s) " +
+                                "reference this capture.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StatusAmber,
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpen,
+                        enabled = if (credentialAvailable) {
+                            true
+                        } else {
+                            entry.readable && entry.uriString.isNotBlank()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                    ) {
+                        Text(
+                            text = if (credentialAvailable) {
+                                "Open Credentials"
+                            } else {
+                                "Open in Cracker"
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = onShare,
+                            enabled = entry.uriString.isNotBlank(),
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        ) {
+                            Text("Share", maxLines = 1)
+                        }
+                        TextButton(
+                            onClick = onDelete,
+                            enabled = entry.protectedByCount == 0,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                "Delete",
+                                color = if (entry.protectedByCount > 0) {
+                                    NrOnSurfaceVariant
+                                } else {
+                                    StatusRed
+                                },
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -713,6 +878,9 @@ private fun sharePcapEntry(context: Context, entry: PcapManagerEntry) {
 
 private fun pcapFileCountLabel(count: Int): String =
     if (count == 1) "1 file" else "$count files"
+
+private fun handshakeCountLabel(count: Int): String =
+    if (count == 1) "1 handshake" else "$count handshakes"
 
 private fun formatPcapSize(bytes: Long): String = when {
     bytes >= 1_048_576L -> String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)

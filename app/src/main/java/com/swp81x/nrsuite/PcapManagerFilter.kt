@@ -95,3 +95,28 @@ internal fun formatPcapManagerDeleteMessage(
     }
     return if (parts.isEmpty()) "No PCAP files deleted" else parts.joinToString(" · ")
 }
+
+internal fun groupPcapHandshakeTargets(
+    rawTargets: List<Pair<String?, String?>>,
+): List<PcapHandshakeTarget> {
+    val grouped = linkedMapOf<Pair<String, String>, Int>()
+    rawTargets.forEach { (rawSsid, rawBssid) ->
+        val bssid = rawBssid?.trim()?.uppercase(Locale.US).orEmpty()
+        if (bssid.isBlank()) return@forEach
+        val ssid = rawSsid?.trim().orEmpty()
+        val key = ssid to bssid
+        grouped[key] = (grouped[key] ?: 0) + 1
+    }
+    return grouped
+        .map { (target, count) ->
+            PcapHandshakeTarget(
+                ssid = target.first,
+                bssid = target.second,
+                captureCount = count,
+            )
+        }
+        .sortedWith(
+            compareBy<PcapHandshakeTarget> { it.ssid.ifBlank { "\uFFFF" }.lowercase(Locale.US) }
+                .thenBy { it.bssid },
+        )
+}

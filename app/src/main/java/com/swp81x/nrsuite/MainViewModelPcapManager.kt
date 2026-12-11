@@ -14,6 +14,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+data class PcapHandshakeTarget(
+    val ssid: String,
+    val bssid: String,
+    val captureCount: Int = 1,
+)
+
 data class PcapManagerEntry(
     val id: String,
     val displayName: String,
@@ -28,10 +34,12 @@ data class PcapManagerEntry(
     val handshakeCount: Int,
     val ssids: List<String>,
     val bssids: List<String>,
+    val handshakeTargets: List<PcapHandshakeTarget> = emptyList(),
     val cracked: Boolean,
     val usedByCount: Int,
     val protectedByCount: Int,
     val duplicateOfId: String?,
+    val credentialSessionId: String? = null,
 )
 
 data class PcapManagerDeleteFeedback(
@@ -84,6 +92,26 @@ internal fun MainViewModel.refreshPcapManagerImpl() {
                     ?.filter { it.isNotBlank() }
                     ?.distinct()
                     .orEmpty()
+                val handshakeTargets = groupPcapHandshakeTargets(
+                    analysis?.completeCandidates
+                        ?.mapNotNull { candidate ->
+                            val bssid = candidate.handshake.bssid
+                                ?.toPcapMacString()
+                                ?: return@mapNotNull null
+                            val ssid = candidate.ssid
+                                ?.trim()
+                                ?.takeIf { it.isNotBlank() }
+                                ?: analysis.detectedSsids
+                                    .firstOrNull { detected ->
+                                        detected.bssid.equals(bssid, ignoreCase = true)
+                                    }
+                                    ?.ssid
+                                    ?.trim()
+                                    .orEmpty()
+                            ssid to bssid
+                        }
+                        .orEmpty(),
+                )
                 val key = normalizePcapReference(source.storagePath)
                 val isExternal = source.pcapUri != null
                 val shareUri = if (isExternal) {
@@ -103,7 +131,7 @@ internal fun MainViewModel.refreshPcapManagerImpl() {
                     capture.status == HandshakeCrackStatus.CRACKED &&
                         normalizePcapReference(capture.storageKey) == key
                 }
-                val matchedCredential = credentialSessions.any { session ->
+                val matchedCredentialSession = credentialSessions.firstOrNull { session ->
                     session.credentials.any { it.status == CredentialStatus.CORRECT } &&
                         referencesTarget(session.bssid, bssids)
                 }
@@ -121,10 +149,12 @@ internal fun MainViewModel.refreshPcapManagerImpl() {
                     handshakeCount = analysis?.completeCandidates?.size ?: 0,
                     ssids = ssids,
                     bssids = bssids,
-                    cracked = matchedHandshakeCracked || matchedCredential,
+                    handshakeTargets = handshakeTargets,
+                    cracked = matchedHandshakeCracked || matchedCredentialSession != null,
                     usedByCount = usedBy,
                     protectedByCount = protectedBy,
                     duplicateOfId = null,
+                    credentialSessionId = matchedCredentialSession?.id,
                 )
             }
 
