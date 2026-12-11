@@ -212,7 +212,11 @@ internal fun PcapManagerScreen(
                     value = query,
                     onValueChange = { query = it },
                     placeholder = {
-                        Text("Search filename, SSID, BSSID, SHA-256, status…")
+                        Text(
+                            "Search captures…",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     },
                     leadingIcon = {
                         Icon(Icons.Default.Search, contentDescription = null)
