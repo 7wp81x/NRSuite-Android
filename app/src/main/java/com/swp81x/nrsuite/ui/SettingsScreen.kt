@@ -543,7 +543,7 @@ internal fun SettingsScreen(
                     Text(
                         text = "No supported USB serial device found. Plug in the board and tap Refresh.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = StatusAmber,
+                        color = NrOnSurfaceVariant,
                     )
                 } else {
                     val flashDeviceIds = devices.map { it.device.deviceId.toString() }
@@ -693,7 +693,7 @@ internal fun SettingsScreen(
                             "No local firmware .bin selected"
                         },
                         style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                        color = if (firmwareFileName == null) StatusAmber else NrOnSurface,
+                        color = if (firmwareFileName == null) NrOnSurfaceVariant else NrOnSurface,
                     )
                     BoardProfileInfo(
                         profile = firmwareChipFromFirmwareName(firmwareFileName)
@@ -728,7 +728,7 @@ internal fun SettingsScreen(
                         Text(
                             text = "Select a device above to choose a local firmware.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = StatusAmber,
+                            color = NrOnSurfaceVariant,
                         )
                     }
                 } else {
@@ -736,7 +736,7 @@ internal fun SettingsScreen(
                         Text(
                             text = "Checking for updates…",
                             style = MaterialTheme.typography.bodySmall,
-                            color = StatusAmber,
+                            color = NrOnSurfaceVariant,
                         )
                         Spacer(Modifier.height(4.dp))
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -744,7 +744,7 @@ internal fun SettingsScreen(
                         Text(
                             text = "No firmware releases cached yet.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = StatusAmber,
+                            color = NrOnSurfaceVariant,
                         )
                         Spacer(Modifier.height(4.dp))
                         NrSecondaryButton(
@@ -834,7 +834,7 @@ internal fun SettingsScreen(
                             Text(
                                 text = "Select a target board family first.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = StatusAmber,
+                                color = NrOnSurfaceVariant,
                             )
                         } else if (assetCandidates.isEmpty()) {
                             Spacer(Modifier.height(4.dp))
@@ -850,7 +850,7 @@ internal fun SettingsScreen(
                                 text = "Select a firmware asset; its variant also selects the " +
                                     "board profile.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = StatusAmber,
+                                color = NrOnSurfaceVariant,
                             )
                         }
                         BoardProfileInfo(selectedBoardProfile, selectedAsset?.name)
@@ -918,7 +918,11 @@ internal fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall.copy(
                             fontFamily = FontFamily.Monospace,
                         ),
-                        color = if (firmwareExpectedSha256 != null) StatusGreen else StatusAmber,
+                        color = if (firmwareExpectedSha256 != null) {
+                            StatusGreen
+                        } else {
+                            NrOnSurfaceVariant
+                        },
                     )
                 }
 
@@ -1023,7 +1027,7 @@ internal fun SettingsScreen(
                             text = "Writes any .bin at this address. NRSuite firmware/chip " +
                                 "compatibility checks are disabled in this mode.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = StatusAmber,
+                            color = NrOnSurfaceVariant,
                         )
                         customOffsetValidation.error?.let { error ->
                             Spacer(Modifier.height(4.dp))
@@ -1052,7 +1056,11 @@ internal fun SettingsScreen(
                                         "the device reports it."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (range.boundsChecked) StatusGreen else StatusAmber,
+                                color = if (range.boundsChecked) {
+                                    StatusGreen
+                                } else {
+                                    NrOnSurfaceVariant
+                                },
                             )
                         }
                         Spacer(Modifier.height(4.dp))
@@ -1106,7 +1114,7 @@ internal fun SettingsScreen(
                                         "This arbitrary-image write can overwrite critical flash " +
                                         "regions and make the target unbootable.\n\n" +
                                         "Do not unplug during the process.",
-                                    color = StatusAmber,
+                                    color = NrOnSurfaceVariant,
                                 )
                             } else {
                                 Text(
