@@ -114,3 +114,17 @@ internal fun formatFirmwareHex(value: Long): String =
  * already-validated offset explicitly.
  */
 internal fun firmwareFlashWriteOffset(customOffset: Long?): Long = customOffset ?: 0L
+
+/**
+ * Manual bootloader recovery only helps when the serial/ROM handshake or write
+ * path failed. Checksum, image, and offset validation failures must be fixed
+ * before retrying, otherwise manual recovery just repeats the same safe abort.
+ */
+internal fun firmwareFlashFailureAllowsManualRecovery(status: String?): Boolean {
+    if (status?.startsWith("Flash failed") != true) return false
+    val normalized = status.lowercase(Locale.US)
+    return !normalized.contains("sha-256 verification failed") &&
+        !normalized.contains("invalid custom flash offset") &&
+        !normalized.contains("firmware image targets") &&
+        !normalized.contains("could not read the selected firmware image")
+}

@@ -100,4 +100,25 @@ class FirmwareFlashOffsetTest {
         assertEquals(0L, firmwareFlashWriteOffset(null))
         assertEquals(0x10000L, firmwareFlashWriteOffset(0x10000L))
     }
+
+    @Test
+    fun `manual recovery is only offered for transport and write failures`() {
+        assertTrue(
+            firmwareFlashFailureAllowsManualRecovery(
+                "Flash failed: Failed to connect to ROM bootloader",
+            ),
+        )
+        assertFalse(
+            firmwareFlashFailureAllowsManualRecovery(
+                "Flash failed: Firmware SHA-256 verification failed before flashing",
+            ),
+        )
+        assertFalse(
+            firmwareFlashFailureAllowsManualRecovery(
+                "Flash failed: Invalid custom flash offset: not aligned",
+            ),
+        )
+        assertFalse(firmwareFlashFailureAllowsManualRecovery(null))
+        assertFalse(firmwareFlashFailureAllowsManualRecovery("Flash complete at 0x0"))
+    }
 }

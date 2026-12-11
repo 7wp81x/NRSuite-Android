@@ -3092,12 +3092,14 @@ private fun NRSuiteSettingsRoute(
     val selectedFlashTargetFirmwareVersion by
         viewModel.firmwareTargetFirmwareVersion.collectAsState()
     val selectedFlashTargetFlashSize by viewModel.firmwareTargetFlashSize.collectAsState()
+    val firmwareExpectedSha256 by viewModel.firmwareExpectedSha256.collectAsState()
     SettingsScreen(
         connectionState = connectionState,
         exportDirectoryName = exportDirectoryName,
         storageAccessIssue = storageAccessIssue,
         firmwareFileName = firmwareFileName,
         firmwareFlashSize = firmwareFlashSize,
+        firmwareExpectedSha256 = firmwareExpectedSha256,
         firmwareFlashing = firmwareFlashing,
         firmwareFlashProgress = firmwareFlashProgress,
         firmwareFlashStatus = firmwareFlashStatus,

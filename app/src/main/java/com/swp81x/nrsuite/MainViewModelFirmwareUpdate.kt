@@ -7,6 +7,9 @@ import com.swp81x.nrsuite.core.log.LogLevel
 import com.swp81x.nrsuite.core.update.FirmwareAssetDownloadState
 import com.swp81x.nrsuite.core.update.ChecksumUtils
 import com.swp81x.nrsuite.core.update.ReleaseInfo
+import com.swp81x.nrsuite.core.update.deleteFirmwareChecksumSidecar
+import com.swp81x.nrsuite.core.update.readFirmwareChecksumSidecar
+import com.swp81x.nrsuite.core.update.writeFirmwareChecksumSidecar
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.core.update.compatibleFirmwareAssetsForDevice
 import com.swp81x.nrsuite.core.update.firmwareChipFromAssetName
@@ -54,9 +57,29 @@ internal fun MainViewModel.prepareFirmwareAssetSelectionImpl(
     )
     val exists = destination.exists() && destination.length() > 0L
     if (exists) {
+        val expectedSha256 = readFirmwareChecksumSidecar(destination)
+        if (expectedSha256 == null) {
+            // A cached remote image without its pinned checksum can no longer
+            // be treated as trusted. Force a fresh download rather than
+            // silently reusing bytes that may have been replaced on disk.
+            destination.delete()
+            val current = _firmwareAssetDownload.value
+            if (current is FirmwareAssetDownloadState.Downloaded &&
+                current.fileName == destination.name
+            ) {
+                _firmwareAssetDownload.value = FirmwareAssetDownloadState.Idle
+            }
+            appendLog(
+                "Cached firmware ${destination.name} has no trusted SHA-256 sidecar; " +
+                    "download it again before flashing.",
+                level = LogLevel.ERROR,
+                tag = "update",
+            )
+            return
+        }
         if (_firmwareFlashName.value != destination.name) {
             downloadedFirmwarePath = destination.absolutePath
-            selectDownloadedFirmwareImpl(destination)
+            selectDownloadedFirmwareImpl(destination, expectedSha256)
         }
         val current = _firmwareAssetDownload.value
         if (current !is FirmwareAssetDownloadState.Downloaded ||
@@ -96,10 +119,14 @@ internal fun MainViewModel.downloadFirmwareAssetImpl(
         "updates/firmware/${sanitizeFirmwareName(releaseTag)}-${sanitizeFirmwareName(assetName)}",
     )
     if (destination.exists() && destination.length() > 0L) {
-        downloadedFirmwarePath = destination.absolutePath
-        selectDownloadedFirmwareImpl(destination)
-        _firmwareAssetDownload.value = FirmwareAssetDownloadState.Downloaded(destination.name)
-        return
+        val expectedSha256 = readFirmwareChecksumSidecar(destination)
+        if (expectedSha256 != null) {
+            downloadedFirmwarePath = destination.absolutePath
+            selectDownloadedFirmwareImpl(destination, expectedSha256)
+            _firmwareAssetDownload.value = FirmwareAssetDownloadState.Downloaded(destination.name)
+            return
+        }
+        destination.delete()
     }
 
     _firmwareAssetDownload.value = FirmwareAssetDownloadState.Downloading(percent = null)
@@ -128,9 +155,10 @@ internal fun MainViewModel.downloadFirmwareAssetImpl(
                     }
                     DownloadState.Completed -> {
                         if (destination.exists() && destination.length() > 0L) {
-                            val verified = verifyFirmwareAsset(release, asset.name, destination)
-                            if (!verified) {
+                            val verification = verifyFirmwareAsset(release, asset.name, destination)
+                            if (!verification.ok) {
                                 destination.delete()
+                                deleteFirmwareChecksumSidecar(destination)
                                 _firmwareAssetDownload.value =
                                     FirmwareAssetDownloadState.Failed("SHA-256 verification failed")
                                 appendLog(
@@ -139,12 +167,32 @@ internal fun MainViewModel.downloadFirmwareAssetImpl(
                                 )
                                 return@collect
                             }
+                            verification.expectedSha256?.let { expected ->
+                                if (!writeFirmwareChecksumSidecar(destination, expected)) {
+                                    appendLog(
+                                        "Could not persist the pinned SHA-256 sidecar for " +
+                                            "${asset.name}; the image must be downloaded again " +
+                                            "after an app restart.",
+                                        level = LogLevel.ERROR,
+                                        tag = "update",
+                                    )
+                                }
+                            }
                             purgeOldFirmwareFiles(destination, asset.name)
                             downloadedFirmwarePath = destination.absolutePath
-                            selectDownloadedFirmwareImpl(destination)
+                            selectDownloadedFirmwareImpl(
+                                destination,
+                                verification.expectedSha256,
+                            )
                             _firmwareAssetDownload.value =
                                 FirmwareAssetDownloadState.Downloaded(destination.name)
-                            appendLog("Firmware downloaded: ${asset.name}", tag = "update")
+                            appendLog(
+                                "Firmware downloaded: ${asset.name}" +
+                                    verification.expectedSha256
+                                        ?.let { " (SHA-256 verified)" }
+                                        .orEmpty(),
+                                tag = "update",
+                            )
                         } else {
                             _firmwareAssetDownload.value =
                                 FirmwareAssetDownloadState.Failed("Downloaded firmware is empty")
@@ -201,11 +249,15 @@ internal fun MainViewModel.prepareFirmwareFlasherForDiagnosticImpl(
     _firmwareFlashUri.value = null
     _firmwareFlashName.value = null
     _firmwareFlashSize.value = 0
+    _firmwareExpectedSha256.value = null
     _firmwareFlashProgress.value = 0
     _firmwareFlashStatus.value = null
 }
 
-internal fun MainViewModel.selectDownloadedFirmwareImpl(file: File) {
+internal fun MainViewModel.selectDownloadedFirmwareImpl(
+    file: File,
+    expectedSha256: String? = readFirmwareChecksumSidecar(file),
+) {
     runCatching {
         val uri = FileProvider.getUriForFile(
             app,
@@ -215,9 +267,17 @@ internal fun MainViewModel.selectDownloadedFirmwareImpl(file: File) {
         _firmwareFlashUri.value = uri
         _firmwareFlashName.value = file.name
         _firmwareFlashSize.value = file.length()
+        _firmwareExpectedSha256.value = expectedSha256
         _firmwareFlashProgress.value = 0
         _firmwareFlashStatus.value = null
-        appendLog("Firmware image selected: ${file.name}")
+        appendLog(
+            "Firmware image selected: ${file.name}" +
+                if (expectedSha256 != null) {
+                    " (SHA-256 pinned; re-verified before flash)."
+                } else {
+                    " (no trusted SHA-256 available)."
+                },
+        )
     }.onFailure { error ->
         _firmwareAssetDownload.value =
             FirmwareAssetDownloadState.Failed(error.message ?: "Could not select firmware")
@@ -231,34 +291,42 @@ internal fun MainViewModel.selectDownloadedFirmwareImpl(file: File) {
 private fun sanitizeFirmwareName(raw: String): String =
     raw.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
+private data class FirmwareAssetVerification(
+    val ok: Boolean,
+    val expectedSha256: String?,
+)
+
 private suspend fun MainViewModel.verifyFirmwareAsset(
     release: ReleaseInfo,
     assetName: String,
     file: File,
-): Boolean {
+): FirmwareAssetVerification {
     val sumsAsset = release.assets.firstOrNull {
         it.name.equals("SHA256SUMS", ignoreCase = true)
     } ?: run {
         appendLog("No SHA256SUMS asset in ${release.tag}; skipping verification.", tag = "update")
-        return true
+        return FirmwareAssetVerification(ok = true, expectedSha256 = null)
     }
 
     val sumsText = ChecksumUtils.fetchText(sumsAsset.url)
     if (sumsText.isNullOrBlank()) {
         appendLog("Could not download SHA256SUMS for ${release.tag}.", level = LogLevel.ERROR)
-        return false
+        return FirmwareAssetVerification(ok = false, expectedSha256 = null)
     }
     val expected = ChecksumUtils.expectedHashFor(sumsText, assetName)
     if (expected.isNullOrBlank()) {
         appendLog("No checksum entry for $assetName in SHA256SUMS.", level = LogLevel.ERROR)
-        return false
+        return FirmwareAssetVerification(ok = false, expectedSha256 = null)
     }
     val actual = ChecksumUtils.sha256(file)
     if (actual == null) {
         appendLog("Could not compute SHA-256 for $assetName.", level = LogLevel.ERROR)
-        return false
+        return FirmwareAssetVerification(ok = false, expectedSha256 = expected)
     }
-    return actual.equals(expected, ignoreCase = true)
+    return FirmwareAssetVerification(
+        ok = actual.equals(expected, ignoreCase = true),
+        expectedSha256 = expected,
+    )
 }
 
 private fun purgeOldFirmwareFiles(current: File, assetName: String) {
@@ -270,6 +338,7 @@ private fun purgeOldFirmwareFiles(current: File, assetName: String) {
             firmwareChipFromAssetName(file.name) == chip
         ) {
             runCatching { file.delete() }
+            deleteFirmwareChecksumSidecar(file)
         }
     }
 }

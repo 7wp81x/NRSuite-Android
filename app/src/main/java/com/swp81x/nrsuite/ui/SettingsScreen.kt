@@ -138,6 +138,7 @@ import com.swp81x.nrsuite.core.oui.OuiDatabaseStatus
 import com.swp81x.nrsuite.core.defense.OuiRuleAction
 import com.swp81x.nrsuite.core.defense.normalizeOuiPrefix
 import com.swp81x.nrsuite.core.flasher.formatFirmwareHex
+import com.swp81x.nrsuite.core.flasher.firmwareFlashFailureAllowsManualRecovery
 import com.swp81x.nrsuite.core.flasher.validateFirmwareCustomFlashOffset
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.core.update.AppUpdateInfo
@@ -189,6 +190,7 @@ internal fun SettingsScreen(
     storageAccessIssue: String? = null,
     firmwareFileName: String?,
     firmwareFlashSize: Long,
+    firmwareExpectedSha256: String? = null,
     firmwareFlashing: Boolean,
     firmwareFlashProgress: Int,
     firmwareFlashStatus: String?,
@@ -904,6 +906,22 @@ internal fun SettingsScreen(
                     }
                 }
 
+                if (firmwareFileName != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = if (firmwareExpectedSha256 != null) {
+                            "Integrity · SHA-256 pinned ${firmwareExpectedSha256.take(16)}… " +
+                                "(re-verified before write)"
+                        } else {
+                            "Integrity · no trusted SHA-256 available for this image"
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                        ),
+                        color = if (firmwareExpectedSha256 != null) StatusGreen else StatusAmber,
+                    )
+                }
+
                 Spacer(Modifier.height(12.dp))
 
                 if (!firmwareSourceRemote && !customOffsetMode) {
@@ -1189,7 +1207,7 @@ internal fun SettingsScreen(
                         }
                     }
                 } else if (!firmwareFlashing &&
-                    firmwareFlashStatus?.startsWith("Flash failed") == true
+                    firmwareFlashFailureAllowsManualRecovery(firmwareFlashStatus)
                 ) {
                     Spacer(Modifier.height(10.dp))
                     NrSecondaryButton(

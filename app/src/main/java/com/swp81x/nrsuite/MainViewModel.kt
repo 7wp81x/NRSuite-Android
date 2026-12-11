@@ -508,6 +508,10 @@ class MainViewModel(internal val app: Application) {
     internal val _firmwareFlashSize = MutableStateFlow(0L)
     val firmwareFlashSize: StateFlow<Long> = _firmwareFlashSize.asStateFlow()
 
+    internal val _firmwareExpectedSha256 = MutableStateFlow<String?>(null)
+    val firmwareExpectedSha256: StateFlow<String?> =
+        _firmwareExpectedSha256.asStateFlow()
+
     internal val _firmwareFlashing = MutableStateFlow(false)
     val firmwareFlashing: StateFlow<Boolean> = _firmwareFlashing.asStateFlow()
 

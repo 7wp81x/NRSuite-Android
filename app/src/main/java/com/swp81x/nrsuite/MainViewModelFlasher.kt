@@ -44,6 +44,7 @@ internal fun MainViewModel.setFirmwareFlashFileImpl(uri: Uri, name: String?) {
         _firmwareFlashUri.value = null
         _firmwareFlashName.value = null
         _firmwareFlashSize.value = 0
+        _firmwareExpectedSha256.value = null
         val message = "Select a .bin firmware image (got '$resolvedName')."
         appendLog(message, level = LogLevel.ERROR)
         _toastMessage.value = message
@@ -52,7 +53,11 @@ internal fun MainViewModel.setFirmwareFlashFileImpl(uri: Uri, name: String?) {
     _firmwareFlashUri.value = uri
     _firmwareFlashName.value = resolvedName
     _firmwareFlashSize.value = queryDocumentSizeImpl(uri)
-    appendLog("Firmware image selected: ${_firmwareFlashName.value}")
+    _firmwareExpectedSha256.value = null
+    appendLog(
+        "Firmware image selected: ${_firmwareFlashName.value} " +
+            "(no trusted SHA-256 available for local SAF files).",
+    )
 }
 
 internal fun MainViewModel.queryDocumentDisplayNameImpl(uri: Uri): String? {
@@ -97,6 +102,7 @@ internal fun MainViewModel.clearFirmwareFlashFileImpl() {
     _firmwareFlashUri.value = null
     _firmwareFlashName.value = null
     _firmwareFlashSize.value = 0
+    _firmwareExpectedSha256.value = null
     _firmwareFlashProgress.value = 0
     _firmwareFlashStatus.value = null
 }
@@ -375,6 +381,25 @@ internal fun MainViewModel.startFirmwareFlashImpl(
             }
 
             val writeOffset = firmwareFlashWriteOffset(customOffset)
+            val expectedSha256 = _firmwareExpectedSha256.value
+            if (expectedSha256 != null) {
+                val actualSha256 = com.swp81x.nrsuite.core.update.ChecksumUtils.sha256(bytes)
+                if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
+                    throw IOException(
+                        "Firmware SHA-256 verification failed before flashing " +
+                            "(expected ${expectedSha256.take(16)}…, got ${actualSha256.take(16)}…).",
+                    )
+                }
+                appendLog(
+                    "Firmware SHA-256 verified before flashing: ${expectedSha256.take(16)}…",
+                    tag = "flasher",
+                )
+            } else {
+                appendLog(
+                    "Firmware SHA-256 was not verified: no trusted checksum is pinned for this image.",
+                    tag = "flasher",
+                )
+            }
             if (customOffset != null) {
                 val validation = validateFirmwareFlashRange(
                     offset = customOffset,
