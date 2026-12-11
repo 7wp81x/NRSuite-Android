@@ -567,6 +567,7 @@ internal fun HomeScreen(
                     icon = Icons.Default.Build,
                     iconTint = categoryColor("Utilities"),
                     moduleIds = listOf(
+                        "ducky",
                         "wpa_cracker",
                         "pcap22000",
                         "wordlist_generator",
@@ -579,7 +580,7 @@ internal fun HomeScreen(
                     name = "HID",
                     icon = Icons.Default.Keyboard,
                     iconTint = categoryColor("HID"),
-                    moduleIds = listOf("ducky", "ble", "badusb", "pin_bruteforce"),
+                    moduleIds = listOf("ble", "badusb", "pin_bruteforce"),
                     available = true,
                 ),
                 CategorySpec(

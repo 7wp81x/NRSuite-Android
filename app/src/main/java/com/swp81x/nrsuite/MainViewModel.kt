@@ -152,6 +152,8 @@ import com.swp81x.nrsuite.core.wps.WpsPinSource
 import com.swp81x.nrsuite.core.wps.WpsPinStore
 import com.swp81x.nrsuite.core.wpa.EvilTwinResult
 import com.swp81x.nrsuite.core.sniff.SniffRequest
+import com.swp81x.nrsuite.core.ducky.DuckyScriptEntry
+import com.swp81x.nrsuite.core.ducky.DuckyScriptStore
 import com.swp81x.nrsuite.core.storage.StorageFile
 import com.hoho.android.usbserial.driver.CdcAcmSerialDriver
 import com.swp81x.nrsuite.core.usb.UsbSerialDevice
@@ -1393,6 +1395,14 @@ class MainViewModel(internal val app: Application) {
 
     internal val _duckyScriptMap = MutableStateFlow<Map<String, String>>(emptyMap())
     val duckyScriptMap: StateFlow<Map<String, String>> = _duckyScriptMap.asStateFlow()
+
+    internal val duckyScriptStore = DuckyScriptStore(File(app.filesDir, "DuckyScripts"))
+    internal val _duckyScriptEntries = MutableStateFlow<List<DuckyScriptEntry>>(emptyList())
+    val duckyScriptEntries: StateFlow<List<DuckyScriptEntry>> =
+        _duckyScriptEntries.asStateFlow()
+
+    internal val _duckyScriptsLoading = MutableStateFlow(true)
+    val duckyScriptsLoading: StateFlow<Boolean> = _duckyScriptsLoading.asStateFlow()
 
     internal val _badUsbUploading = MutableStateFlow(false)
     val badUsbUploading: StateFlow<Boolean> = _badUsbUploading.asStateFlow()

@@ -600,11 +600,10 @@ internal val modules = listOf(
 
     ModuleCardSpec(
         id = "ducky",
-        title = "Ducky Editor",
-        description = "Create, import, and export DuckyScript payloads.",
+        title = "DuckyScript Studio",
+        description = "Manage, edit, and reuse DuckyScript payloads for BadUSB and BLE HID.",
         icon = Icons.Default.Code,
-        category = "HID",
-        radio = "USB",
+        category = "Utilities",
         available = true,
     ),
 

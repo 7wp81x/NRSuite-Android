@@ -382,6 +382,8 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     val badUsbArmedFingerprints by viewModel.badUsbArmedFingerprints.collectAsState()
     val badUsbTargetDevice by viewModel.badUsbTargetDevice.collectAsState()
     val duckyScripts by viewModel.duckyScriptMap.collectAsState()
+    val duckyScriptEntries by viewModel.duckyScriptEntries.collectAsState()
+    val duckyScriptsLoading by viewModel.duckyScriptsLoading.collectAsState()
     val bleAdvertising by viewModel.bleAdvertising.collectAsState()
     val bleSessionActive by viewModel.bleSessionActive.collectAsState()
     val bleLinkConnected by viewModel.bleLinkConnected.collectAsState()
@@ -2418,10 +2420,19 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             }
 
             activeModuleId == "ducky" -> {
-                DuckyEditorScreen(
-                    savedScripts = duckyScripts,
+                DuckyScriptStudioScreen(
+                    entries = duckyScriptEntries,
+                    loading = duckyScriptsLoading,
                     onSaveScript = viewModel::saveDuckyScript,
                     onDeleteScript = viewModel::deleteDuckyScript,
+                    onUseInBadUsb = { name ->
+                        viewModel.useBadUsbSavedScript(name)
+                        activeModuleId = "badusb"
+                    },
+                    onUseInBleHid = { name ->
+                        viewModel.useBleSavedScript(name)
+                        activeModuleId = "ble"
+                    },
                     modifier = Modifier,
                 )
             }

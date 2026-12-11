@@ -4,6 +4,7 @@ import android.hardware.usb.UsbDevice
 import android.net.Uri
 import android.util.Base64
 import com.swp81x.nrsuite.core.history.HistoryLevel
+import com.swp81x.nrsuite.core.log.LogLevel
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.core.storage.StorageFile
 import com.swp81x.nrsuite.core.usb.UsbSerialDeviceCatalog
@@ -38,16 +39,45 @@ internal fun MainViewModel.clearBadUsbPayloadImpl() {
 
 internal fun MainViewModel.saveDuckyScriptImpl(name: String, script: String) {
     val cleanName = name.trim()
-    if (cleanName.isBlank()) return
-    _duckyScriptMap.update { it + (cleanName to script) }
-    persistDuckyScriptsImpl()
-    appendLog("Saved DuckyScript '$cleanName'.")
+    if (cleanName.isBlank()) {
+        _toastMessage.value = "Script name cannot be blank."
+        return
+    }
+    scope.launch(Dispatchers.IO) {
+        runCatching {
+            duckyScriptStore.save(cleanName, script)
+        }.onSuccess {
+            refreshDuckyScriptsFromStore()
+            appendLog("Saved DuckyScript '$cleanName'.")
+            _toastMessage.value = "Saved DuckyScript '$cleanName'."
+        }.onFailure { error ->
+            val message = error.message ?: "Could not save DuckyScript."
+            appendLog("Could not save DuckyScript '$cleanName': $message", LogLevel.ERROR)
+            _toastMessage.value = message
+        }
+    }
 }
 
 internal fun MainViewModel.deleteDuckyScriptImpl(name: String) {
-    _duckyScriptMap.update { it - name }
-    persistDuckyScriptsImpl()
-    appendLog("Deleted DuckyScript '$name'.")
+    scope.launch(Dispatchers.IO) {
+        runCatching {
+            duckyScriptStore.delete(name)
+        }.onSuccess { deleted ->
+            refreshDuckyScriptsFromStore()
+            if (deleted) {
+                appendLog("Deleted DuckyScript '$name'.")
+                _toastMessage.value = "Deleted DuckyScript '$name'."
+            } else {
+                val message = "DuckyScript '$name' no longer exists."
+                appendLog(message, LogLevel.ERROR)
+                _toastMessage.value = message
+            }
+        }.onFailure { error ->
+            val message = error.message ?: "Could not delete DuckyScript."
+            appendLog("Could not delete DuckyScript '$name': $message", LogLevel.ERROR)
+            _toastMessage.value = message
+        }
+    }
 }
 
 internal fun MainViewModel.useBadUsbSavedScriptImpl(name: String) {
@@ -68,19 +98,65 @@ internal fun MainViewModel.useBleSavedScriptImpl(name: String) {
 }
 
 internal fun MainViewModel.loadDuckyScriptsImpl() {
-    val raw = preferences.getString(PREF_DUCKY_SCRIPTS, null) ?: return
-    runCatching {
-        val json = JSONObject(raw)
-        val map = mutableMapOf<String, String>()
-        json.keys().forEach { key -> map[key] = json.optString(key, "") }
-        _duckyScriptMap.value = map
+    scope.launch(Dispatchers.IO) {
+        _duckyScriptsLoading.value = true
+        try {
+            migrateLegacyDuckyScripts()
+            refreshDuckyScriptsFromStore()
+        } finally {
+            _duckyScriptsLoading.value = false
+        }
     }
 }
 
-internal fun MainViewModel.persistDuckyScriptsImpl() {
-    val json = JSONObject()
-    _duckyScriptMap.value.forEach { (name, script) -> json.put(name, script) }
-    preferences.edit().putString(PREF_DUCKY_SCRIPTS, json.toString()).apply()
+private fun MainViewModel.migrateLegacyDuckyScripts() {
+    val raw = preferences.getString(PREF_DUCKY_SCRIPTS, null) ?: return
+    val legacy = runCatching {
+        val json = JSONObject(raw)
+        buildMap {
+            json.keys().forEach { key -> put(key, json.optString(key, "")) }
+        }
+    }.getOrElse {
+        appendLog("Could not migrate legacy DuckyScripts.", LogLevel.ERROR)
+        return
+    }
+    var migrated = 0
+    var failed = 0
+    legacy.forEach { (name, script) ->
+        if (duckyScriptStore.get(name) == null) {
+            runCatching { duckyScriptStore.save(name, script) }
+                .onSuccess { migrated++ }
+                .onFailure { error ->
+                    failed++
+                    appendLog(
+                        "Could not migrate DuckyScript '$name': ${error.message}",
+                        LogLevel.ERROR,
+                    )
+                }
+        }
+    }
+    if (migrated > 0) {
+        appendLog("Migrated $migrated legacy DuckyScript payload(s) to file storage.")
+    }
+    // Keep the legacy JSON if any payload failed to migrate so a later launch
+    // can retry instead of silently losing scripts.
+    if (failed == 0) {
+        preferences.edit().remove(PREF_DUCKY_SCRIPTS).apply()
+    }
+}
+
+internal fun MainViewModel.refreshDuckyScriptsFromStore() {
+    runCatching { duckyScriptStore.list() }
+        .onSuccess { entries ->
+            _duckyScriptEntries.value = entries
+            _duckyScriptMap.value = entries.associate { it.name to it.script }
+        }
+        .onFailure { error ->
+            appendLog(
+                "Could not load DuckyScript library: ${error.message}",
+                LogLevel.ERROR,
+            )
+        }
 }
 
 internal fun MainViewModel.selectBadUsbTargetImpl(device: UsbDevice) {
