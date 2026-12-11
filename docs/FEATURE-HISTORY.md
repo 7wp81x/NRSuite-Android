@@ -73,6 +73,15 @@ Baseline commit before this batch:
   password into Credential Manager.
 - See `docs/REMOTE-EVIL-TWIN-SESSIONS.md`.
 
+### PCAP Manager
+- Added the Credentials `PCAP Manager` module.
+- Scans app-local and selected-root capture trees.
+- Shows size/date, SHA-256, handshake count, SSIDs/BSSIDs, source, and duplicates.
+- Detects content-hash duplicates and protects referenced captures.
+- Supports Open in WPA Cracker, Share, confirmed deletion, multi-select cleanup,
+  and refresh.
+- Added `docs/PCAP-MANAGER.md`.
+
 ### WPS Pixie Auto Queue reliability and RSSI policy
 - Replaced the -75 dBm hard cap with a recommended signal threshold.
 - Manual weak-target attempts now require an explicit `Try anyway` confirmation.

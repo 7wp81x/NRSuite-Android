@@ -559,6 +559,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             module.id == "credential_manager" ||
             module.id == "wpa_cracker" ||
             module.id == "pcap22000" ||
+            module.id == "pcap_manager" ||
             module.id == "wordlist_generator" ||
             module.id == "wordlist_manager" ||
             module.id == "mac_lookup" ||
@@ -2176,6 +2177,14 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             activeModuleId == "pcap22000" -> {
                 Pcap22000Route(
                     viewModel = viewModel,
+                    modifier = Modifier,
+                )
+            }
+
+            activeModuleId == "pcap_manager" -> {
+                PcapManagerRoute(
+                    viewModel = viewModel,
+                    onOpenCracker = { activeModuleId = "wpa_cracker" },
                     modifier = Modifier,
                 )
             }

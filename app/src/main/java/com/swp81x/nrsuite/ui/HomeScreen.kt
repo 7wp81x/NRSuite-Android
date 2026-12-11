@@ -576,6 +576,7 @@ internal fun HomeScreen(
                         "credential_manager",
                         "wpa_cracker",
                         "pcap22000",
+                        "pcap_manager",
                         "wordlist_generator",
                         "wordlist_manager",
                     ),

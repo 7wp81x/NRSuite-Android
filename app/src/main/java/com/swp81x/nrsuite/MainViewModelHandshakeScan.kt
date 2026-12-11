@@ -9,6 +9,7 @@ import com.swp81x.nrsuite.core.pcap.PcapReader
 import com.swp81x.nrsuite.core.wpa.WpaPcapAnalysis
 import com.swp81x.nrsuite.core.wpa.analyzeWpaPcap
 import java.io.File
+import java.io.InputStream
 import java.util.ArrayDeque
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -119,11 +120,13 @@ private data class CaptureScanResult(
     val missingSsid: Int,
 )
 
-private data class PcapScanSource(
+internal data class PcapScanSource(
     val displayName: String,
     val storagePath: String,
     val pcapUri: String?,
     val lastModified: Long,
+    val sizeBytes: Long,
+    val openInputStream: () -> InputStream?,
     val analyze: () -> WpaPcapAnalysis,
 )
 
@@ -162,7 +165,7 @@ private fun WpaPcapAnalysis.toCaptureEntries(
     return CaptureScanResult(entries = entries, missingSsid = missingSsid)
 }
 
-private fun MainViewModel.discoverPcapSources(): List<PcapScanSource> {
+internal fun MainViewModel.discoverPcapSources(): List<PcapScanSource> {
     val sources = mutableListOf<PcapScanSource>()
     val seen = mutableSetOf<String>()
 
@@ -173,6 +176,8 @@ private fun MainViewModel.discoverPcapSources(): List<PcapScanSource> {
                 storagePath = file.absolutePath,
                 pcapUri = null,
                 lastModified = file.lastModified(),
+                sizeBytes = file.length(),
+                openInputStream = { runCatching { file.inputStream() }.getOrNull() },
                 analyze = { analyzeWpaPcap(PcapReader(file)) },
             )
         }
@@ -188,6 +193,10 @@ private fun MainViewModel.discoverPcapSources(): List<PcapScanSource> {
             storagePath = key,
             pcapUri = key,
             lastModified = document.lastModified(),
+            sizeBytes = document.length(),
+            openInputStream = {
+                runCatching { app.contentResolver.openInputStream(document.uri) }.getOrNull()
+            },
             analyze = {
                 val input = app.contentResolver.openInputStream(document.uri)
                     ?: error("Could not open ${document.name ?: "selected capture"}")

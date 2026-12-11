@@ -1296,6 +1296,8 @@ class MainViewModel(internal val app: Application) {
     internal var wordlistDownloadJob: Job? = null
     internal val wordlistDownloadMetadataStore =
         WordlistDownloadMetadataStore(File(app.filesDir, "Wordlists"))
+    internal val _pcapManagerState = MutableStateFlow(PcapManagerUiState())
+    val pcapManagerState: StateFlow<PcapManagerUiState> = _pcapManagerState.asStateFlow()
 
     internal val _crackerSessions = MutableStateFlow<List<CrackerSessionSnapshot>>(emptyList())
     val crackerSessions: StateFlow<List<CrackerSessionSnapshot>> = _crackerSessions.asStateFlow()
@@ -2716,6 +2718,18 @@ class MainViewModel(internal val app: Application) {
     fun downloadWordlistSource(sourceId: String) = this.downloadWordlistSourceImpl(sourceId)
 
     fun cancelWordlistDownload() = this.cancelWordlistDownloadImpl()
+
+    fun refreshPcapManager() = this.refreshPcapManagerImpl()
+
+    fun togglePcapManagerSelection(id: String, selected: Boolean) =
+        this.togglePcapManagerSelectionImpl(id, selected)
+
+    fun clearPcapManagerSelection() = this.clearPcapManagerSelectionImpl()
+
+    fun deletePcapManagerEntries(ids: Set<String>) = this.deletePcapManagerEntriesImpl(ids)
+
+    fun openPcapManagerEntryInCracker(id: String) =
+        this.openPcapManagerEntryInCrackerImpl(id)
 
     fun refreshManagedWordlists() = this.refreshManagedWordlistsImpl()
 

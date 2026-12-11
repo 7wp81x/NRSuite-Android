@@ -539,6 +539,14 @@ internal val modules = listOf(
         available = true,
     ),
     ModuleCardSpec(
+        id = "pcap_manager",
+        title = "PCAP Manager",
+        description = "Inspect, deduplicate, share, and safely manage saved capture files.",
+        icon = Icons.Default.Folder,
+        category = "Credentials",
+        available = true,
+    ),
+    ModuleCardSpec(
         id = "wordlist_generator",
         title = "Wordlist Generator",
         description = "Build token-combination wordlists with case, leet, and suffix variants.",
