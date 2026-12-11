@@ -34,12 +34,19 @@ data class PcapManagerEntry(
     val duplicateOfId: String?,
 )
 
+data class PcapManagerDeleteFeedback(
+    val token: Long,
+    val message: String,
+    val hasFailure: Boolean,
+)
+
 data class PcapManagerUiState(
     val loading: Boolean = false,
     val entries: List<PcapManagerEntry> = emptyList(),
     val selectedIds: Set<String> = emptySet(),
     val message: String? = null,
     val error: String? = null,
+    val deleteFeedback: PcapManagerDeleteFeedback? = null,
 )
 
 internal fun MainViewModel.refreshPcapManagerImpl() {
@@ -205,15 +212,33 @@ internal fun MainViewModel.deletePcapManagerEntriesImpl(ids: Set<String>) {
             }
             if (success) deleted++ else failures += entry.displayName
         }
-        val message = buildString {
-            append("Deleted $deleted PCAP file(s).")
-            if (blocked > 0) append(" $blocked protected file(s) were kept.")
-            if (failures.isNotEmpty()) append(" Failed: ${failures.joinToString(", ")}.")
+        val summary = formatPcapManagerDeleteMessage(
+            deleted = deleted,
+            blocked = blocked,
+            failed = failures.size,
+        )
+        val logMessage = buildString {
+            append(summary)
+            if (failures.isNotEmpty()) append(". Failed: ${failures.joinToString(", ")}")
         }
-        appendLog(message, if (failures.isEmpty()) LogLevel.SUCCESS else LogLevel.ERROR)
-        _pcapManagerState.update { it.copy(selectedIds = emptySet(), message = message) }
+        appendLog(logMessage, if (failures.isEmpty()) LogLevel.SUCCESS else LogLevel.ERROR)
+        _pcapManagerState.update {
+            it.copy(
+                selectedIds = emptySet(),
+                message = logMessage,
+                deleteFeedback = PcapManagerDeleteFeedback(
+                    token = System.nanoTime(),
+                    message = summary,
+                    hasFailure = failures.isNotEmpty(),
+                ),
+            )
+        }
         refreshPcapManagerImpl()
     }
+}
+
+internal fun MainViewModel.clearPcapManagerDeleteFeedbackImpl() {
+    _pcapManagerState.update { it.copy(deleteFeedback = null) }
 }
 
 internal fun MainViewModel.openPcapManagerEntryInCrackerImpl(id: String): Boolean {

@@ -2728,6 +2728,8 @@ class MainViewModel(internal val app: Application) {
 
     fun deletePcapManagerEntries(ids: Set<String>) = this.deletePcapManagerEntriesImpl(ids)
 
+    fun clearPcapManagerDeleteFeedback() = this.clearPcapManagerDeleteFeedbackImpl()
+
     fun openPcapManagerEntryInCracker(id: String) =
         this.openPcapManagerEntryInCrackerImpl(id)
 
