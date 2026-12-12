@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -177,6 +178,10 @@ fun DuckyScriptStudioScreen(
     }
 
     fun exportScript(name: String, script: String) {
+        if (script.isBlank()) {
+            Toast.makeText(context, "Nothing to export.", Toast.LENGTH_SHORT).show()
+            return
+        }
         exportTarget = name to script
         exportLauncher.launch("${safeDuckyExportName(name)}.txt")
     }
@@ -184,28 +189,29 @@ fun DuckyScriptStudioScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .imePadding()
             .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = NrSurface),
             shape = RoundedCornerShape(12.dp),
         ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Default.Code,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                            .padding(end = 10.dp)
-                            .size(24.dp),
+                            .padding(end = 8.dp)
+                            .size(20.dp),
                     )
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = "DuckyScript Studio",
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = NrOnSurface,
                         )
@@ -544,6 +550,7 @@ private fun DuckyScriptLibraryCard(
                 )
                 DropdownMenuItem(
                     text = { Text("Export .txt") },
+                    enabled = entry.script.isNotBlank(),
                     onClick = {
                         menuExpanded = false
                         onExport()
@@ -605,7 +612,10 @@ private fun DuckyEditorTab(
                         Text("Save")
                     }
                     Spacer(Modifier.width(6.dp))
-                    TextButton(onClick = onExport) {
+                    TextButton(
+                        onClick = onExport,
+                        enabled = script.isNotBlank(),
+                    ) {
                         Text("Export")
                     }
                 }
@@ -635,11 +645,7 @@ private fun DuckyEditorTab(
             label = { Text("DuckyScript") },
             textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
             placeholder = { Text("STRING Hello from NRSuite") },
-        )
-        Text(
-            text = "Payloads are stored locally as files and remain inert until selected in BadUSB or BLE HID.",
-            style = MaterialTheme.typography.labelSmall,
-            color = NrOnSurfaceVariant,
+            maxLines = Int.MAX_VALUE,
         )
     }
 }
