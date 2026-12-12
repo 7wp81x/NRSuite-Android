@@ -384,6 +384,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     val duckyScripts by viewModel.duckyScriptMap.collectAsState()
     val duckyScriptEntries by viewModel.duckyScriptEntries.collectAsState()
     val duckyScriptsLoading by viewModel.duckyScriptsLoading.collectAsState()
+    val duckyCatalogState by viewModel.duckyCatalogState.collectAsState()
     val bleAdvertising by viewModel.bleAdvertising.collectAsState()
     val bleSessionActive by viewModel.bleSessionActive.collectAsState()
     val bleLinkConnected by viewModel.bleLinkConnected.collectAsState()
@@ -2423,6 +2424,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 DuckyScriptStudioScreen(
                     entries = duckyScriptEntries,
                     loading = duckyScriptsLoading,
+                    catalogState = duckyCatalogState,
                     onSaveScript = viewModel::saveDuckyScript,
                     onDeleteScript = viewModel::deleteDuckyScript,
                     onUseInBadUsb = { name ->
@@ -2433,6 +2435,9 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                         viewModel.useBleSavedScript(name)
                         activeModuleId = "ble"
                     },
+                    onLoadCatalog = viewModel::loadDuckyCatalog,
+                    onRefreshCatalog = viewModel::refreshDuckyCatalog,
+                    onDownloadCatalogPayload = viewModel::downloadDuckyCatalogPayload,
                     modifier = Modifier,
                 )
             }

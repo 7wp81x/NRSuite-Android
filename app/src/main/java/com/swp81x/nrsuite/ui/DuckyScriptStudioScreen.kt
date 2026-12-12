@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,13 +21,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -42,6 +46,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,9 +61,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.swp81x.nrsuite.DuckyCatalogUiState
+import com.swp81x.nrsuite.core.ducky.DuckyCatalogCategory
+import com.swp81x.nrsuite.core.ducky.DuckyCatalogPayload
 import com.swp81x.nrsuite.core.ducky.DuckyScriptEntry
 import com.swp81x.nrsuite.core.ducky.DuckyScriptStore
 import com.swp81x.nrsuite.ui.components.NetworkStatusBadge
+import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.NrPrimaryButton
 import com.swp81x.nrsuite.ui.components.NrSecondaryButton
 import com.swp81x.nrsuite.ui.components.RoundedTabRow
@@ -67,6 +76,7 @@ import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrSurface
 import com.swp81x.nrsuite.ui.theme.StatusAmber
 import com.swp81x.nrsuite.ui.theme.StatusGreen
+import com.swp81x.nrsuite.ui.theme.StatusNeutral
 import com.swp81x.nrsuite.ui.theme.StatusRed
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -74,6 +84,7 @@ import java.util.Locale
 
 private const val DUCKY_LIBRARY_TAB = 0
 private const val DUCKY_EDITOR_TAB = 1
+private const val DUCKY_DOWNLOAD_TAB = 2
 private const val MAX_DUCKY_IMPORT_BYTES = DuckyScriptStore.MAX_DUCKY_SCRIPT_BYTES
 
 private const val SAMPLE_DUCKY = """REM NRSuite DuckyScript
@@ -86,10 +97,14 @@ ENTER
 fun DuckyScriptStudioScreen(
     entries: List<DuckyScriptEntry>,
     loading: Boolean,
+    catalogState: DuckyCatalogUiState,
     onSaveScript: (String, String) -> Unit,
     onDeleteScript: (String) -> Unit,
     onUseInBadUsb: (String) -> Unit,
     onUseInBleHid: (String) -> Unit,
+    onLoadCatalog: () -> Unit,
+    onRefreshCatalog: () -> Unit,
+    onDownloadCatalogPayload: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -186,6 +201,15 @@ fun DuckyScriptStudioScreen(
         exportLauncher.launch("${safeDuckyExportName(name)}.txt")
     }
 
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == DUCKY_DOWNLOAD_TAB &&
+            catalogState.catalog == null &&
+            !catalogState.loading
+        ) {
+            onLoadCatalog()
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -226,7 +250,7 @@ fun DuckyScriptStudioScreen(
                 }
                 RoundedTabRow(
                     selectedIndex = selectedTab,
-                    tabs = listOf("Library", "Editor"),
+                    tabs = listOf("Library", "Editor", "Download"),
                     onSelect = {
                         focusManager.clearFocus()
                         selectedTab = it
@@ -238,45 +262,58 @@ fun DuckyScriptStudioScreen(
             }
         }
 
-        if (selectedTab == DUCKY_LIBRARY_TAB) {
-            DuckyLibraryTab(
-                entries = entries,
-                filteredEntries = filteredEntries,
-                duplicateHashes = duplicateHashes,
-                query = query,
-                onQueryChange = { query = it },
-                onClearQuery = { query = "" },
-                onNewScript = ::newScript,
-                onImport = { importLauncher.launch(arrayOf("text/plain", "*/*")) },
-                onOpenEntry = ::openEntry,
-                onUseInBadUsb = onUseInBadUsb,
-                onUseInBleHid = onUseInBleHid,
-                onExportEntry = ::exportScript,
-                onDeleteEntry = { deleteTarget = it },
-                modifier = Modifier.weight(1f),
-            )
-        } else {
-            DuckyEditorTab(
-                selectedName = selectedName,
-                selectedEntry = selectedEntry,
-                script = editorText,
-                hasUnsavedChanges = hasUnsavedChanges,
-                onScriptChange = { editorText = it },
-                onSave = {
-                    saveNameInput = selectedName.orEmpty()
-                    showSaveDialog = true
-                },
-                onExport = {
-                    exportScript(selectedName ?: "ducky", editorText)
-                },
-                onUseInBadUsb = selectedEntry?.let { entry ->
-                    { onUseInBadUsb(entry.name) }
-                },
-                onUseInBleHid = selectedEntry?.let { entry ->
-                    { onUseInBleHid(entry.name) }
-                },
-                modifier = Modifier.weight(1f),
-            )
+        when (selectedTab) {
+            DUCKY_LIBRARY_TAB -> {
+                DuckyLibraryTab(
+                    entries = entries,
+                    filteredEntries = filteredEntries,
+                    duplicateHashes = duplicateHashes,
+                    query = query,
+                    onQueryChange = { query = it },
+                    onClearQuery = { query = "" },
+                    onNewScript = ::newScript,
+                    onImport = { importLauncher.launch(arrayOf("text/plain", "*/*")) },
+                    onOpenEntry = ::openEntry,
+                    onUseInBadUsb = onUseInBadUsb,
+                    onUseInBleHid = onUseInBleHid,
+                    onExportEntry = ::exportScript,
+                    onDeleteEntry = { deleteTarget = it },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            DUCKY_EDITOR_TAB -> {
+                DuckyEditorTab(
+                    selectedName = selectedName,
+                    selectedEntry = selectedEntry,
+                    script = editorText,
+                    hasUnsavedChanges = hasUnsavedChanges,
+                    onScriptChange = { editorText = it },
+                    onSave = {
+                        saveNameInput = selectedName.orEmpty()
+                        showSaveDialog = true
+                    },
+                    onExport = {
+                        exportScript(selectedName ?: "ducky", editorText)
+                    },
+                    onUseInBadUsb = selectedEntry?.let { entry ->
+                        { onUseInBadUsb(entry.name) }
+                    },
+                    onUseInBleHid = selectedEntry?.let { entry ->
+                        { onUseInBleHid(entry.name) }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            DUCKY_DOWNLOAD_TAB -> {
+                DuckyDownloadTab(
+                    state = catalogState,
+                    onRefresh = onRefreshCatalog,
+                    onDownloadPayload = onDownloadCatalogPayload,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 
@@ -649,6 +686,333 @@ private fun DuckyEditorTab(
         )
     }
 }
+
+@Composable
+private fun DuckyDownloadTab(
+    state: DuckyCatalogUiState,
+    onRefresh: () -> Unit,
+    onDownloadPayload: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val catalog = state.catalog
+    var selectedPlatformId by rememberSaveable { mutableStateOf("") }
+    var selectedCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
+    val platforms = catalog?.platforms.orEmpty()
+    LaunchedEffect(catalog?.catalogId, catalog?.catalogVersion, platforms) {
+        if (selectedPlatformId !in platforms.map { it.id }) {
+            selectedPlatformId = platforms.firstOrNull()?.id.orEmpty()
+            selectedCategoryId = null
+        }
+    }
+
+    val platformCategories = catalog?.categories
+        ?.filter { it.platformId == selectedPlatformId }
+        ?.sortedBy { it.order }
+        .orEmpty()
+    if (selectedCategoryId != null &&
+        platformCategories.none { it.id == selectedCategoryId }
+    ) {
+        selectedCategoryId = null
+    }
+    val visiblePayloads = catalog?.payloads
+        ?.filter { payload ->
+            val category = catalog.categories.firstOrNull { it.id == payload.categoryId }
+            category?.platformId == selectedPlatformId &&
+                (selectedCategoryId == null || payload.categoryId == selectedCategoryId)
+        }
+        .orEmpty()
+    val categoryNameById = catalog?.categories?.associate { it.id to it.name }.orEmpty()
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = NrSurface),
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Download,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .padding(end = 8.dp)
+                            .size(20.dp),
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Payload catalog",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = NrOnSurface,
+                        )
+                        Text(
+                            text = when {
+                                catalog != null -> {
+                                    "${state.sourceLabel ?: "Catalog"} · " +
+                                        "v${catalog.catalogVersion} · " +
+                                        "${catalog.payloads.size} payload(s)"
+                                }
+                                state.loading -> "Loading catalog…"
+                                else -> "No catalog loaded"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                            ),
+                            color = NrOnSurfaceVariant,
+                        )
+                    }
+                    TextButton(onClick = onRefresh, enabled = !state.loading && !state.refreshing) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text("Refresh")
+                    }
+                }
+                if (state.loading || state.refreshing) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                catalog?.let {
+                    Text(
+                        text = "${it.repository} · ${it.license} · " +
+                            if (state.lastUpdatedAt != null) {
+                                "updated ${formatDuckyCatalogDate(state.lastUpdatedAt)}"
+                            } else {
+                                "bundled fallback"
+                            },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                    Text(
+                        text = it.attribution,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NrOnSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                state.message?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusGreen,
+                    )
+                }
+                state.error?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusRed,
+                    )
+                }
+            }
+        }
+
+        if (catalog == null) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = NrSurface),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Payload catalog unavailable", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "Refresh the remote catalog or check the bundled fallback in the app.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                }
+            }
+            return
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            platforms.forEach { platform ->
+                NrFilterChip(
+                    selected = selectedPlatformId == platform.id,
+                    onClick = {
+                        selectedPlatformId = platform.id
+                        selectedCategoryId = null
+                    },
+                    label = platform.name,
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            NrFilterChip(
+                selected = selectedCategoryId == null,
+                onClick = { selectedCategoryId = null },
+                label = "All categories",
+            )
+            platformCategories.forEach { category ->
+                NrFilterChip(
+                    selected = selectedCategoryId == category.id,
+                    onClick = {
+                        selectedCategoryId = if (selectedCategoryId == category.id) {
+                            null
+                        } else {
+                            category.id
+                        }
+                    },
+                    label = category.name,
+                )
+            }
+        }
+        Text(
+            text = "${visiblePayloads.size} payload(s) on this platform/category",
+            style = MaterialTheme.typography.labelMedium,
+            color = NrOnSurfaceVariant,
+        )
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (visiblePayloads.isEmpty()) {
+                item {
+                    Text(
+                        text = "No payloads match the selected platform/category.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                }
+            } else {
+                items(visiblePayloads, key = { it.id }) { payload ->
+                    val install = state.installedByPayloadId[payload.id]
+                    val installedCurrent = install != null &&
+                        install.sha256.equals(payload.sha256, ignoreCase = true)
+                    val updateAvailable = install != null && !installedCurrent
+                    DuckyCatalogPayloadCard(
+                        payload = payload,
+                        categoryName = categoryNameById[payload.categoryId] ?: payload.categoryId,
+                        installedCurrent = installedCurrent,
+                        updateAvailable = updateAvailable,
+                        downloading = state.downloadingPayloadId == payload.id,
+                        downloadProgress = state.downloadProgress,
+                        downloadBusy = state.downloadingPayloadId != null,
+                        onDownload = { onDownloadPayload(payload.id) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DuckyCatalogPayloadCard(
+    payload: DuckyCatalogPayload,
+    categoryName: String,
+    installedCurrent: Boolean,
+    updateAvailable: Boolean,
+    downloading: Boolean,
+    downloadProgress: Float?,
+    downloadBusy: Boolean,
+    onDownload: () -> Unit,
+) {
+    val riskColor = when (payload.risk) {
+        "low" -> StatusGreen
+        "medium" -> StatusAmber
+        else -> StatusRed
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = NrSurface),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = payload.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = NrOnSurface,
+                    )
+                    Text(
+                        text = "$categoryName · ${payload.author}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                }
+                when {
+                    installedCurrent -> NetworkStatusBadge("Installed", StatusGreen)
+                    updateAvailable -> NetworkStatusBadge("Update", StatusAmber)
+                }
+            }
+            Text(
+                text = payload.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = NrOnSurfaceVariant,
+            )
+            Text(
+                text = "${formatDuckySize(payload.sizeBytes)} · " +
+                    "${payload.risk} risk" +
+                    if (payload.requiresAdmin) " · admin" else "",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                ),
+                color = riskColor,
+            )
+            if (payload.tags.isNotEmpty()) {
+                Text(
+                    text = payload.tags.joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NrOnSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (downloading) {
+                    Text(
+                        text = if (downloadProgress != null) {
+                            "Downloading ${(downloadProgress * 100).toInt()}%"
+                        } else {
+                            "Downloading…"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                    NrPrimaryButton(
+                        text = when {
+                            installedCurrent -> "Installed"
+                            updateAvailable -> "Update"
+                            else -> "Download"
+                        },
+                        onClick = onDownload,
+                        enabled = !installedCurrent && !downloadBusy,
+                        compact = true,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatDuckyCatalogDate(timestamp: Long): String =
+    SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(timestamp))
 
 private data class DuckyImportPayload(
     val name: String,

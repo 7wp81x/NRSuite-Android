@@ -153,6 +153,8 @@ import com.swp81x.nrsuite.core.wps.WpsPinSource
 import com.swp81x.nrsuite.core.wps.WpsPinStore
 import com.swp81x.nrsuite.core.wpa.EvilTwinResult
 import com.swp81x.nrsuite.core.sniff.SniffRequest
+import com.swp81x.nrsuite.core.ducky.DuckyCatalogClient
+import com.swp81x.nrsuite.core.ducky.DuckyCatalogInstallStore
 import com.swp81x.nrsuite.core.ducky.DuckyScriptEntry
 import com.swp81x.nrsuite.core.ducky.DuckyScriptStore
 import com.swp81x.nrsuite.core.storage.StorageFile
@@ -1405,6 +1407,16 @@ class MainViewModel(internal val app: Application) {
     internal val _duckyScriptsLoading = MutableStateFlow(true)
     val duckyScriptsLoading: StateFlow<Boolean> = _duckyScriptsLoading.asStateFlow()
 
+    internal val duckyCatalogClient = DuckyCatalogClient()
+    internal val duckyCatalogCacheFile = File(app.filesDir, "DuckyCatalog/metadata.json")
+    internal val duckyCatalogInstallStore = DuckyCatalogInstallStore(
+        File(app.filesDir, "DuckyCatalog/installed.json"),
+    )
+    internal val _duckyCatalogState = MutableStateFlow(DuckyCatalogUiState())
+    val duckyCatalogState: StateFlow<DuckyCatalogUiState> =
+        _duckyCatalogState.asStateFlow()
+    internal var duckyCatalogJob: Job? = null
+
     internal val _badUsbUploading = MutableStateFlow(false)
     val badUsbUploading: StateFlow<Boolean> = _badUsbUploading.asStateFlow()
 
@@ -2401,7 +2413,12 @@ class MainViewModel(internal val app: Application) {
 
     fun useBleSavedScript(name: String) = this.useBleSavedScriptImpl(name)
 
+    fun loadDuckyCatalog() = this.loadDuckyCatalogImpl()
 
+    fun refreshDuckyCatalog() = this.refreshDuckyCatalogImpl()
+
+    fun downloadDuckyCatalogPayload(payloadId: String) =
+        this.downloadDuckyCatalogPayloadImpl(payloadId)
 
     fun armBadUsb(mscMode: Boolean) = this.armBadUsbImpl(mscMode)
 
