@@ -1785,6 +1785,14 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                 )
             }
 
+            activeModuleId == "wifi_auto_audit" -> {
+                WifiAutoAuditRoute(
+                    viewModel = viewModel,
+                    networks = networks,
+                    modifier = Modifier,
+                )
+            }
+
             activeModuleId == "nrugochi" -> {
                 NrugochiScreen(
                     connected = isDeviceConnected,

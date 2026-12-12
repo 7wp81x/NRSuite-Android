@@ -1010,16 +1010,20 @@ internal fun MainViewModel.startSniffImpl(
             .openOutputStream(documentUri, "wt")
             ?: throw IOException("Could not open export file")
         val displayName = displayNameForTreeUri(exportUri)
-        PcapWriter(outputStream, closeOutput = true) to
-            "$displayName/Pcap/$captureSubdir/$captureName"
+        Triple(
+            PcapWriter(outputStream, closeOutput = true),
+            "$displayName/Pcap/$captureSubdir/$captureName",
+            documentUri,
+        )
     }
-    val (writer, captureDisplayPath) = writerResult.getOrElse { error ->
+    val (writer, captureDisplayPath, documentUri) = writerResult.getOrElse { error ->
         appendLog("Could not create capture output: ${error.message}")
         return
     }
 
     pcapWriter = writer
     _capturePath.value = captureDisplayPath
+    _captureDocumentUri.value = documentUri
     _sniffPacketCount.value = 0
     _sniffCaptureBytes.value = 0
     _sniffHandshake.value = EapolHandshake()

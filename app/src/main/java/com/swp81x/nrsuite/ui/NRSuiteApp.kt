@@ -64,6 +64,7 @@ import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Nfc
 import androidx.compose.material.icons.filled.PersonSearch
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
@@ -202,7 +203,15 @@ internal val WIFI_RECON_MODULE_IDS = listOf(
     "hidden_ap",
 )
 internal val WIFI_ATTACK_MODULE_IDS =
-    listOf("wps_pixie_live", "evil_twin", "portal", "nrugochi", "deauth", "beacon")
+    listOf(
+        "wifi_auto_audit",
+        "wps_pixie_live",
+        "evil_twin",
+        "portal",
+        "nrugochi",
+        "deauth",
+        "beacon",
+    )
 internal val WIFI_DEFEND_MODULE_IDS =
     listOf("deauth_detector", "rogue_ap", "client_presence", "wps_lock_detector", "wps_attempt_detector")
 internal val WIFI_ALL_MODULE_IDS =
@@ -404,6 +413,16 @@ internal val modules = listOf(
         icon = Icons.Default.WifiTethering,
         category = "WiFi Attacks",
         radio = "2.4GHz",
+        available = true,
+    ),
+
+    ModuleCardSpec(
+        id = "wifi_auto_audit",
+        title = "WiFi Auto Audit",
+        description = "Run a controlled handshake capture and cracking workflow for one authorized target.",
+        icon = Icons.Default.PlayCircle,
+        category = "WiFi Attacks",
+        radio = "2.4 / 5 GHz",
         available = true,
     ),
 

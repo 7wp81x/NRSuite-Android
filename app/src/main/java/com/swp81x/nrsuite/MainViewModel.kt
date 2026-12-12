@@ -133,6 +133,7 @@ import com.swp81x.nrsuite.core.wpa.CrackerSessionSnapshot
 import com.swp81x.nrsuite.core.wpa.CrackerSessionStatus
 import com.swp81x.nrsuite.core.wordlist.NativeWordlistGenerator
 import com.swp81x.nrsuite.core.wordlist.WordlistDownloadMetadataStore
+import com.swp81x.nrsuite.core.wordlist.ManagedWordlist
 import com.swp81x.nrsuite.core.wordlist.WordlistGeneratorOptions
 import com.swp81x.nrsuite.core.wordlist.WordlistOutputFormat
 import com.swp81x.nrsuite.core.wpa.CrackerSessionStore
@@ -257,6 +258,15 @@ class MainViewModel(internal val app: Application) {
 
     internal val autoHandshake = AutoHandshakeRuntime()
     val pwnModeQueueState get() = autoHandshake.pwnQueueState
+    internal val wifiAutoAuditSessionStore = com.swp81x.nrsuite.core.audit.WifiAutoAuditSessionStore(
+        File(app.filesDir, "WifiAutoAudit/sessions.json"),
+    )
+    internal val _wifiAutoAuditState = MutableStateFlow(WifiAutoAuditUiState())
+    val wifiAutoAuditState: StateFlow<WifiAutoAuditUiState> =
+        _wifiAutoAuditState.asStateFlow()
+    internal var wifiAutoAuditJob: Job? = null
+    internal var wifiAutoAuditStopRequested = false
+    internal var wifiAutoAuditSkipRequested = false
     val pwnCandidateLimit: Int = PwnModeStore.candidateLimitForCores(
         Runtime.getRuntime().availableProcessors().coerceAtLeast(1),
     )
@@ -860,6 +870,7 @@ class MainViewModel(internal val app: Application) {
 
     internal val _capturePath = MutableStateFlow<String?>(null)
     val capturePath: StateFlow<String?> = _capturePath.asStateFlow()
+    internal val _captureDocumentUri = MutableStateFlow<Uri?>(null)
 
     internal val _beaconRunning = MutableStateFlow(false)
     val beaconRunning: StateFlow<Boolean> = _beaconRunning.asStateFlow()
@@ -1642,6 +1653,7 @@ class MainViewModel(internal val app: Application) {
         initSafely("ouiRules") { this.loadOuiRulesImpl() }
         initSafely("ouiDatabase") { this.loadOuiDatabaseImpl() }
         initSafely("duckyScripts") { this.loadDuckyScriptsImpl() }
+        initSafely("wifiAutoAuditSessions") { this.loadWifiAutoAuditSessionsImpl() }
         initSafely("history") { loadHistory() }
         initSafely("rfidHistory") { this.loadRfidHistoryImpl() }
         initSafely("bssidGeolocationHistory") { this.loadBssidGeolocationHistoryImpl() }
@@ -2235,6 +2247,31 @@ class MainViewModel(internal val app: Application) {
 
     fun scanWifi() = this.scanWifiImpl()
     fun scanWifiForTargets() = this.scanWifiForTargetsImpl()
+
+    fun loadWifiAutoAuditSessions() = this.loadWifiAutoAuditSessionsImpl()
+
+    fun scanWifiAutoAuditNetworks() = this.scanWifiAutoAuditNetworksImpl()
+
+    fun selectWifiAutoAuditTarget(target: NetworkTarget?) =
+        this.selectWifiAutoAuditTargetImpl(target)
+
+    fun selectWifiAutoAuditWordlist(wordlist: ManagedWordlist?) =
+        this.selectWifiAutoAuditWordlistImpl(wordlist)
+
+    fun setWifiAutoAuditCaptureTimeoutSeconds(seconds: Int) =
+        this.setWifiAutoAuditCaptureTimeoutSecondsImpl(seconds)
+
+    fun startWifiAutoAudit() = this.startWifiAutoAuditImpl()
+
+    fun stopWifiAutoAudit() = this.stopWifiAutoAuditImpl()
+
+    fun skipWifiAutoAuditStage() = this.skipWifiAutoAuditStageImpl()
+
+    fun pauseWifiAutoAudit() = this.pauseWifiAutoAuditImpl()
+
+    fun resumeWifiAutoAudit() = this.resumeWifiAutoAuditImpl()
+
+    fun clearWifiAutoAuditSessions() = this.clearWifiAutoAuditSessionsImpl()
 
     fun scanChannelAnalyzer() = this.scanChannelAnalyzerImpl()
     fun setWifiBand(band: WifiBand) = this.setWifiBandImpl(band)
