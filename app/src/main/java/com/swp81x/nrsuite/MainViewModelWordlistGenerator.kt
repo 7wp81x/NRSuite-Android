@@ -5,6 +5,9 @@ import com.swp81x.nrsuite.core.log.LogLevel
 import com.swp81x.nrsuite.core.wordlist.NativeWordlistGenerator
 import com.swp81x.nrsuite.core.wordlist.WordlistGeneratorOptions
 import com.swp81x.nrsuite.core.wordlist.WordlistGeneratorStatus
+import com.swp81x.nrsuite.core.wordlist.WordlistOutputFormat
+import com.swp81x.nrsuite.core.wordlist.gzipWordlistFile
+import com.swp81x.nrsuite.core.wordlist.normalizeWordlistOutputName
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +27,8 @@ data class WordlistGeneratorUiState(
     val outputName: String? = null,
     val outputUri: String? = null,
     val managedOutput: Boolean = false,
+    val outputFormat: WordlistOutputFormat = WordlistOutputFormat.PLAIN_TEXT,
+    val outputSizeBytes: Long = 0L,
     val status: String = "Configure tokens and generate a wordlist.",
     val error: String? = null,
     val completed: Boolean = false,
@@ -45,10 +50,12 @@ internal fun MainViewModel.startWordlistGenerationImpl(
     options: WordlistGeneratorOptions,
     outputUri: Uri,
     outputName: String,
+    outputFormat: WordlistOutputFormat,
 ) {
     startWordlistGenerationInternal(
         options = options,
         fallbackOutputName = outputName,
+        outputFormat = outputFormat,
         destination = WordlistGenerationDestination.Saf(outputUri),
     )
 }
@@ -56,6 +63,7 @@ internal fun MainViewModel.startWordlistGenerationImpl(
 internal fun MainViewModel.startManagedWordlistGenerationImpl(
     options: WordlistGeneratorOptions,
     requestedName: String,
+    outputFormat: WordlistOutputFormat,
 ) {
     val rootUri = _exportDirectory.value
     if (rootUri == null) {
@@ -67,6 +75,7 @@ internal fun MainViewModel.startManagedWordlistGenerationImpl(
     startWordlistGenerationInternal(
         options = options,
         fallbackOutputName = requestedName,
+        outputFormat = outputFormat,
         destination = WordlistGenerationDestination.Managed(rootUri, requestedName),
     )
 }
@@ -74,6 +83,7 @@ internal fun MainViewModel.startManagedWordlistGenerationImpl(
 private fun MainViewModel.startWordlistGenerationInternal(
     options: WordlistGeneratorOptions,
     fallbackOutputName: String,
+    outputFormat: WordlistOutputFormat,
     destination: WordlistGenerationDestination,
 ) {
     if (_wordlistGeneratorRunning.value) return
@@ -89,12 +99,16 @@ private fun MainViewModel.startWordlistGenerationInternal(
         return
     }
 
-    val safeOutputName = safeWordlistName(fallbackOutputName)
+    val safeOutputName = safeWordlistName(
+        normalizeWordlistOutputName(fallbackOutputName, outputFormat),
+    )
     val temp = File(app.cacheDir, "wordlist-gen-${System.currentTimeMillis()}.txt")
+    var compressedTemp: File? = null
     _wordlistGeneratorRunning.value = true
     _wordlistGeneratorState.value = WordlistGeneratorUiState(
         running = true,
         outputName = safeOutputName,
+        outputFormat = outputFormat,
         status = "Generating…",
     )
     wordlistGeneratorJob = scope.launch(Dispatchers.IO) {
@@ -127,9 +141,20 @@ private fun MainViewModel.startWordlistGenerationInternal(
                 WordlistGeneratorStatus.SUCCESS,
                 WordlistGeneratorStatus.LIMIT_REACHED,
                 -> {
+                    val artifact = if (outputFormat == WordlistOutputFormat.GZIP) {
+                        File(
+                            app.cacheDir,
+                            "wordlist-gen-${System.currentTimeMillis()}.txt.gz",
+                        ).also { target ->
+                            gzipWordlistFile(temp, target)
+                            compressedTemp = target
+                        }
+                    } else {
+                        temp
+                    }
                     val saved = when (destination) {
                         is WordlistGenerationDestination.Saf -> {
-                            copyGeneratedFileToUri(temp, destination.uri)
+                            copyGeneratedFileToUri(artifact, destination.uri)
                             SavedGeneratedWordlist(
                                 name = safeOutputName,
                                 uri = destination.uri.toString(),
@@ -139,8 +164,8 @@ private fun MainViewModel.startWordlistGenerationInternal(
                         is WordlistGenerationDestination.Managed -> {
                             val item = storeTempWordlistInManagedDirectory(
                                 rootUri = destination.rootUri,
-                                requestedName = destination.requestedName,
-                                temp = temp,
+                                requestedName = safeOutputName,
+                                temp = artifact,
                             )
                             refreshManagedWordlistsImpl()
                             SavedGeneratedWordlist(
@@ -156,10 +181,15 @@ private fun MainViewModel.startWordlistGenerationInternal(
                             outputName = saved.name,
                             outputUri = saved.uri,
                             managedOutput = saved.managed,
+                            outputFormat = outputFormat,
+                            outputSizeBytes = artifact.length(),
                             status = buildString {
                                 append("Generated ${result.generated} candidates")
                                 if (limitReached) append("; limit reached")
-                                append(". Saved as ${saved.name}.")
+                                append(". Saved as ${saved.name}")
+                                append(" (${outputFormat.label}, ")
+                                append(formatGeneratedWordlistSize(artifact.length()))
+                                append(").")
                             },
                             completed = true,
                             limitReached = limitReached,
@@ -168,8 +198,8 @@ private fun MainViewModel.startWordlistGenerationInternal(
                     }
                     appendLog(
                         "Wordlist generated: ${result.generated} candidate(s), " +
-                            "${result.duplicates} duplicate(s), ${result.bytesWritten} bytes " +
-                            "to ${saved.name}.",
+                            "${result.duplicates} duplicate(s), ${result.bytesWritten} plaintext bytes; " +
+                            "saved ${artifact.length()} bytes as ${saved.name} (${outputFormat.label}).",
                         level = LogLevel.SUCCESS,
                     )
                 }
@@ -198,6 +228,7 @@ private fun MainViewModel.startWordlistGenerationInternal(
         } finally {
             poll.cancel()
             runCatching { temp.delete() }
+            compressedTemp?.let { runCatching { it.delete() } }
             _wordlistGeneratorRunning.value = false
             _wordlistGeneratorState.update { it.copy(running = false) }
             wordlistGeneratorJob = null
@@ -222,4 +253,10 @@ private suspend fun MainViewModel.copyGeneratedFileToUri(temp: File, outputUri: 
             temp.inputStream().use { source -> source.copyTo(destination, 256 * 1024) }
         }
     }
+}
+
+private fun formatGeneratedWordlistSize(bytes: Long): String = when {
+    bytes >= 1_048_576L -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1_048_576.0)
+    bytes >= 1_024L -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1_024.0)
+    else -> "$bytes B"
 }

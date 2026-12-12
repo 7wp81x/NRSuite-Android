@@ -48,7 +48,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.WordlistGeneratorUiState
 import com.swp81x.nrsuite.core.wordlist.WordlistGeneratorOptions
+import com.swp81x.nrsuite.core.wordlist.WordlistOutputFormat
 import com.swp81x.nrsuite.core.wordlist.estimateWordlistGeneration
+import com.swp81x.nrsuite.core.wordlist.normalizeWordlistOutputName
+import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrSurface
@@ -62,7 +65,7 @@ internal fun WordlistGeneratorScreen(
     state: WordlistGeneratorUiState,
     nativeAvailable: Boolean,
     managedDestinationAvailable: Boolean,
-    onGenerate: (WordlistGeneratorOptions, String) -> Unit,
+    onGenerate: (WordlistGeneratorOptions, String, WordlistOutputFormat) -> Unit,
     onCancel: () -> Unit,
     onUseInCracker: () -> Unit,
     onOpenWordlistManager: () -> Unit,
@@ -75,6 +78,9 @@ internal fun WordlistGeneratorScreen(
     var maxLengthText by rememberSaveable { mutableStateOf("20") }
     var maxCandidatesText by rememberSaveable { mutableStateOf("1000000") }
     var outputFileName by rememberSaveable { mutableStateOf("nrsuite-wordlist.txt") }
+    var outputFormatName by rememberSaveable {
+        mutableStateOf(WordlistOutputFormat.PLAIN_TEXT.name)
+    }
     var caseVariants by rememberSaveable { mutableStateOf(false) }
     var leetVariants by rememberSaveable { mutableStateOf(false) }
     var includeSuffixes by rememberSaveable { mutableStateOf(true) }
@@ -84,6 +90,14 @@ internal fun WordlistGeneratorScreen(
     var alphaFirst by rememberSaveable { mutableStateOf(true) }
     var deduplicate by rememberSaveable { mutableStateOf(true) }
     var confirmLargeOutput by remember { mutableStateOf(false) }
+    val outputFormat = runCatching {
+        WordlistOutputFormat.valueOf(outputFormatName)
+    }.getOrDefault(WordlistOutputFormat.PLAIN_TEXT)
+
+    fun selectOutputFormat(format: WordlistOutputFormat) {
+        outputFormatName = format.name
+        outputFileName = normalizeWordlistOutputName(outputFileName, format)
+    }
 
     val tokens = remember(tokensText) {
         tokensText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
@@ -294,6 +308,29 @@ internal fun WordlistGeneratorScreen(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Text(
+                    text = "Output format",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = NrOnSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    NrFilterChip(
+                        selected = outputFormat == WordlistOutputFormat.PLAIN_TEXT,
+                        onClick = {
+                            selectOutputFormat(WordlistOutputFormat.PLAIN_TEXT)
+                        },
+                        enabled = !state.running,
+                        label = WordlistOutputFormat.PLAIN_TEXT.label,
+                    )
+                    NrFilterChip(
+                        selected = outputFormat == WordlistOutputFormat.GZIP,
+                        onClick = {
+                            selectOutputFormat(WordlistOutputFormat.GZIP)
+                        },
+                        enabled = !state.running,
+                        label = WordlistOutputFormat.GZIP.label,
+                    )
+                }
                 OutlinedTextField(
                     value = maxCandidatesText,
                     onValueChange = { maxCandidatesText = it.filter(Char::isDigit).take(7) },
@@ -355,7 +392,7 @@ internal fun WordlistGeneratorScreen(
                                 if (estimate.exceedsLimit) {
                                     confirmLargeOutput = true
                                 } else {
-                                    onGenerate(options, outputFileName)
+                                    onGenerate(options, outputFileName, outputFormat)
                                 }
                             },
                             enabled = nativeAvailable && validationError == null,
@@ -442,7 +479,7 @@ internal fun WordlistGeneratorScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmLargeOutput = false
-                    onGenerate(options, outputFileName)
+                    onGenerate(options, outputFileName, outputFormat)
                 }) {
                     Text("Continue")
                 }

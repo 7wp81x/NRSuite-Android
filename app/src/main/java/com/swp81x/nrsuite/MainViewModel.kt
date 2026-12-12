@@ -133,6 +133,7 @@ import com.swp81x.nrsuite.core.wpa.CrackerSessionStatus
 import com.swp81x.nrsuite.core.wordlist.NativeWordlistGenerator
 import com.swp81x.nrsuite.core.wordlist.WordlistDownloadMetadataStore
 import com.swp81x.nrsuite.core.wordlist.WordlistGeneratorOptions
+import com.swp81x.nrsuite.core.wordlist.WordlistOutputFormat
 import com.swp81x.nrsuite.core.wpa.CrackerSessionStore
 import com.swp81x.nrsuite.core.wpa.NativeWpaCracker
 import com.swp81x.nrsuite.core.wpa.WpaCrackerBackend
@@ -2740,12 +2741,14 @@ class MainViewModel(internal val app: Application) {
         options: WordlistGeneratorOptions,
         outputUri: Uri,
         outputName: String,
-    ) = this.startWordlistGenerationImpl(options, outputUri, outputName)
+        outputFormat: WordlistOutputFormat,
+    ) = this.startWordlistGenerationImpl(options, outputUri, outputName, outputFormat)
 
     fun startManagedWordlistGeneration(
         options: WordlistGeneratorOptions,
         outputName: String,
-    ) = this.startManagedWordlistGenerationImpl(options, outputName)
+        outputFormat: WordlistOutputFormat,
+    ) = this.startManagedWordlistGenerationImpl(options, outputName, outputFormat)
 
     fun cancelWordlistGeneration() = this.cancelWordlistGenerationImpl()
 

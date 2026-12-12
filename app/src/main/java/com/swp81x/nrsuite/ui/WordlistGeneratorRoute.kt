@@ -12,6 +12,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.swp81x.nrsuite.MainViewModel
 import com.swp81x.nrsuite.core.wordlist.WordlistGeneratorOptions
+import com.swp81x.nrsuite.core.wordlist.WordlistOutputFormat
+import com.swp81x.nrsuite.core.wordlist.normalizeWordlistOutputName
 
 @Composable
 internal fun WordlistGeneratorRoute(
@@ -24,11 +26,13 @@ internal fun WordlistGeneratorRoute(
     val exportDirectory by viewModel.exportDirectory.collectAsState()
     var pendingOptions by remember { mutableStateOf<WordlistGeneratorOptions?>(null) }
     var pendingFileName by remember { mutableStateOf("nrsuite-wordlist.txt") }
+    var pendingFormat by remember {
+        mutableStateOf(WordlistOutputFormat.PLAIN_TEXT)
+    }
 
-    val outputPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/plain"),
-    ) { uri: Uri? ->
+    fun startPendingGeneration(uri: Uri?) {
         val options = pendingOptions
+        val format = pendingFormat
         pendingOptions = null
         if (uri != null && options != null) {
             runCatching {
@@ -41,21 +45,43 @@ internal fun WordlistGeneratorRoute(
                 options = options,
                 outputUri = uri,
                 outputName = pendingFileName,
+                outputFormat = format,
             )
         }
     }
+
+    val plainOutputPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(
+            WordlistOutputFormat.PLAIN_TEXT.mimeType,
+        ),
+    ) { uri: Uri? -> startPendingGeneration(uri) }
+
+    val gzipOutputPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(
+            WordlistOutputFormat.GZIP.mimeType,
+        ),
+    ) { uri: Uri? -> startPendingGeneration(uri) }
 
     WordlistGeneratorScreen(
         state = state,
         nativeAvailable = viewModel.wordlistGeneratorNativeAvailable,
         managedDestinationAvailable = exportDirectory != null,
-        onGenerate = { options, fileName ->
+        onGenerate = { options, fileName, outputFormat ->
+            val normalizedName = normalizeWordlistOutputName(fileName, outputFormat)
             if (exportDirectory != null) {
-                viewModel.startManagedWordlistGeneration(options, fileName)
+                viewModel.startManagedWordlistGeneration(
+                    options = options,
+                    outputName = normalizedName,
+                    outputFormat = outputFormat,
+                )
             } else {
                 pendingOptions = options
-                pendingFileName = fileName
-                outputPicker.launch(fileName)
+                pendingFileName = normalizedName
+                pendingFormat = outputFormat
+                when (outputFormat) {
+                    WordlistOutputFormat.PLAIN_TEXT -> plainOutputPicker.launch(normalizedName)
+                    WordlistOutputFormat.GZIP -> gzipOutputPicker.launch(normalizedName)
+                }
             }
         },
         onCancel = viewModel::cancelWordlistGeneration,
