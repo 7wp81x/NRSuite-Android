@@ -72,7 +72,6 @@ import com.swp81x.nrsuite.core.handshake.CapturedHandshakeEntry
 import com.swp81x.nrsuite.core.handshake.HandshakeCrackStatus
 import com.swp81x.nrsuite.core.handshake.PwnModeQueueUiState
 import com.swp81x.nrsuite.core.handshake.PwnModeState
-import com.swp81x.nrsuite.core.handshake.PwnModeStore
 import com.swp81x.nrsuite.core.handshake.AutoHandshakeFeedEntry
 import com.swp81x.nrsuite.core.handshake.AutoHandshakePhase
 import com.swp81x.nrsuite.core.handshake.AutoHandshakeSession
@@ -693,27 +692,17 @@ private fun NrugochiPwnModeCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = "Pwn Mode",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = when {
-                            !pwnMode.enabled -> "Disabled by default."
-                            pwnMode.wordlistName != null ->
-                                "${pwnMode.passwords.size} imported candidate(s) · ${pwnMode.wordlistName}"
-                            else -> "${pwnMode.passwords.size} manual candidate(s) saved."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (pwnMode.enabled) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            NrOnSurfaceVariant
-                        },
-                    )
-                }
+                Text(
+                    text = "Pwn Mode",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (pwnMode.enabled) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    modifier = Modifier.weight(1f),
+                )
                 Spacer(Modifier.width(12.dp))
                 Switch(
                     checked = pwnMode.enabled,
@@ -806,6 +795,14 @@ private fun NrugochiPwnModeCard(
                                 color = NrOnSurfaceVariant,
                             )
                         }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { confirmClear = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = pwnMode.passwords.isNotEmpty(),
+                        ) {
+                            Text("Clear saved candidates")
+                        }
                     }
 
                     PwnPasswordInputMode.WORDLIST -> {
@@ -836,54 +833,20 @@ private fun NrugochiPwnModeCard(
                                 focusManager.clearFocus()
                                 onImportWordlist()
                             },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("Choose custom .txt, .gz, or .zip wordlist")
+                            Text("Choose wordlist")
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Managed wordlists or custom UTF-8 files are accepted. " +
-                                "Lines outside 8-63 characters are rejected. Up to " +
-                                "$pwnCandidateLimit unique passwords are kept on this device.",
+                            text = "${pwnMode.passwords.size} candidate(s) · " +
+                                "limit $pwnCandidateLimit" +
+                                if (pwnMode.truncated) " · truncated" else "",
                             style = MaterialTheme.typography.labelSmall,
                             color = NrOnSurfaceVariant,
                         )
-                        pwnMode.wordlistName?.let { name ->
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = "Imported: $name",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                text = "${pwnMode.sourceLineCount} non-empty line(s) · " +
-                                    "${pwnMode.passwords.size} accepted · " +
-                                    "${pwnMode.rejectedLineCount} rejected · " +
-                                    "${pwnMode.duplicateLineCount} duplicate(s)" +
-                                    if (pwnMode.truncated) " · truncated" else "",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = NrOnSurfaceVariant,
-                            )
-                        }
                     }
                 }
-
-                Spacer(Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = { confirmClear = true },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = pwnMode.passwords.isNotEmpty(),
-                ) {
-                    Text("Clear saved candidates")
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Stored on this device only. Candidate checks run in the background queue.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = NrOnSurfaceVariant,
-                )
             }
         }
     }

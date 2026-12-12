@@ -687,6 +687,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     remotePortalStatus.running &&
                         remotePortalActiveFeature == RemotePortalFeature.EVIL_TWIN
                 "wpa_cracker" -> crackerRunning
+                "nrugochi" -> autoHandshakeState.running || pwnModeQueueState.active
                 "ble" -> bleSessionActive
                 "ble_pin_bruteforce" -> blePinBruteforce.running
                 "ble_scanner" -> bleScannerScanRunning || bleScannerScanStarting

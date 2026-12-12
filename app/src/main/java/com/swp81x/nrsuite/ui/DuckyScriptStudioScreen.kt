@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -710,6 +712,9 @@ private fun DuckyDownloadTab(
     val catalog = state.catalog
     var selectedPlatformId by rememberSaveable { mutableStateOf("") }
     var selectedCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var aboutExpanded by rememberSaveable { mutableStateOf(false) }
+    var expandedPayloadIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val platforms = catalog?.platforms.orEmpty()
     LaunchedEffect(catalog?.catalogId, catalog?.catalogVersion, platforms) {
         if (selectedPlatformId !in platforms.map { it.id }) {
@@ -727,14 +732,27 @@ private fun DuckyDownloadTab(
     ) {
         selectedCategoryId = null
     }
+    val categoryNameById = catalog?.categories?.associate { it.id to it.name }.orEmpty()
+    val categoryPlatformById = catalog?.categories?.associate { it.id to it.platformId }.orEmpty()
+    val platformNameById = catalog?.platforms?.associate { it.id to it.name }.orEmpty()
     val visiblePayloads = catalog?.payloads
         ?.filter { payload ->
             val category = catalog.categories.firstOrNull { it.id == payload.categoryId }
-            category?.platformId == selectedPlatformId &&
+            val matchesLocation = category?.platformId == selectedPlatformId &&
                 (selectedCategoryId == null || payload.categoryId == selectedCategoryId)
+            val needle = searchQuery.trim()
+            val matchesSearch = needle.isBlank() ||
+                payload.name.contains(needle, ignoreCase = true) ||
+                payload.description.contains(needle, ignoreCase = true) ||
+                payload.author.contains(needle, ignoreCase = true) ||
+                payload.tags.any { it.contains(needle, ignoreCase = true) } ||
+                categoryNameById[payload.categoryId]
+                    ?.contains(needle, ignoreCase = true) == true ||
+                platformNameById[categoryPlatformById[payload.categoryId]]
+                    ?.contains(needle, ignoreCase = true) == true
+            matchesLocation && matchesSearch
         }
         .orEmpty()
-    val categoryNameById = catalog?.categories?.associate { it.id to it.name }.orEmpty()
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Card(
@@ -784,28 +802,35 @@ private fun DuckyDownloadTab(
                         Spacer(Modifier.width(5.dp))
                         Text("Refresh")
                     }
+                    if (catalog != null) {
+                        TextButton(onClick = { aboutExpanded = !aboutExpanded }) {
+                            Text(if (aboutExpanded) "Hide" else "About")
+                        }
+                    }
                 }
                 if (state.loading || state.refreshing) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
-                catalog?.let {
-                    Text(
-                        text = "${it.repository} · ${it.license} · " +
-                            if (state.lastUpdatedAt != null) {
-                                "updated ${formatDuckyCatalogDate(state.lastUpdatedAt)}"
-                            } else {
-                                "bundled fallback"
-                            },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = NrOnSurfaceVariant,
-                    )
-                    Text(
-                        text = it.attribution,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = NrOnSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                if (aboutExpanded) {
+                    catalog?.let {
+                        Text(
+                            text = "${it.repository} · ${it.license} · " +
+                                if (state.lastUpdatedAt != null) {
+                                    "updated ${formatDuckyCatalogDate(state.lastUpdatedAt)}"
+                                } else {
+                                    "bundled fallback"
+                                },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NrOnSurfaceVariant,
+                        )
+                        Text(
+                            text = it.attribution,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NrOnSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 state.message?.let {
                     Text(
@@ -841,6 +866,27 @@ private fun DuckyDownloadTab(
             }
             return
         }
+
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = {
+                Text("Search payloads…", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            trailingIcon = if (searchQuery.isNotBlank()) {
+                {
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(Icons.Default.Close, contentDescription = "Clear payload search")
+                    }
+                }
+            } else {
+                null
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+        )
 
         Row(
             modifier = Modifier
@@ -885,7 +931,7 @@ private fun DuckyDownloadTab(
             }
         }
         Text(
-            text = "${visiblePayloads.size} payload(s) on this platform/category",
+            text = "${visiblePayloads.size} payload(s)",
             style = MaterialTheme.typography.labelMedium,
             color = NrOnSurfaceVariant,
         )
@@ -913,11 +959,19 @@ private fun DuckyDownloadTab(
                     DuckyCatalogPayloadCard(
                         payload = payload,
                         categoryName = categoryNameById[payload.categoryId] ?: payload.categoryId,
+                        expanded = payload.id in expandedPayloadIds,
                         installedCurrent = installedCurrent,
                         updateAvailable = updateAvailable,
                         downloading = state.downloadingPayloadId == payload.id,
                         downloadProgress = state.downloadProgress,
                         downloadBusy = state.downloadingPayloadId != null,
+                        onToggleExpanded = {
+                            expandedPayloadIds = if (payload.id in expandedPayloadIds) {
+                                expandedPayloadIds - payload.id
+                            } else {
+                                expandedPayloadIds + payload.id
+                            }
+                        },
                         onDownload = { onDownloadPayload(payload.id) },
                     )
                 }
@@ -930,11 +984,13 @@ private fun DuckyDownloadTab(
 private fun DuckyCatalogPayloadCard(
     payload: DuckyCatalogPayload,
     categoryName: String,
+    expanded: Boolean,
     installedCurrent: Boolean,
     updateAvailable: Boolean,
     downloading: Boolean,
     downloadProgress: Float?,
     downloadBusy: Boolean,
+    onToggleExpanded: () -> Unit,
     onDownload: () -> Unit,
 ) {
     val riskColor = when (payload.risk) {
@@ -947,8 +1003,14 @@ private fun DuckyCatalogPayloadCard(
         colors = CardDefaults.cardColors(containerColor = NrSurface),
         shape = RoundedCornerShape(12.dp),
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpanded)
+                    .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = payload.name,
@@ -957,7 +1019,7 @@ private fun DuckyCatalogPayloadCard(
                         color = NrOnSurface,
                     )
                     Text(
-                        text = "$categoryName · ${payload.author}",
+                        text = "$categoryName · ${formatDuckySize(payload.sizeBytes)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = NrOnSurfaceVariant,
                     )
@@ -966,58 +1028,77 @@ private fun DuckyCatalogPayloadCard(
                     installedCurrent -> NetworkStatusBadge("Downloaded", StatusGreen)
                     updateAvailable -> NetworkStatusBadge("Update", StatusAmber)
                 }
-            }
-            Text(
-                text = payload.description,
-                style = MaterialTheme.typography.bodySmall,
-                color = NrOnSurfaceVariant,
-            )
-            Text(
-                text = "${formatDuckySize(payload.sizeBytes)} · " +
-                    "${payload.risk} risk" +
-                    if (payload.requiresAdmin) " · admin" else "",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = FontFamily.Monospace,
-                ),
-                color = riskColor,
-            )
-            if (payload.tags.isNotEmpty()) {
-                Text(
-                    text = payload.tags.joinToString(" · "),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = NrOnSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (downloading) {
-                    Text(
-                        text = if (downloadProgress != null) {
-                            "Downloading ${(downloadProgress * 100).toInt()}%"
+                IconButton(onClick = onToggleExpanded) {
+                    Icon(
+                        imageVector = if (expanded) {
+                            Icons.Default.ExpandLess
                         } else {
-                            "Downloading…"
+                            Icons.Default.ExpandMore
                         },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.weight(1f),
-                    )
-                } else {
-                    Spacer(Modifier.weight(1f))
-                    NrPrimaryButton(
-                        text = when {
-                            installedCurrent -> "Downloaded"
-                            updateAvailable -> "Update"
-                            else -> "Download"
+                        contentDescription = if (expanded) {
+                            "Collapse payload details"
+                        } else {
+                            "Expand payload details"
                         },
-                        onClick = onDownload,
-                        enabled = !installedCurrent && !downloadBusy,
-                        compact = true,
+                        tint = NrOnSurfaceVariant,
                     )
+                }
+            }
+
+            androidx.compose.animation.AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = payload.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                    Text(
+                        text = "${payload.author} · ${payload.risk} risk" +
+                            if (payload.requiresAdmin) " · admin required" else "",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = riskColor,
+                    )
+                    if (payload.tags.isNotEmpty()) {
+                        Text(
+                            text = payload.tags.joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NrOnSurfaceVariant,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (downloading) {
+                            Text(
+                                text = if (downloadProgress != null) {
+                                    "Downloading ${(downloadProgress * 100).toInt()}%"
+                                } else {
+                                    "Downloading…"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f),
+                            )
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                            NrPrimaryButton(
+                                text = when {
+                                    installedCurrent -> "Downloaded"
+                                    updateAvailable -> "Update"
+                                    else -> "Download"
+                                },
+                                onClick = onDownload,
+                                enabled = !installedCurrent && !downloadBusy,
+                                compact = true,
+                            )
+                        }
+                    }
                 }
             }
         }
