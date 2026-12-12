@@ -34,6 +34,7 @@ internal fun WifiAutoAuditRoute(
         onResume = viewModel::resumeWifiAutoAudit,
         onSkip = viewModel::skipWifiAutoAuditStage,
         onStop = viewModel::stopWifiAutoAudit,
+        onResumeSession = viewModel::resumeWifiAutoAuditSession,
         onClearSessions = viewModel::clearWifiAutoAuditSessions,
         modifier = modifier,
     )

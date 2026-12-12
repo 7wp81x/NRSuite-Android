@@ -1,7 +1,10 @@
 package com.swp81x.nrsuite.core.audit
 
 enum class WifiAutoAuditStage(val label: String) {
+    WPS_PIXIE("WPS Pixie"),
+    PMKID_CAPTURE("PMKID capture"),
     HANDSHAKE_CAPTURE("Handshake capture"),
+    EVIL_TWIN("Evil Twin fallback"),
     WPA_CRACKER("WPA/WPA2 Cracker"),
 }
 
@@ -39,8 +42,14 @@ data class WifiAutoAuditSession(
     val endedAt: Long? = null,
     val status: WifiAutoAuditSessionStatus = WifiAutoAuditSessionStatus.RUNNING,
     val wordlistName: String = "",
+    val wordlistUri: String? = null,
     val captureName: String? = null,
+    val captureUri: String? = null,
     val resultPassword: String? = null,
     val stages: List<WifiAutoAuditStageRecord> = emptyList(),
     val message: String? = null,
+    val targetRssi: Int = -100,
+    val targetSecurity: String = "UNKNOWN",
+    val targetWps: Boolean = false,
+    val targetVendor: String? = null,
 )

@@ -38,9 +38,15 @@ class WifiAutoAuditSessionStore(private val file: File) {
         put("endedAt", endedAt ?: JSONObject.NULL)
         put("status", status.name)
         put("wordlistName", wordlistName)
+        put("wordlistUri", wordlistUri ?: "")
         put("captureName", captureName ?: "")
+        put("captureUri", captureUri ?: "")
         put("resultPassword", resultPassword ?: "")
         put("message", message ?: "")
+        put("targetRssi", targetRssi)
+        put("targetSecurity", targetSecurity)
+        put("targetWps", targetWps)
+        put("targetVendor", targetVendor ?: "")
         put("stages", JSONArray().apply {
             stages.forEach { stage ->
                 put(JSONObject().apply {
@@ -65,9 +71,15 @@ class WifiAutoAuditSessionStore(private val file: File) {
             WifiAutoAuditSessionStatus.valueOf(optString("status"))
         }.getOrDefault(WifiAutoAuditSessionStatus.FAILED),
         wordlistName = optString("wordlistName"),
+        wordlistUri = optString("wordlistUri").takeIf { it.isNotBlank() },
         captureName = optString("captureName").takeIf { it.isNotBlank() },
+        captureUri = optString("captureUri").takeIf { it.isNotBlank() },
         resultPassword = optString("resultPassword").takeIf { it.isNotBlank() },
         message = optString("message").takeIf { it.isNotBlank() },
+        targetRssi = optInt("targetRssi", -100),
+        targetSecurity = optString("targetSecurity", "UNKNOWN"),
+        targetWps = optBoolean("targetWps", false),
+        targetVendor = optString("targetVendor").takeIf { it.isNotBlank() },
         stages = runCatching {
             val array = optJSONArray("stages") ?: JSONArray()
             buildList {

@@ -2271,6 +2271,9 @@ class MainViewModel(internal val app: Application) {
 
     fun resumeWifiAutoAudit() = this.resumeWifiAutoAuditImpl()
 
+    fun resumeWifiAutoAuditSession(sessionId: String) =
+        this.resumeWifiAutoAuditSessionImpl(sessionId)
+
     fun clearWifiAutoAuditSessions() = this.clearWifiAutoAuditSessionsImpl()
 
     fun scanChannelAnalyzer() = this.scanChannelAnalyzerImpl()
