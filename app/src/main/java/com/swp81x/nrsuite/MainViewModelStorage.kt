@@ -3,11 +3,18 @@ package com.swp81x.nrsuite
 import android.hardware.usb.UsbDevice
 import android.net.Uri
 import android.util.Base64
+import androidx.documentfile.provider.DocumentFile
+import com.swp81x.nrsuite.core.ducky.DuckyScriptSource
+import com.swp81x.nrsuite.core.ducky.uniqueDuckyPayloadName
 import com.swp81x.nrsuite.core.history.HistoryLevel
 import com.swp81x.nrsuite.core.log.LogLevel
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.core.storage.StorageFile
+import com.swp81x.nrsuite.core.update.ChecksumUtils
 import com.swp81x.nrsuite.core.usb.UsbSerialDeviceCatalog
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -45,7 +52,18 @@ internal fun MainViewModel.saveDuckyScriptImpl(name: String, script: String) {
     }
     scope.launch(Dispatchers.IO) {
         runCatching {
-            duckyScriptStore.save(cleanName, script)
+            val localUri = _duckyScriptEntries.value
+                .firstOrNull { it.name == cleanName }
+                ?.localUri
+            if (localUri != null) {
+                val document = DocumentFile.fromSingleUri(app, Uri.parse(localUri))
+                    ?: throw IOException("DuckyScript no longer exists.")
+                app.contentResolver.openOutputStream(document.uri, "wt")?.use { output ->
+                    output.write(script.toByteArray(Charsets.UTF_8))
+                } ?: throw IOException("Could not write the DuckyScript.")
+            } else {
+                duckyScriptStore.save(cleanName, script)
+            }
         }.onSuccess {
             refreshDuckyScriptsFromStore()
             appendLog("Saved DuckyScript '$cleanName'.")
@@ -61,7 +79,18 @@ internal fun MainViewModel.saveDuckyScriptImpl(name: String, script: String) {
 internal fun MainViewModel.deleteDuckyScriptImpl(name: String) {
     scope.launch(Dispatchers.IO) {
         runCatching {
-            duckyScriptStore.delete(name)
+            val entry = _duckyScriptEntries.value.firstOrNull { it.name == name }
+            val localUri = entry?.localUri
+            if (localUri != null) {
+                val document = DocumentFile.fromSingleUri(app, Uri.parse(localUri))
+                    ?: throw IOException("DuckyScript no longer exists.")
+                if (!document.delete()) {
+                    throw IOException("Storage provider refused to delete the DuckyScript.")
+                }
+                true
+            } else {
+                duckyScriptStore.delete(name)
+            }
         }.onSuccess { deleted ->
             refreshDuckyScriptsFromStore()
             if (deleted) {
@@ -102,6 +131,7 @@ internal fun MainViewModel.loadDuckyScriptsImpl() {
         _duckyScriptsLoading.value = true
         try {
             migrateLegacyDuckyScripts()
+            migrateLegacyAppDuckyScripts()
             refreshDuckyScriptsFromStore()
         } finally {
             _duckyScriptsLoading.value = false
@@ -145,18 +175,168 @@ private fun MainViewModel.migrateLegacyDuckyScripts() {
     }
 }
 
-internal fun MainViewModel.refreshDuckyScriptsFromStore() {
-    runCatching { duckyScriptStore.list() }
-        .onSuccess { entries ->
-            _duckyScriptEntries.value = entries
-            _duckyScriptMap.value = entries.associate { it.name to it.script }
+private fun MainViewModel.migrateLegacyAppDuckyScripts() {
+    val legacyEntries = runCatching { legacyDuckyScriptStore.list() }.getOrDefault(emptyList())
+    var migrated = 0
+    legacyEntries.forEach { entry ->
+        if (duckyScriptStore.get(entry.name) == null) {
+            runCatching { duckyScriptStore.save(entry.name, entry.script) }
+                .onSuccess { migrated++ }
+                .onFailure { error ->
+                    appendLog(
+                        "Could not migrate app-local DuckyScript '${entry.name}': " +
+                            "${error.message}",
+                        LogLevel.ERROR,
+                    )
+                }
         }
-        .onFailure { error ->
-            appendLog(
-                "Could not load DuckyScript library: ${error.message}",
-                LogLevel.ERROR,
-            )
+    }
+    if (migrated > 0) {
+        appendLog("Migrated $migrated app-local DuckyScript payload(s).")
+    }
+}
+
+internal suspend fun MainViewModel.refreshDuckyScriptsFromStore() {
+    runCatching {
+        val installByLocalName = duckyCatalogInstallStore.load().values
+            .associateBy { it.localName }
+        val appEntries = duckyScriptStore.list().map { entry ->
+            val install = installByLocalName[entry.name]
+            if (install?.sha256?.equals(entry.sha256, ignoreCase = true) == true) {
+                entry.copy(
+                    source = DuckyScriptSource.DOWNLOADED,
+                    catalogPayloadId = install.payloadId,
+                )
+            } else {
+                entry.copy(source = DuckyScriptSource.USER_ADDED)
+            }
         }
+        val names = appEntries.mapTo(mutableSetOf()) { it.name }
+        val localEntries = readLocalDuckyScripts(names)
+        val entries = (appEntries + localEntries)
+            .sortedWith(compareBy({ it.name.lowercase(java.util.Locale.US) }))
+        _duckyScriptEntries.value = entries
+        _duckyScriptMap.value = entries.associate { it.name to it.script }
+    }.onFailure { error ->
+        appendLog(
+            "Could not load DuckyScript library: ${error.message}",
+            LogLevel.ERROR,
+        )
+    }
+}
+
+private suspend fun MainViewModel.importDuckyScriptToLocalLibrary(
+    name: String,
+    script: String,
+): String {
+    val rootUri = _exportDirectory.value
+        ?: return importDuckyScriptToAppStorage(name, script)
+    val root = DocumentFile.fromTreeUri(app, rootUri)
+        ?: throw IOException("Could not open the selected NRSuite root.")
+    val library = root.findFile("DuckyLibrary") ?: root.createDirectory("DuckyLibrary")
+        ?: throw IOException("Could not create NRSuite/DuckyLibrary.")
+    val local = library.findFile("Local") ?: library.createDirectory("Local")
+        ?: throw IOException("Could not create NRSuite/DuckyLibrary/Local.")
+    if (script.toByteArray(Charsets.UTF_8).size > com.swp81x.nrsuite.core.ducky.DuckyScriptStore.MAX_DUCKY_SCRIPT_BYTES) {
+        throw IOException("DuckyScript exceeds the library size limit.")
+    }
+    val existingNames = _duckyScriptEntries.value.mapTo(mutableSetOf()) { it.name }
+    val uniqueName = uniqueDuckyPayloadName(name, existingNames)
+    val safeFileStem = uniqueName
+        .replace(Regex("[\\/:*?\"<>|]"), "_")
+        .trim()
+        .ifBlank { "duckyscript" }
+    val target = local.createFile("text/plain", "$safeFileStem.txt")
+        ?: throw IOException("Could not create the DuckyScript file in NRSuite/DuckyLibrary/Local.")
+    try {
+        app.contentResolver.openOutputStream(target.uri, "wt")?.use { output ->
+            output.write(script.toByteArray(Charsets.UTF_8))
+        } ?: throw IOException("Could not write the imported DuckyScript.")
+    } catch (error: Throwable) {
+        runCatching { target.delete() }
+        throw error
+    }
+    return uniqueName
+}
+
+private fun MainViewModel.importDuckyScriptToAppStorage(name: String, script: String): String {
+    val existingNames = _duckyScriptEntries.value.mapTo(mutableSetOf()) { it.name }
+    val uniqueName = uniqueDuckyPayloadName(name, existingNames)
+    duckyScriptStore.save(uniqueName, script)
+    return uniqueName
+}
+
+internal fun MainViewModel.importDuckyScriptImpl(name: String, script: String) {
+    scope.launch(Dispatchers.IO) {
+        runCatching {
+            importDuckyScriptToLocalLibrary(name, script)
+        }.onSuccess { actualName ->
+            refreshDuckyScriptsFromStore()
+            appendLog("Imported DuckyScript '$actualName'.")
+            _toastMessage.value = "Imported DuckyScript '$actualName'."
+        }.onFailure { error ->
+            val message = error.message ?: "Could not import DuckyScript."
+            appendLog("DuckyScript import failed: $message", LogLevel.ERROR)
+            _toastMessage.value = message
+        }
+    }
+}
+
+private suspend fun MainViewModel.readLocalDuckyScripts(
+    existingNames: MutableSet<String>,
+): List<com.swp81x.nrsuite.core.ducky.DuckyScriptEntry> {
+    val rootUri = _exportDirectory.value ?: return emptyList()
+    val root = runCatching { DocumentFile.fromTreeUri(app, rootUri) }.getOrNull()
+        ?: return emptyList()
+    val library = root.findFile("DuckyLibrary")
+        ?: root.createDirectory("DuckyLibrary")
+        ?: return emptyList()
+    val local = library.findFile("Local")
+        ?: library.createDirectory("Local")
+        ?: return emptyList()
+    return local.listFiles()
+        .asSequence()
+        .filter { file ->
+            file.isFile &&
+                file.name?.let {
+                    it.endsWith(".txt", ignoreCase = true) ||
+                        it.endsWith(".duck", ignoreCase = true)
+                } == true
+        }
+        .mapNotNull { file ->
+            runCatching {
+                val bytes = app.contentResolver.openInputStream(file.uri)?.use { it.readBytes() }
+                    ?: return@runCatching null
+                if (bytes.isEmpty() ||
+                    bytes.size > com.swp81x.nrsuite.core.ducky.DuckyScriptStore.MAX_DUCKY_SCRIPT_BYTES
+                ) {
+                    return@runCatching null
+                }
+                val text = Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString()
+                if (text.contains('\u0000')) return@runCatching null
+                val baseName = file.name
+                    ?.substringBeforeLast('.', file.name ?: "duckyscript")
+                    ?.trim()
+                    ?.ifBlank { "duckyscript" }
+                    ?: "duckyscript"
+                val uniqueName = uniqueDuckyPayloadName(baseName, existingNames)
+                existingNames += uniqueName
+                com.swp81x.nrsuite.core.ducky.DuckyScriptEntry(
+                    name = uniqueName,
+                    script = text,
+                    sizeBytes = bytes.size.toLong(),
+                    updatedAt = file.lastModified(),
+                    sha256 = ChecksumUtils.sha256(bytes),
+                    source = DuckyScriptSource.USER_ADDED,
+                    localUri = file.uri.toString(),
+                )
+            }.getOrNull()
+        }
+        .toList()
 }
 
 internal fun MainViewModel.selectBadUsbTargetImpl(device: UsbDevice) {

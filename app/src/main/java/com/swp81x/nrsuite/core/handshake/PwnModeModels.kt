@@ -15,6 +15,7 @@ data class PwnModeState(
     val enabled: Boolean = false,
     val passwords: List<String> = emptyList(),
     val wordlistName: String? = null,
+    val wordlistUri: String? = null,
     val sourceLineCount: Int = 0,
     val rejectedLineCount: Int = 0,
     val duplicateLineCount: Int = 0,

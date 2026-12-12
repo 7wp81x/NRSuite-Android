@@ -51,11 +51,13 @@ internal fun MainViewModel.startWordlistGenerationImpl(
     outputUri: Uri,
     outputName: String,
     outputFormat: WordlistOutputFormat,
+    overwriteExisting: Boolean = false,
 ) {
     startWordlistGenerationInternal(
         options = options,
         fallbackOutputName = outputName,
         outputFormat = outputFormat,
+        overwriteExisting = overwriteExisting,
         destination = WordlistGenerationDestination.Saf(outputUri),
     )
 }
@@ -64,6 +66,7 @@ internal fun MainViewModel.startManagedWordlistGenerationImpl(
     options: WordlistGeneratorOptions,
     requestedName: String,
     outputFormat: WordlistOutputFormat,
+    overwriteExisting: Boolean = false,
 ) {
     val rootUri = _exportDirectory.value
     if (rootUri == null) {
@@ -76,6 +79,7 @@ internal fun MainViewModel.startManagedWordlistGenerationImpl(
         options = options,
         fallbackOutputName = requestedName,
         outputFormat = outputFormat,
+        overwriteExisting = overwriteExisting,
         destination = WordlistGenerationDestination.Managed(rootUri, requestedName),
     )
 }
@@ -84,6 +88,7 @@ private fun MainViewModel.startWordlistGenerationInternal(
     options: WordlistGeneratorOptions,
     fallbackOutputName: String,
     outputFormat: WordlistOutputFormat,
+    overwriteExisting: Boolean,
     destination: WordlistGenerationDestination,
 ) {
     if (_wordlistGeneratorRunning.value) return
@@ -166,6 +171,7 @@ private fun MainViewModel.startWordlistGenerationInternal(
                                 rootUri = destination.rootUri,
                                 requestedName = safeOutputName,
                                 temp = artifact,
+                                overwriteExisting = overwriteExisting,
                             )
                             refreshManagedWordlistsImpl()
                             SavedGeneratedWordlist(

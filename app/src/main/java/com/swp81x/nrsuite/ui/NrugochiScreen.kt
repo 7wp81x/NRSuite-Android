@@ -80,10 +80,12 @@ import com.swp81x.nrsuite.core.handshake.AutoHandshakeTarget
 import com.swp81x.nrsuite.core.handshake.AutoHandshakeTargetStatus
 import com.swp81x.nrsuite.core.handshake.AutoHandshakeUiState
 import com.swp81x.nrsuite.core.log.LogLevel
+import com.swp81x.nrsuite.core.wordlist.ManagedWordlist
 import com.swp81x.nrsuite.ui.components.ModuleStatusCard
 import com.swp81x.nrsuite.ui.components.ModuleStatusState
 import com.swp81x.nrsuite.ui.components.NetworkStatusBadge
 import com.swp81x.nrsuite.ui.components.RoundedTabRow
+import com.swp81x.nrsuite.ui.components.SavedItemDropdown
 import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.theme.LogColorError
 import com.swp81x.nrsuite.ui.theme.LogColorInfo
@@ -112,6 +114,8 @@ fun NrugochiScreen(
     feed: List<AutoHandshakeFeedEntry>,
     pwnMode: PwnModeState,
     pwnModeQueueState: PwnModeQueueUiState,
+    pwnCandidateLimit: Int,
+    managedWordlists: List<ManagedWordlist>,
     captures: List<CapturedHandshakeEntry>,
     onStart: (AutoHandshakeConfig) -> Unit,
     onStop: () -> Unit,
@@ -122,6 +126,8 @@ fun NrugochiScreen(
     onAddPwnPassword: (String) -> Unit,
     onRemovePwnPassword: (String) -> Unit,
     onImportPwnWordlist: (Uri) -> Unit,
+    onSelectManagedPwnWordlist: (ManagedWordlist) -> Unit,
+    onRefreshPwnWordlists: () -> Unit,
     onClearPwnPasswords: () -> Unit,
     onCrackCapture: (CapturedHandshakeEntry) -> Unit,
     onDeleteCapture: (CapturedHandshakeEntry) -> Unit,
@@ -162,6 +168,10 @@ fun NrugochiScreen(
         channelWaitNoDeauthMs = channelWaitNoDeauthMs.coerceIn(250, 30_000).toLong(),
         rescanDelayMs = rescanDelayMs.coerceIn(250, 60_000).toLong(),
     )
+
+    LaunchedEffect(Unit) {
+        onRefreshPwnWordlists()
+    }
 
     LaunchedEffect(state.running) {
         if (state.running) configExpanded = false
@@ -255,12 +265,24 @@ fun NrugochiScreen(
                     item {
                         NrugochiPwnModeCard(
                             pwnMode = pwnMode,
+                            pwnCandidateLimit = pwnCandidateLimit,
+                            managedWordlists = managedWordlists,
                             onEnabledChange = onPwnModeEnabledChange,
                             onAddPassword = onAddPwnPassword,
                             onRemovePassword = onRemovePwnPassword,
                             onImportWordlist = {
-                                pwnWordlistPicker.launch(arrayOf("text/plain"))
+                                pwnWordlistPicker.launch(
+                                    arrayOf(
+                                        "text/plain",
+                                        "application/gzip",
+                                        "application/x-gzip",
+                                        "application/zip",
+                                        "application/octet-stream",
+                                        "*/*",
+                                    ),
+                                )
                             },
+                            onSelectManagedWordlist = onSelectManagedPwnWordlist,
                             onClearPasswords = onClearPwnPasswords,
                         )
                     }
@@ -646,16 +668,19 @@ private enum class PwnPasswordInputMode {
 @Composable
 private fun NrugochiPwnModeCard(
     pwnMode: PwnModeState,
+    pwnCandidateLimit: Int,
+    managedWordlists: List<ManagedWordlist>,
     onEnabledChange: (Boolean) -> Unit,
     onAddPassword: (String) -> Unit,
     onRemovePassword: (String) -> Unit,
     onImportWordlist: () -> Unit,
+    onSelectManagedWordlist: (ManagedWordlist) -> Unit,
     onClearPasswords: () -> Unit,
 ) {
     var newPassword by remember { mutableStateOf("") }
     var expanded by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
-    var inputMode by remember { mutableStateOf(PwnPasswordInputMode.MANUAL) }
+    var inputMode by remember { mutableStateOf(PwnPasswordInputMode.WORDLIST) }
     var confirmClear by remember { mutableStateOf(false) }
 
     Card(
@@ -682,7 +707,11 @@ private fun NrugochiPwnModeCard(
                             else -> "${pwnMode.passwords.size} manual candidate(s) saved."
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (pwnMode.enabled) StatusGreen else NrOnSurfaceVariant,
+                        color = if (pwnMode.enabled) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            NrOnSurfaceVariant
+                        },
                     )
                 }
                 Spacer(Modifier.width(12.dp))
@@ -702,20 +731,20 @@ private fun NrugochiPwnModeCard(
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     NrFilterChip(
+                        selected = inputMode == PwnPasswordInputMode.WORDLIST,
+                        onClick = {
+                            inputMode = PwnPasswordInputMode.WORDLIST
+                            focusManager.clearFocus()
+                        },
+                        label = "Wordlist",
+                    )
+                    NrFilterChip(
                         selected = inputMode == PwnPasswordInputMode.MANUAL,
                         onClick = {
                             inputMode = PwnPasswordInputMode.MANUAL
                             focusManager.clearFocus()
                         },
                         label = "Manual password",
-                    )
-                    NrFilterChip(
-                        selected = inputMode == PwnPasswordInputMode.WORDLIST,
-                        onClick = {
-                            inputMode = PwnPasswordInputMode.WORDLIST
-                            focusManager.clearFocus()
-                        },
-                        label = "Import wordlist",
                     )
                 }
                 Spacer(Modifier.height(10.dp))
@@ -740,7 +769,7 @@ private fun NrugochiPwnModeCard(
                                     onAddPassword(newPassword)
                                     newPassword = ""
                                 },
-                                enabled = pwnMode.passwords.size < PwnModeStore.MAX_PASSWORDS,
+                                enabled = pwnMode.passwords.size < pwnCandidateLimit,
                                 modifier = Modifier.height(52.dp),
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                             ) {
@@ -749,7 +778,7 @@ private fun NrugochiPwnModeCard(
                         }
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "${pwnMode.passwords.size}/${PwnModeStore.MAX_PASSWORDS} candidates saved.",
+                            text = "${pwnMode.passwords.size}/$pwnCandidateLimit candidates saved.",
                             style = MaterialTheme.typography.bodySmall,
                             color = NrOnSurfaceVariant,
                         )
@@ -780,6 +809,28 @@ private fun NrugochiPwnModeCard(
                     }
 
                     PwnPasswordInputMode.WORDLIST -> {
+                        SavedItemDropdown(
+                            label = "NRSuite wordlists",
+                            selectedName = pwnMode.wordlistUri,
+                            selectedDisplayName = pwnMode.wordlistName
+                                ?: "Choose a managed wordlist",
+                            names = managedWordlists.map { it.uri },
+                            itemLabel = { uri ->
+                                managedWordlists.firstOrNull { it.uri == uri }?.name
+                                    ?: "Unknown wordlist"
+                            },
+                            itemSupportingText = { uri ->
+                                managedWordlists.firstOrNull { it.uri == uri }?.let {
+                                    formatNrugochiWordlistSize(it.sizeBytes)
+                                }.orEmpty()
+                            },
+                            onSelect = { uri ->
+                                focusManager.clearFocus()
+                                managedWordlists.firstOrNull { it.uri == uri }
+                                    ?.let(onSelectManagedWordlist)
+                            },
+                        )
+                        Spacer(Modifier.height(6.dp))
                         OutlinedButton(
                             onClick = {
                                 focusManager.clearFocus()
@@ -789,13 +840,13 @@ private fun NrugochiPwnModeCard(
                                 .fillMaxWidth()
                                 .height(52.dp),
                         ) {
-                            Text("Choose .txt wordlist")
+                            Text("Choose custom .txt, .gz, or .zip wordlist")
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Only .txt UTF-8 files are accepted. Lines outside " +
-                                "8-63 characters are rejected. Up to " +
-                                "${PwnModeStore.MAX_PASSWORDS} unique passwords are kept.",
+                            text = "Managed wordlists or custom UTF-8 files are accepted. " +
+                                "Lines outside 8-63 characters are rejected. Up to " +
+                                "$pwnCandidateLimit unique passwords are kept on this device.",
                             style = MaterialTheme.typography.labelSmall,
                             color = NrOnSurfaceVariant,
                         )
@@ -1348,3 +1399,9 @@ private fun nrugochiSubtitle(connected: Boolean, state: AutoHandshakeUiState): S
 
 private fun formatNrugochiTime(ms: Long): String =
     SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(ms))
+
+private fun formatNrugochiWordlistSize(bytes: Long): String = when {
+    bytes >= 1_048_576L -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1_048_576.0)
+    bytes >= 1_024L -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1_024.0)
+    else -> "$bytes B"
+}

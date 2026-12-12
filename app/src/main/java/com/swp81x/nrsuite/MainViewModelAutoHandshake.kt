@@ -28,13 +28,16 @@ import com.swp81x.nrsuite.core.session.NrSession
 import com.swp81x.nrsuite.core.wifi.bandForWifiChannel
 import com.swp81x.nrsuite.core.wifi.normalizeWifiChannel
 import com.swp81x.nrsuite.core.wifi.NetworkTarget
+import com.swp81x.nrsuite.core.wpa.WpaCracker
+import com.swp81x.nrsuite.core.wpa.WpaCrackerBackend
 import com.swp81x.nrsuite.core.wpa.WpaHandshake
 import com.swp81x.nrsuite.core.wpa.WpaHandshakeTracker
-import com.swp81x.nrsuite.core.wpa.WpaHandshakeVerifier
+import com.swp81x.nrsuite.core.wordlist.MAX_COMPRESSED_WORDLIST_BYTES
+import com.swp81x.nrsuite.core.wordlist.openWordlistReader
 import android.net.Uri
-import java.io.ByteArrayOutputStream
+import java.io.BufferedReader
 import java.io.File
-import java.io.InputStream
+import java.io.StringReader
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.time.LocalDate
@@ -46,13 +49,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.yield
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -60,8 +59,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-private const val PWN_WORDLIST_MAX_BYTES = 5 * 1024 * 1024
-private val PWN_VERIFY_PARALLELISM = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
 
 internal class AutoHandshakeRuntime {
     val uiState = MutableStateFlow(AutoHandshakeUiState())
@@ -327,9 +324,9 @@ internal fun MainViewModel.addPwnPasswordImpl(password: String) {
         return
     }
     val current = autoHandshake.pwnMode.value
-    if (current.passwords.size >= PwnModeStore.MAX_PASSWORDS) {
+    if (current.passwords.size >= pwnCandidateLimit) {
         addAutoHandshakeFeed(
-            "Pwn Mode supports at most ${PwnModeStore.MAX_PASSWORDS} passwords.",
+            "Pwn Mode supports at most $pwnCandidateLimit passwords on this device.",
             LogLevel.ERROR,
         )
         return
@@ -339,6 +336,7 @@ internal fun MainViewModel.addPwnPasswordImpl(password: String) {
         current.copy(
             passwords = current.passwords + clean,
             wordlistName = null,
+            wordlistUri = null,
             sourceLineCount = 0,
             rejectedLineCount = 0,
             duplicateLineCount = 0,
@@ -362,37 +360,19 @@ internal fun MainViewModel.importPwnWordlistImpl(uri: Uri) {
             val displayName = queryDocumentDisplayNameImpl(uri)
                 ?: uri.lastPathSegment?.substringAfterLast('/')
                 ?: "wordlist.txt"
-            if (!displayName.endsWith(".txt", ignoreCase = true)) {
-                error("Select a .txt wordlist. Other file types are not accepted.")
+            val compressedSize = queryDocumentSizeImpl(uri)
+            if (compressedSize > MAX_COMPRESSED_WORDLIST_BYTES) {
+                error(
+                    "The selected wordlist exceeds the " +
+                        "${MAX_COMPRESSED_WORDLIST_BYTES / (1024L * 1024L)} MB input limit.",
+                )
             }
-            val mimeType = app.contentResolver.getType(uri)
-            if (mimeType != null &&
-                !mimeType.startsWith("text/", ignoreCase = true) &&
-                !mimeType.equals("application/octet-stream", ignoreCase = true)
-            ) {
-                error("The selected file is not a text wordlist.")
+            val input = app.contentResolver.openInputStream(uri)
+                ?: error("Could not open the selected wordlist.")
+            val imported = openWordlistReader(input, displayName).reader.use { reader ->
+                slicePwnWordlist(reader.lineSequence(), pwnCandidateLimit)
             }
-            val bytes = app.contentResolver.openInputStream(uri)?.use { input ->
-                readWordlistBytes(input, PWN_WORDLIST_MAX_BYTES)
-            } ?: error("Could not open the selected wordlist.")
-            if (bytes.isEmpty()) error("The selected wordlist is empty.")
-            if (bytes.any { byte ->
-                    val value = byte.toInt() and 0xFF
-                    (value in 0..8) || (value in 11..12) || (value in 14..31) || value == 127
-                }
-            ) {
-                error("The selected file contains binary or unsupported control characters.")
-            }
-            val text = runCatching {
-                Charsets.UTF_8.newDecoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(bytes))
-                    .toString()
-            }.getOrElse {
-                error("The selected file is not valid UTF-8 text.")
-            }
-            slicePwnWordlist(text.lineSequence(), PwnModeStore.MAX_PASSWORDS) to displayName
+            imported to displayName
         }
         withContext(Dispatchers.Main) {
             result.onSuccess { (imported, displayName) ->
@@ -409,6 +389,7 @@ internal fun MainViewModel.importPwnWordlistImpl(uri: Uri) {
                     current.copy(
                         passwords = imported.passwords,
                         wordlistName = displayName,
+                        wordlistUri = uri.toString(),
                         sourceLineCount = imported.sourceLines,
                         rejectedLineCount = imported.rejectedLines,
                         duplicateLineCount = imported.duplicateLines,
@@ -419,7 +400,7 @@ internal fun MainViewModel.importPwnWordlistImpl(uri: Uri) {
                     "Pwn Mode imported ${imported.passwords.size}/${imported.sourceLines} valid line(s) " +
                         "from $displayName" +
                         if (imported.truncated) {
-                            " (limit ${PwnModeStore.MAX_PASSWORDS})."
+                            " (device limit $pwnCandidateLimit)."
                         } else {
                             "."
                         },
@@ -442,6 +423,7 @@ internal fun MainViewModel.clearPwnPasswordsImpl() {
         current.copy(
             passwords = emptyList(),
             wordlistName = null,
+            wordlistUri = null,
             sourceLineCount = 0,
             rejectedLineCount = 0,
             duplicateLineCount = 0,
@@ -451,21 +433,6 @@ internal fun MainViewModel.clearPwnPasswordsImpl() {
     addAutoHandshakeFeed("Pwn Mode password list cleared.")
 }
 
-private fun readWordlistBytes(input: InputStream, maxBytes: Int): ByteArray {
-    val output = ByteArrayOutputStream()
-    val buffer = ByteArray(8192)
-    var total = 0
-    while (true) {
-        val read = input.read(buffer)
-        if (read < 0) break
-        total += read
-        if (total > maxBytes) {
-            error("Wordlist is larger than the ${maxBytes / (1024 * 1024)} MB limit.")
-        }
-        output.write(buffer, 0, read)
-    }
-    return output.toByteArray()
-}
 
 private fun MainViewModel.refreshCapturedHandshakes() {
     autoHandshake.captures.value = runCatching {
@@ -547,45 +514,43 @@ private suspend fun MainViewModel.processPwnVerificationRequest(request: PwnVeri
         val state = autoHandshake.pwnMode.value
         if (!state.enabled || state.passwords.isEmpty()) return
         val passwords = state.passwords
-        var match: String? = null
-        var checked = 0
-        var nextProgressFeed = 100
-
-        while (checked < passwords.size && match == null) {
-            currentCoroutineContext().ensureActive()
-            if (!autoHandshake.pwnMode.value.enabled) {
-                addAutoHandshakeFeed("Pwn Mode queue cancelled because Pwn Mode was disabled.")
-                return
-            }
-            val endExclusive = minOf(checked + PWN_VERIFY_PARALLELISM, passwords.size)
-            val batch = passwords.subList(checked, endExclusive)
-            val results = coroutineScope {
-                batch.map { password ->
-                    async(Dispatchers.Default) {
-                        currentCoroutineContext().ensureActive()
-                        WpaHandshakeVerifier.verify(request.handshake, request.ssid, password)
-                    }
-                }.awaitAll()
-            }
-            val matchIndex = results.indexOfFirst { it }
-            if (matchIndex >= 0) match = batch[matchIndex]
-            checked = endExclusive
-            autoHandshake.pwnQueueState.value = PwnModeQueueUiState(
-                active = true,
-                queued = autoHandshake.pwnPendingBssids.size,
-                currentCandidate = checked,
-                totalCandidates = passwords.size,
-                currentBssid = request.entry.bssid,
-                queuedBssids = autoHandshake.pwnPendingBssids.toSet(),
-            )
-            if (checked >= nextProgressFeed) {
-                addAutoHandshakeFeed(
-                    "Pwn Mode checking ${request.entry.bssid}: $checked/${passwords.size}.",
+        val job = currentCoroutineContext()[Job]
+        var checked = 0L
+        autoHandshake.pwnQueueState.value = PwnModeQueueUiState(
+            active = true,
+            queued = autoHandshake.pwnPendingBssids.size,
+            currentCandidate = 0,
+            totalCandidates = passwords.size,
+            currentBssid = request.entry.bssid,
+            queuedBssids = autoHandshake.pwnPendingBssids.toSet(),
+        )
+        val reader = BufferedReader(StringReader(passwords.joinToString("\n")))
+        val match = WpaCracker.crack(
+            handshake = request.handshake,
+            ssid = request.ssid,
+            wordlist = reader,
+            shouldStop = {
+                !autoHandshake.pwnMode.value.enabled || job?.isActive != true
+            },
+            shouldPause = { false },
+            backend = if (crackerNativeAvailable) {
+                WpaCrackerBackend.NATIVE
+            } else {
+                WpaCrackerBackend.KOTLIN
+            },
+            workerCount = pwnVerificationWorkers,
+            onProgress = { progress ->
+                checked = progress.tested
+                autoHandshake.pwnQueueState.value = PwnModeQueueUiState(
+                    active = true,
+                    queued = autoHandshake.pwnPendingBssids.size,
+                    currentCandidate = progress.tested.toInt().coerceAtMost(passwords.size),
+                    totalCandidates = passwords.size,
+                    currentBssid = request.entry.bssid,
+                    queuedBssids = autoHandshake.pwnPendingBssids.toSet(),
                 )
-                nextProgressFeed += 100
-            }
-            yield()
-        }
+            },
+        )
 
         val updated = if (match != null) {
             request.entry.copy(

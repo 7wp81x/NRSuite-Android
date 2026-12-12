@@ -87,6 +87,7 @@ class PwnModeStore(
             enabled = rootObj.optBoolean("enabled", false),
             passwords = passwords.distinct().take(MAX_PASSWORDS),
             wordlistName = rootObj.optString("wordlist_name").takeIf { it.isNotBlank() },
+            wordlistUri = rootObj.optString("wordlist_uri").takeIf { it.isNotBlank() },
             sourceLineCount = rootObj.optInt("source_line_count", 0),
             rejectedLineCount = rootObj.optInt("rejected_line_count", 0),
             duplicateLineCount = rootObj.optInt("duplicate_line_count", 0),
@@ -100,6 +101,7 @@ class PwnModeStore(
         val obj = JSONObject().apply {
             put("enabled", state.enabled)
             put("wordlist_name", state.wordlistName ?: "")
+            put("wordlist_uri", state.wordlistUri ?: "")
             put("source_line_count", state.sourceLineCount)
             put("rejected_line_count", state.rejectedLineCount)
             put("duplicate_line_count", state.duplicateLineCount)
@@ -204,6 +206,12 @@ class PwnModeStore(
     }
 
     companion object {
-        const val MAX_PASSWORDS = 1000
+        const val MAX_PASSWORDS = 10_000
+
+        fun candidateLimitForCores(cores: Int): Int = when {
+            cores >= 8 -> 10_000
+            cores >= 5 -> 5_000
+            else -> 1_000
+        }
     }
 }

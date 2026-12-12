@@ -6,12 +6,20 @@ import java.security.MessageDigest
 import java.util.Base64
 import java.util.Locale
 
+enum class DuckyScriptSource(val label: String) {
+    DOWNLOADED("Downloaded"),
+    USER_ADDED("User added"),
+}
+
 data class DuckyScriptEntry(
     val name: String,
     val script: String,
     val sizeBytes: Long,
     val updatedAt: Long,
     val sha256: String,
+    val source: DuckyScriptSource = DuckyScriptSource.USER_ADDED,
+    val localUri: String? = null,
+    val catalogPayloadId: String? = null,
 )
 
 /**

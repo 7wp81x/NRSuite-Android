@@ -197,14 +197,21 @@ internal suspend fun MainViewModel.storeTempWordlistInManagedDirectory(
     rootUri: Uri,
     requestedName: String,
     temp: File,
+    overwriteExisting: Boolean = false,
 ): ManagedWordlist = withContext(Dispatchers.IO) {
     if (!temp.exists() || temp.length() == 0L) {
         throw IOException("Generated or downloaded wordlist is empty.")
     }
     val directory = ensureChildDirectory(rootUri, "Wordlists")
         ?: throw IOException("Could not open or create NRSuite/Wordlists.")
-    val targetName = uniqueWordlistName(directory, safeWordlistName(requestedName))
-    val target = directory.createFile(wordlistMimeType(targetName), targetName)
+    val requestedTargetName = safeWordlistName(requestedName)
+    val existingTarget = if (overwriteExisting) {
+        directory.findFile(requestedTargetName)?.takeIf { it.isFile }
+    } else {
+        null
+    }
+    val targetName = existingTarget?.name ?: uniqueWordlistName(directory, requestedTargetName)
+    val target = existingTarget ?: directory.createFile(wordlistMimeType(targetName), targetName)
         ?: throw IOException("Could not create $targetName in NRSuite/Wordlists.")
     try {
         val output = app.contentResolver.openOutputStream(target.uri, "wt")

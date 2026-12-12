@@ -171,15 +171,15 @@ internal fun MainViewModel.downloadDuckyCatalogPayloadImpl(payloadId: String) {
                     downloadProgress = null,
                     installedByPayloadId = installed,
                     message = if (existing != null) {
-                        "${payload.name} is already installed as $localName."
+                        "${payload.name} is already downloaded as $localName."
                     } else {
-                        "Installed ${payload.name} as $localName."
+                        "Downloaded ${payload.name} as $localName."
                     },
                     error = null,
                 )
             }
             appendLog(
-                "DuckyScript payload installed: ${payload.name} -> $localName.",
+                "DuckyScript payload downloaded: ${payload.name} -> $localName.",
                 LogLevel.SUCCESS,
             )
         } catch (error: Throwable) {

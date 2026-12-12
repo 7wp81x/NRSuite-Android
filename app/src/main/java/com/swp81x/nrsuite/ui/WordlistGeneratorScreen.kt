@@ -65,7 +65,9 @@ internal fun WordlistGeneratorScreen(
     state: WordlistGeneratorUiState,
     nativeAvailable: Boolean,
     managedDestinationAvailable: Boolean,
-    onGenerate: (WordlistGeneratorOptions, String, WordlistOutputFormat) -> Unit,
+    existingManagedWordlistNames: Set<String> = emptySet(),
+    onGenerate:
+        (WordlistGeneratorOptions, String, WordlistOutputFormat, Boolean) -> Unit,
     onCancel: () -> Unit,
     onUseInCracker: () -> Unit,
     onOpenWordlistManager: () -> Unit,
@@ -89,7 +91,8 @@ internal fun WordlistGeneratorScreen(
     }
     var alphaFirst by rememberSaveable { mutableStateOf(true) }
     var deduplicate by rememberSaveable { mutableStateOf(true) }
-    var confirmLargeOutput by remember { mutableStateOf(false) }
+    var pendingLargeOutput by remember { mutableStateOf<WordlistGenerateRequest?>(null) }
+    var pendingOverwriteRequest by remember { mutableStateOf<WordlistGenerateRequest?>(null) }
     val outputFormat = runCatching {
         WordlistOutputFormat.valueOf(outputFormatName)
     }.getOrDefault(WordlistOutputFormat.PLAIN_TEXT)
@@ -97,6 +100,23 @@ internal fun WordlistGeneratorScreen(
     fun selectOutputFormat(format: WordlistOutputFormat) {
         outputFormatName = format.name
         outputFileName = normalizeWordlistOutputName(outputFileName, format)
+    }
+
+    fun submitGenerate(request: WordlistGenerateRequest) {
+        val normalizedName = normalizeWordlistOutputName(
+            request.outputName,
+            request.outputFormat,
+        )
+        if (managedDestinationAvailable && normalizedName in existingManagedWordlistNames) {
+            pendingOverwriteRequest = request.copy(outputName = normalizedName)
+        } else {
+            onGenerate(
+                request.options,
+                normalizedName,
+                request.outputFormat,
+                false,
+            )
+        }
     }
 
     val tokens = remember(tokensText) {
@@ -389,10 +409,15 @@ internal fun WordlistGeneratorScreen(
                     } else {
                         Button(
                             onClick = {
+                                val request = WordlistGenerateRequest(
+                                    options = options,
+                                    outputName = outputFileName,
+                                    outputFormat = outputFormat,
+                                )
                                 if (estimate.exceedsLimit) {
-                                    confirmLargeOutput = true
+                                    pendingLargeOutput = request
                                 } else {
-                                    onGenerate(options, outputFileName, outputFormat)
+                                    submitGenerate(request)
                                 }
                             },
                             enabled = nativeAvailable && validationError == null,
@@ -465,27 +490,72 @@ internal fun WordlistGeneratorScreen(
         Spacer(Modifier.height(80.dp))
     }
 
-    if (confirmLargeOutput) {
+    pendingLargeOutput?.let { request ->
         AlertDialog(
-            onDismissRequest = { confirmLargeOutput = false },
+            onDismissRequest = { pendingLargeOutput = null },
             title = { Text("Large candidate estimate") },
             text = {
                 Text(
-                    "$estimateText\n\nGeneration will stop at ${options.maxCandidates} candidates. " +
-                        "Continue?",
+                    "$estimateText\n\nGeneration will stop at " +
+                        "${request.options.maxCandidates} candidates. Continue?",
                     color = NrOnSurfaceVariant,
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
-                    confirmLargeOutput = false
-                    onGenerate(options, outputFileName, outputFormat)
+                    pendingLargeOutput = null
+                    submitGenerate(request)
                 }) {
                     Text("Continue")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmLargeOutput = false }) {
+                TextButton(onClick = { pendingLargeOutput = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    pendingOverwriteRequest?.let { request ->
+        AlertDialog(
+            onDismissRequest = { pendingOverwriteRequest = null },
+            title = { Text("Wordlist already exists") },
+            text = {
+                Text(
+                    "\"${request.outputName}\" already exists in NRSuite/Wordlists. " +
+                        "Overwrite it, keep both files, or cancel?",
+                    color = NrOnSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = {
+                        pendingOverwriteRequest = null
+                        onGenerate(
+                            request.options,
+                            request.outputName,
+                            request.outputFormat,
+                            false,
+                        )
+                    }) {
+                        Text("Keep both")
+                    }
+                    TextButton(onClick = {
+                        pendingOverwriteRequest = null
+                        onGenerate(
+                            request.options,
+                            request.outputName,
+                            request.outputFormat,
+                            true,
+                        )
+                    }) {
+                        Text("Overwrite", color = StatusRed)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingOverwriteRequest = null }) {
                     Text("Cancel")
                 }
             },
@@ -555,3 +625,9 @@ private fun formatBytes(bytes: Long): String = when {
     bytes >= 1_024L -> String.format(Locale.US, "%.1f KB", bytes / 1_024.0)
     else -> "$bytes B"
 }
+
+private data class WordlistGenerateRequest(
+    val options: WordlistGeneratorOptions,
+    val outputName: String,
+    val outputFormat: WordlistOutputFormat,
+)

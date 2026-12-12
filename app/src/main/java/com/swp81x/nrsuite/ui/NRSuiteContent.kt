@@ -436,6 +436,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     val pwnModeState by viewModel.autoHandshake.pwnMode.collectAsState()
     val pwnModeQueueState by viewModel.pwnModeQueueState.collectAsState()
     val capturedHandshakes by viewModel.autoHandshake.captures.collectAsState()
+    val wordlistLibrary by viewModel.wordlistLibraryState.collectAsState()
 
     LaunchedEffect(toastMessage) {
         toastMessage?.let { message ->
@@ -1791,6 +1792,8 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     feed = autoHandshakeFeed,
                     pwnMode = pwnModeState,
                     pwnModeQueueState = pwnModeQueueState,
+                    pwnCandidateLimit = viewModel.pwnCandidateLimit,
+                    managedWordlists = wordlistLibrary.wordlists,
                     captures = capturedHandshakes,
                     onStart = viewModel::startAutoHandshake,
                     onStop = viewModel::stopAutoHandshake,
@@ -1801,6 +1804,10 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     onAddPwnPassword = viewModel::addPwnPassword,
                     onRemovePwnPassword = viewModel::removePwnPassword,
                     onImportPwnWordlist = viewModel::importPwnWordlist,
+                    onSelectManagedPwnWordlist = { wordlist ->
+                        viewModel.importPwnWordlist(android.net.Uri.parse(wordlist.uri))
+                    },
+                    onRefreshPwnWordlists = viewModel::refreshManagedWordlists,
                     onClearPwnPasswords = viewModel::clearPwnPasswords,
                     onCrackCapture = { entry ->
                         viewModel.openCaptureInCracker(entry)
@@ -2426,6 +2433,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     loading = duckyScriptsLoading,
                     catalogState = duckyCatalogState,
                     onSaveScript = viewModel::saveDuckyScript,
+                    onImportScript = viewModel::importDuckyScript,
                     onDeleteScript = viewModel::deleteDuckyScript,
                     onUseInBadUsb = { name ->
                         viewModel.useBadUsbSavedScript(name)

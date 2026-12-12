@@ -88,6 +88,7 @@ import com.swp81x.nrsuite.core.ir.IrSignal
 import com.swp81x.nrsuite.core.ir.IrTransmitBackend
 import com.swp81x.nrsuite.core.ir.IrZipExtractor
 import com.swp81x.nrsuite.core.log.LogEntry
+import com.swp81x.nrsuite.core.handshake.PwnModeStore
 import com.swp81x.nrsuite.core.log.LogLevel
 import com.swp81x.nrsuite.core.mesh.MeshCredentialStore
 import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
@@ -256,6 +257,11 @@ class MainViewModel(internal val app: Application) {
 
     internal val autoHandshake = AutoHandshakeRuntime()
     val pwnModeQueueState get() = autoHandshake.pwnQueueState
+    val pwnCandidateLimit: Int = PwnModeStore.candidateLimitForCores(
+        Runtime.getRuntime().availableProcessors().coerceAtLeast(1),
+    )
+    internal val pwnVerificationWorkers: Int =
+        Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
 
     internal val usbManager =
         app.getSystemService(Context.USB_SERVICE) as UsbManager
@@ -1399,7 +1405,8 @@ class MainViewModel(internal val app: Application) {
     internal val _duckyScriptMap = MutableStateFlow<Map<String, String>>(emptyMap())
     val duckyScriptMap: StateFlow<Map<String, String>> = _duckyScriptMap.asStateFlow()
 
-    internal val duckyScriptStore = DuckyScriptStore(File(app.filesDir, "DuckyScripts"))
+    internal val duckyScriptStore = DuckyScriptStore(File(app.filesDir, "DuckyLibrary/Downloaded"))
+    internal val legacyDuckyScriptStore = DuckyScriptStore(File(app.filesDir, "DuckyScripts"))
     internal val _duckyScriptEntries = MutableStateFlow<List<DuckyScriptEntry>>(emptyList())
     val duckyScriptEntries: StateFlow<List<DuckyScriptEntry>> =
         _duckyScriptEntries.asStateFlow()
@@ -2409,6 +2416,9 @@ class MainViewModel(internal val app: Application) {
 
     fun deleteDuckyScript(name: String) = this.deleteDuckyScriptImpl(name)
 
+    fun importDuckyScript(name: String, script: String) =
+        this.importDuckyScriptImpl(name, script)
+
     fun useBadUsbSavedScript(name: String) = this.useBadUsbSavedScriptImpl(name)
 
     fun useBleSavedScript(name: String) = this.useBleSavedScriptImpl(name)
@@ -2759,13 +2769,26 @@ class MainViewModel(internal val app: Application) {
         outputUri: Uri,
         outputName: String,
         outputFormat: WordlistOutputFormat,
-    ) = this.startWordlistGenerationImpl(options, outputUri, outputName, outputFormat)
+        overwriteExisting: Boolean = false,
+    ) = this.startWordlistGenerationImpl(
+        options,
+        outputUri,
+        outputName,
+        outputFormat,
+        overwriteExisting,
+    )
 
     fun startManagedWordlistGeneration(
         options: WordlistGeneratorOptions,
         outputName: String,
         outputFormat: WordlistOutputFormat,
-    ) = this.startManagedWordlistGenerationImpl(options, outputName, outputFormat)
+        overwriteExisting: Boolean = false,
+    ) = this.startManagedWordlistGenerationImpl(
+        options,
+        outputName,
+        outputFormat,
+        overwriteExisting,
+    )
 
     fun cancelWordlistGeneration() = this.cancelWordlistGenerationImpl()
 
@@ -3757,7 +3780,7 @@ class MainViewModel(internal val app: Application) {
                 return@launch
             }
 
-            val expectedDirectories = listOf("Pcap", "DuckyEditor", "Logs", "Portals", "Wordlists")
+            val expectedDirectories = listOf("Pcap", "DuckyLibrary", "Logs", "Portals", "Wordlists")
             val readyDirectories = mutableListOf<String>()
             for (name in expectedDirectories) {
                 val existing = root.findFile(name)
@@ -3767,6 +3790,13 @@ class MainViewModel(internal val app: Application) {
                     readyDirectories += name
                 } else {
                     appendLog("Could not create NRSuite/$name in the selected root.")
+                }
+            }
+            root.findFile("DuckyLibrary")?.let { duckyLibrary ->
+                listOf("Local", "Exports").forEach { name ->
+                    if (duckyLibrary.findFile(name) == null) {
+                        duckyLibrary.createDirectory(name)
+                    }
                 }
             }
 

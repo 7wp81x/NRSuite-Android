@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +25,7 @@ internal fun WordlistGeneratorRoute(
 ) {
     val state by viewModel.wordlistGeneratorState.collectAsState()
     val exportDirectory by viewModel.exportDirectory.collectAsState()
+    val wordlistLibrary by viewModel.wordlistLibraryState.collectAsState()
     var pendingOptions by remember { mutableStateOf<WordlistGeneratorOptions?>(null) }
     var pendingFileName by remember { mutableStateOf("nrsuite-wordlist.txt") }
     var pendingFormat by remember {
@@ -62,17 +64,23 @@ internal fun WordlistGeneratorRoute(
         ),
     ) { uri: Uri? -> startPendingGeneration(uri) }
 
+    LaunchedEffect(Unit) {
+        viewModel.refreshManagedWordlists()
+    }
+
     WordlistGeneratorScreen(
         state = state,
         nativeAvailable = viewModel.wordlistGeneratorNativeAvailable,
         managedDestinationAvailable = exportDirectory != null,
-        onGenerate = { options, fileName, outputFormat ->
+        existingManagedWordlistNames = wordlistLibrary.wordlists.mapTo(mutableSetOf()) { it.name },
+        onGenerate = { options, fileName, outputFormat, overwriteExisting ->
             val normalizedName = normalizeWordlistOutputName(fileName, outputFormat)
             if (exportDirectory != null) {
                 viewModel.startManagedWordlistGeneration(
                     options = options,
                     outputName = normalizedName,
                     outputFormat = outputFormat,
+                    overwriteExisting = overwriteExisting,
                 )
             } else {
                 pendingOptions = options

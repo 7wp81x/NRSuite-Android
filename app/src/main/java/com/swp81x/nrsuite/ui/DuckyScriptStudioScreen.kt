@@ -65,7 +65,9 @@ import com.swp81x.nrsuite.DuckyCatalogUiState
 import com.swp81x.nrsuite.core.ducky.DuckyCatalogCategory
 import com.swp81x.nrsuite.core.ducky.DuckyCatalogPayload
 import com.swp81x.nrsuite.core.ducky.DuckyScriptEntry
+import com.swp81x.nrsuite.core.ducky.DuckyScriptSource
 import com.swp81x.nrsuite.core.ducky.DuckyScriptStore
+import com.swp81x.nrsuite.core.ducky.uniqueDuckyPayloadName
 import com.swp81x.nrsuite.ui.components.NetworkStatusBadge
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.NrPrimaryButton
@@ -99,6 +101,7 @@ fun DuckyScriptStudioScreen(
     loading: Boolean,
     catalogState: DuckyCatalogUiState,
     onSaveScript: (String, String) -> Unit,
+    onImportScript: (String, String) -> Unit,
     onDeleteScript: (String) -> Unit,
     onUseInBadUsb: (String) -> Unit,
     onUseInBleHid: (String) -> Unit,
@@ -161,8 +164,12 @@ fun DuckyScriptStudioScreen(
             Toast.makeText(context, "Could not import DuckyScript.", Toast.LENGTH_LONG).show()
             return@rememberLauncherForActivityResult
         }
-        onSaveScript(imported.name, imported.script)
-        selectedName = imported.name
+        val importedName = uniqueDuckyPayloadName(
+            imported.name,
+            entries.mapTo(mutableSetOf()) { it.name },
+        )
+        onImportScript(importedName, imported.script)
+        selectedName = importedName
         editorText = imported.script
         savedText = imported.script
         selectedTab = DUCKY_EDITOR_TAB
@@ -543,7 +550,8 @@ private fun DuckyScriptLibraryCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "${formatDuckySize(entry.sizeBytes)} · ${formatDuckyDate(entry.updatedAt)}",
+                    text = "${entry.source.label} · ${formatDuckySize(entry.sizeBytes)} · " +
+                        formatDuckyDate(entry.updatedAt),
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = FontFamily.Monospace,
                     ),
@@ -636,11 +644,16 @@ private fun DuckyEditorTab(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = when {
-                                hasUnsavedChanges -> "Unsaved changes"
-                                selectedEntry != null -> "Saved in library"
-                                else -> "Not saved yet"
-                            },
+                            text = buildList {
+                                selectedEntry?.source?.label?.let { add(it) }
+                                add(
+                                    when {
+                                        hasUnsavedChanges -> "Unsaved changes"
+                                        selectedEntry != null -> "Saved in library"
+                                        else -> "Not saved yet"
+                                    },
+                                )
+                            }.joinToString(" · "),
                             style = MaterialTheme.typography.labelSmall,
                             color = if (hasUnsavedChanges) StatusAmber else NrOnSurfaceVariant,
                         )
@@ -950,7 +963,7 @@ private fun DuckyCatalogPayloadCard(
                     )
                 }
                 when {
-                    installedCurrent -> NetworkStatusBadge("Installed", StatusGreen)
+                    installedCurrent -> NetworkStatusBadge("Downloaded", StatusGreen)
                     updateAvailable -> NetworkStatusBadge("Update", StatusAmber)
                 }
             }
@@ -997,7 +1010,7 @@ private fun DuckyCatalogPayloadCard(
                     Spacer(Modifier.weight(1f))
                     NrPrimaryButton(
                         text = when {
-                            installedCurrent -> "Installed"
+                            installedCurrent -> "Downloaded"
                             updateAvailable -> "Update"
                             else -> "Download"
                         },

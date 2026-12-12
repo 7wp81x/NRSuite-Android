@@ -87,7 +87,6 @@ import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.automirrored.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.BroadcastOnHome
 import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Devices
@@ -292,7 +291,7 @@ internal val modules = listOf(
         id = "remote_evil_twin",
         title = "Evil Twin",
         description = "Run Evil Twin and capture handshakes over the authenticated Remote API.",
-        icon = Icons.Default.BroadcastOnHome,
+        icon = Icons.Default.WifiTethering,
         category = "WiFi",
         radio = "2.4GHz",
         available = true,
@@ -332,7 +331,7 @@ internal val modules = listOf(
         id = "handshake_capture_usb",
         title = "Handshake Capture",
         description = "Capture a selected target AP's EAPOL handshake.",
-        icon = Icons.Default.Usb,
+        icon = Icons.Default.Handshake,
         category = "WiFi Recon",
         radio = "2.4GHz",
         available = true,
