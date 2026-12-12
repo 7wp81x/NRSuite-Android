@@ -168,7 +168,18 @@ internal fun WpaCrackerRoute(
         onManualSsidChange = viewModel::setCrackerManualSsid,
         onToggleTarget = viewModel::toggleCrackerTarget,
         onSelectAllTargets = viewModel::selectAllCrackerTargets,
-        onChooseWordlist = { wordlistPicker.launch(arrayOf("text/plain", "*/*")) },
+        onChooseWordlist = {
+            wordlistPicker.launch(
+                arrayOf(
+                    "text/plain",
+                    "application/gzip",
+                    "application/x-gzip",
+                    "application/zip",
+                    "application/octet-stream",
+                    "*/*",
+                ),
+            )
+        },
         onSelectManagedWordlist = { item: ManagedWordlist ->
             viewModel.setCrackerWordlist(Uri.parse(item.uri), item.name)
         },

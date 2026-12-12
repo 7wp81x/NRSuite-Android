@@ -6,11 +6,10 @@ import com.swp81x.nrsuite.core.log.LogLevel
 import com.swp81x.nrsuite.core.wordlist.ManagedWordlist
 import com.swp81x.nrsuite.core.wordlist.WORDLIST_FILE_EXTENSIONS
 import com.swp81x.nrsuite.core.wordlist.isWordlistFileName
-import java.io.ByteArrayOutputStream
+import com.swp81x.nrsuite.core.wordlist.openWordlistReader
+import com.swp81x.nrsuite.core.wordlist.wordlistMimeType
 import java.io.File
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -90,11 +89,11 @@ internal fun MainViewModel.importManagedWordlistImpl(uri: Uri, suppliedName: Str
                 uriLastPathSegment = uri.lastPathSegment,
                 fallback = "wordlist.txt",
             )
-            validatePlainTextWordlist(uri)
+            validateWordlistSource(uri, sourceName)
             val directory = ensureChildDirectory(rootUri, "Wordlists")
                 ?: throw IOException("Could not open or create NRSuite/Wordlists.")
             val targetName = uniqueWordlistName(directory, safeWordlistName(sourceName))
-            val target = directory.createFile("text/plain", targetName)
+            val target = directory.createFile(wordlistMimeType(targetName), targetName)
                 ?: throw IOException("Could not create $targetName in NRSuite/Wordlists.")
             try {
                 val input = app.contentResolver.openInputStream(uri)
@@ -205,7 +204,7 @@ internal suspend fun MainViewModel.storeTempWordlistInManagedDirectory(
     val directory = ensureChildDirectory(rootUri, "Wordlists")
         ?: throw IOException("Could not open or create NRSuite/Wordlists.")
     val targetName = uniqueWordlistName(directory, safeWordlistName(requestedName))
-    val target = directory.createFile("text/plain", targetName)
+    val target = directory.createFile(wordlistMimeType(targetName), targetName)
         ?: throw IOException("Could not create $targetName in NRSuite/Wordlists.")
     try {
         val output = app.contentResolver.openOutputStream(target.uri, "wt")
@@ -225,33 +224,17 @@ internal suspend fun MainViewModel.storeTempWordlistInManagedDirectory(
     )
 }
 
-private fun MainViewModel.validatePlainTextWordlist(uri: Uri) {
+private fun MainViewModel.validateWordlistSource(uri: Uri, name: String) {
     val input = app.contentResolver.openInputStream(uri)
         ?: throw IOException("Could not open the selected wordlist.")
-    val sample = input.use { stream ->
-        val output = ByteArrayOutputStream()
-        val buffer = ByteArray(64 * 1024)
-        var remaining = 64 * 1024
-        while (remaining > 0) {
-            val read = stream.read(buffer, 0, minOf(buffer.size, remaining))
-            if (read < 0) break
-            output.write(buffer, 0, read)
-            remaining -= read
+    openWordlistReader(input, name).reader.use { reader ->
+        var foundLine = false
+        while (true) {
+            val line = reader.readLine() ?: break
+            if (line.isNotBlank()) {
+                foundLine = true
+            }
         }
-        output.toByteArray()
-    }
-    if (sample.isEmpty()) throw IOException("The wordlist is empty.")
-    if (sample.any { it == 0.toByte() }) throw IOException("Binary files are not supported.")
-    val text = runCatching {
-        Charsets.UTF_8.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)
-            .decode(ByteBuffer.wrap(sample))
-            .toString()
-    }.getOrElse {
-        throw IOException("The selected file is not valid UTF-8 text.")
-    }
-    if (text.lineSequence().none { it.isNotBlank() }) {
-        throw IOException("The wordlist has no non-empty lines.")
+        if (!foundLine) throw IOException("The wordlist has no non-empty lines.")
     }
 }

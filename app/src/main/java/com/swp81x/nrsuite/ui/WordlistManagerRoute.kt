@@ -46,7 +46,18 @@ internal fun WordlistManagerRoute(
         downloadState = downloadState,
         downloadSources = CuratedWordlistSources.all,
         onRefresh = viewModel::refreshManagedWordlists,
-        onImport = { importPicker.launch(arrayOf("text/plain", "*/*")) },
+        onImport = {
+            importPicker.launch(
+                arrayOf(
+                    "text/plain",
+                    "application/gzip",
+                    "application/x-gzip",
+                    "application/zip",
+                    "application/octet-stream",
+                    "*/*",
+                ),
+            )
+        },
         onDownloadSource = viewModel::downloadWordlistSource,
         onCancelDownload = viewModel::cancelWordlistDownload,
         onUseDownloaded = { uri, name ->

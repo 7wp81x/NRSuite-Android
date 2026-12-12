@@ -506,6 +506,11 @@ fun WpaCrackerScreen(
                             Text("Generate")
                         }
                     }
+                    Text(
+                        text = "Plain text, GZIP (.gz/.txt.gz), or single-entry ZIP (.zip).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NrOnSurfaceVariant,
+                    )
                     if (wordlistsLoading) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }

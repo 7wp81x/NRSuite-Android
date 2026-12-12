@@ -7,7 +7,16 @@ data class ManagedWordlist(
     val lastModified: Long,
 )
 
-val WORDLIST_FILE_EXTENSIONS = setOf("txt", "lst", "dict", "wordlist", "wl")
+val WORDLIST_FILE_EXTENSIONS = setOf(
+    "txt",
+    "lst",
+    "dict",
+    "wordlist",
+    "wl",
+    "gz",
+    "gzip",
+    "zip",
+)
 
 fun isWordlistFileName(name: String?): Boolean {
     val extension = name
@@ -15,4 +24,13 @@ fun isWordlistFileName(name: String?): Boolean {
         ?.lowercase()
         ?: return false
     return extension in WORDLIST_FILE_EXTENSIONS
+}
+
+fun wordlistMimeType(name: String?): String {
+    val lower = name?.lowercase().orEmpty()
+    return when {
+        lower.endsWith(".gz") || lower.endsWith(".gzip") -> "application/gzip"
+        lower.endsWith(".zip") -> "application/zip"
+        else -> "text/plain"
+    }
 }

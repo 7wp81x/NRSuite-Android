@@ -11,7 +11,8 @@ import com.swp81x.nrsuite.core.credentials.hideDuplicateCredentialSessions
 import com.swp81x.nrsuite.core.handshake.CapturedHandshakeEntry
 import com.swp81x.nrsuite.core.history.HistoryLevel
 import com.swp81x.nrsuite.core.log.LogLevel
-import com.swp81x.nrsuite.core.wordlist.NativeWordlistCounter
+import com.swp81x.nrsuite.core.wordlist.MAX_COMPRESSED_WORDLIST_BYTES
+import com.swp81x.nrsuite.core.wordlist.openWordlistReader
 import com.swp81x.nrsuite.core.pcap.PcapReader
 import com.swp81x.nrsuite.core.wpa.CrackerSessionSnapshot
 import com.swp81x.nrsuite.core.wpa.CrackerSessionStatus
@@ -900,7 +901,7 @@ internal fun MainViewModel.startCrackerImpl() {
         try {
             _crackerStatus.value = "Counting wordlist candidates..."
             _crackerWordlistCandidateCount.value =
-                countCrackerWordlistCandidates(wordlist.uri)
+                countCrackerWordlistCandidates(wordlist)
             selected.forEachIndexed { index, initialTarget ->
                 if (job?.isActive != true || crackerStopRequested) return@forEachIndexed
                 _crackerCurrentTargetIndex.value = index
@@ -912,7 +913,7 @@ internal fun MainViewModel.startCrackerImpl() {
                     it.copy(status = CrackerTargetStatus.RUNNING, result = null)
                 }
 
-                val stream = openCrackerWordlist(wordlist.uri)
+                val stream = openCrackerWordlist(wordlist)
                 try {
                     if (initialTarget.tested > 0) {
                         _crackerStatus.value =
@@ -1085,19 +1086,56 @@ private fun MainViewModel.updateCrackerTarget(
     }
 }
 
-private suspend fun MainViewModel.countCrackerWordlistCandidates(uri: Uri): Long? =
-    withContext(Dispatchers.IO) {
-        if (!NativeWordlistCounter.isAvailable) return@withContext null
-        runCatching {
-            app.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
-                NativeWordlistCounter.countCandidates(descriptor.fd)
-            }
-        }.getOrNull()
+private suspend fun MainViewModel.countCrackerWordlistCandidates(
+    wordlist: CrackerWordlistOption,
+): Long? = withContext(Dispatchers.IO) {
+    val totalBytes = queryWordlistSize(wordlist.uri)
+    if (totalBytes > MAX_COMPRESSED_WORDLIST_BYTES) {
+        throw IOException(
+            "The compressed wordlist exceeds the " +
+                "${MAX_COMPRESSED_WORDLIST_BYTES / (1024L * 1024L)} MB limit.",
+        )
     }
+    val input = app.contentResolver.openInputStream(wordlist.uri)
+        ?: throw IOException("Could not open the selected wordlist.")
+    openWordlistReader(input, wordlist.name).reader.use { reader ->
+        var count = 0L
+        var firstLine = true
+        while (true) {
+            var line = reader.readLine() ?: break
+            if (firstLine) {
+                line = line.removePrefix("\uFEFF")
+                firstLine = false
+            }
+            if (line.isNotEmpty()) count++
+        }
+        count
+    }
+}
 
-private suspend fun MainViewModel.openCrackerWordlist(uri: Uri): CrackerWordlistStream =
+private suspend fun MainViewModel.openCrackerWordlist(
+    wordlist: CrackerWordlistOption,
+): CrackerWordlistStream = withContext(Dispatchers.IO) {
+    val totalBytes = queryWordlistSize(wordlist.uri)
+    if (totalBytes > MAX_COMPRESSED_WORDLIST_BYTES) {
+        throw IOException(
+            "The compressed wordlist exceeds the " +
+                "${MAX_COMPRESSED_WORDLIST_BYTES / (1024L * 1024L)} MB limit.",
+        )
+    }
+    val input = app.contentResolver.openInputStream(wordlist.uri)
+        ?: throw IOException("Could not open the selected wordlist.")
+    val counting = CountingInputStream(input)
+    CrackerWordlistStream(
+        reader = openWordlistReader(counting, wordlist.name).reader,
+        countingInput = counting,
+        totalBytes = totalBytes,
+    )
+}
+
+private suspend fun MainViewModel.queryWordlistSize(uri: Uri): Long =
     withContext(Dispatchers.IO) {
-        val totalBytes = runCatching {
+        runCatching {
             app.contentResolver.query(
                 uri,
                 arrayOf(OpenableColumns.SIZE),
@@ -1108,14 +1146,6 @@ private suspend fun MainViewModel.openCrackerWordlist(uri: Uri): CrackerWordlist
                 if (cursor.moveToFirst()) cursor.getLong(0) else 0L
             } ?: 0L
         }.getOrDefault(0L)
-        val input = app.contentResolver.openInputStream(uri)
-            ?: throw IOException("Could not open the selected wordlist.")
-        val counting = CountingInputStream(input)
-        CrackerWordlistStream(
-            reader = counting.bufferedReader(),
-            countingInput = counting,
-            totalBytes = totalBytes,
-        )
     }
 
 private suspend fun skipWordlistCandidates(reader: BufferedReader, count: Long) =
