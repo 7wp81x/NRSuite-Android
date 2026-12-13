@@ -753,6 +753,12 @@ internal fun MainViewModel.selectAllCrackerTargetsImpl(selected: Boolean) {
     _crackerActiveSessionId.value = null
 }
 
+internal fun MainViewModel.setCrackerManagedWordlistImpl(uri: Uri, name: String?) {
+    setCrackerWordlistImpl(uri, name)
+    val resolved = _crackerWordlist.value ?: return
+    saveSharedManagedWordlistImpl(resolved.uri, resolved.name)
+}
+
 internal fun MainViewModel.setCrackerWordlistImpl(uri: Uri, name: String?) {
     if (_crackerRunning.value) return
     val cleanName = selectDocumentDisplayName(
@@ -1005,7 +1011,7 @@ internal fun MainViewModel.startCrackerImpl() {
                             )
                         }
                         _crackerStatus.value =
-                            "Wordlist exhausted for ${initialTarget.ssid}."
+                            "Completed with no match for ${initialTarget.ssid}."
                     }
                     persistCrackerSessionImpl(CrackerSessionStatus.PAUSED)
                 } finally {

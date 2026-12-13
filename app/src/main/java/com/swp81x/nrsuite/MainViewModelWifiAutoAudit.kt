@@ -33,6 +33,7 @@ data class WifiAutoAuditUiState(
     val captureTimeoutSeconds: Int = 120,
     val captureName: String? = null,
     val captureUri: String? = null,
+    val wpsPixiePreferenceEnabled: Boolean = true,
     val wpsPixieEnabled: Boolean = false,
     val wpsTimeoutSeconds: Int = 90,
     val crackerEnabled: Boolean = true,
@@ -41,6 +42,7 @@ data class WifiAutoAuditUiState(
     val customWordlistName: String? = null,
     val evilTwinEnabled: Boolean = false,
     val evilTwinTimeoutSeconds: Int = 300,
+    val customTemplateSelected: Boolean = false,
     val evilTwinCredentialCount: Int = 0,
     val deauthAssistEnabled: Boolean = true,
     val deauthCount: Int = 8,
@@ -91,7 +93,11 @@ internal fun MainViewModel.selectWifiAutoAuditTargetImpl(target: NetworkTarget?)
         it.copy(
             target = target,
             error = null,
-            wpsPixieEnabled = if (target?.wps == true) it.wpsPixieEnabled else false,
+            wpsPixieEnabled = if (target?.wps == true) {
+                it.wpsPixiePreferenceEnabled
+            } else {
+                false
+            },
             status = target?.let { item -> "Target selected: ${item.ssid.ifBlank { item.bssid }}" }
                 ?: "Select a target.",
         )
@@ -113,6 +119,10 @@ internal fun MainViewModel.selectWifiAutoAuditWordlistImpl(wordlist: ManagedWord
             },
         )
     }
+    if (wordlist != null) {
+        saveSharedManagedWordlistImpl(Uri.parse(wordlist.uri), wordlist.name)
+    }
+    saveWifiAutoAuditConfigImpl()
 }
 
 internal fun MainViewModel.setWifiAutoAuditCustomWordlistImpl(uri: Uri, name: String?) {
@@ -144,8 +154,13 @@ internal fun MainViewModel.setWifiAutoAuditCustomWordlistImpl(uri: Uri, name: St
 
 internal fun MainViewModel.clearWifiAutoAuditCustomWordlistImpl() {
     if (_wifiAutoAuditState.value.running) return
+    val fallback = wifiToolPreferences.loadAutoAuditConfig().managedWordlist
+        ?: wifiToolPreferences.loadLastManagedWordlist()
     _wifiAutoAuditState.update {
         it.copy(
+            wordlist = fallback?.let { asset ->
+                ManagedWordlist(asset.name, asset.uri, 0L, 0L)
+            },
             customWordlistUri = null,
             customWordlistName = null,
             status = "Custom wordlist cleared.",
@@ -158,16 +173,19 @@ internal fun MainViewModel.setWifiAutoAuditCaptureTimeoutSecondsImpl(seconds: In
     _wifiAutoAuditState.update {
         it.copy(captureTimeoutSeconds = seconds.coerceIn(30, 600))
     }
+    saveWifiAutoAuditConfigImpl()
 }
 
 internal fun MainViewModel.setWifiAutoAuditWpsPixieEnabledImpl(enabled: Boolean) {
     if (_wifiAutoAuditState.value.running) return
     _wifiAutoAuditState.update {
         it.copy(
+            wpsPixiePreferenceEnabled = enabled,
             wpsPixieEnabled = enabled && it.target?.wps == true,
             error = null,
         )
     }
+    saveWifiAutoAuditConfigImpl()
 }
 
 internal fun MainViewModel.setWifiAutoAuditWpsTimeoutSecondsImpl(seconds: Int) {
@@ -175,11 +193,13 @@ internal fun MainViewModel.setWifiAutoAuditWpsTimeoutSecondsImpl(seconds: Int) {
     _wifiAutoAuditState.update {
         it.copy(wpsTimeoutSeconds = seconds.coerceIn(30, 600))
     }
+    saveWifiAutoAuditConfigImpl()
 }
 
 internal fun MainViewModel.setWifiAutoAuditEvilTwinEnabledImpl(enabled: Boolean) {
     if (_wifiAutoAuditState.value.running) return
     _wifiAutoAuditState.update { it.copy(evilTwinEnabled = enabled, error = null) }
+    saveWifiAutoAuditConfigImpl()
 }
 
 internal fun MainViewModel.setWifiAutoAuditEvilTwinTimeoutSecondsImpl(seconds: Int) {
@@ -187,21 +207,25 @@ internal fun MainViewModel.setWifiAutoAuditEvilTwinTimeoutSecondsImpl(seconds: I
     _wifiAutoAuditState.update {
         it.copy(evilTwinTimeoutSeconds = seconds.coerceIn(60, 3_600))
     }
+    saveWifiAutoAuditConfigImpl()
 }
 
 internal fun MainViewModel.setWifiAutoAuditCrackerEnabledImpl(enabled: Boolean) {
     if (_wifiAutoAuditState.value.running) return
     _wifiAutoAuditState.update { it.copy(crackerEnabled = enabled, error = null) }
+    saveWifiAutoAuditConfigImpl()
 }
 
 internal fun MainViewModel.setWifiAutoAuditDeauthAssistEnabledImpl(enabled: Boolean) {
     if (_wifiAutoAuditState.value.running) return
     _wifiAutoAuditState.update { it.copy(deauthAssistEnabled = enabled) }
+    saveWifiAutoAuditConfigImpl()
 }
 
 internal fun MainViewModel.setWifiAutoAuditDeauthCountImpl(count: Int) {
     if (_wifiAutoAuditState.value.running) return
     _wifiAutoAuditState.update { it.copy(deauthCount = count.coerceIn(1, 20)) }
+    saveWifiAutoAuditConfigImpl()
 }
 
 internal fun MainViewModel.startWifiAutoAuditImpl() {
@@ -314,6 +338,7 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
             latestSessionId = sessionId,
         )
     }
+    updateForegroundService()
 
     wifiAutoAuditJob = scope.launch {
         var finalStatus = WifiAutoAuditSessionStatus.FAILED
@@ -326,6 +351,15 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
         var stages = initialStages
         var skippedStageMessage: String? = null
         var skippedByUserToEnd = false
+        var lastForegroundUpdateAt = 0L
+
+        fun publishForeground(force: Boolean = false) {
+            val now = System.currentTimeMillis()
+            if (force || now - lastForegroundUpdateAt >= 1_000L) {
+                lastForegroundUpdateAt = now
+                updateForegroundService()
+            }
+        }
 
         fun replaceStage(
             stage: WifiAutoAuditStage,
@@ -362,6 +396,7 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                     stageElapsedMs = 0L,
                 )
             }
+            publishForeground(force = true)
         }
 
         fun finishStage(
@@ -383,6 +418,7 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                     paused = false,
                 )
             }
+            publishForeground(force = true)
         }
 
         fun updateStageProgress(message: String) {
@@ -410,6 +446,7 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                             status = message,
                         )
                     }
+                    publishForeground()
                     if (current.running) sawRunning = true
                     if (current.psk != null) {
                         resultPassword = current.psk
@@ -516,6 +553,7 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                         },
                     )
                 }
+                publishForeground()
                 if (_sniffHandshake.value.isComplete) {
                     handshakeComplete = true
                     if (_sniffing.value) stopSniffImpl()
@@ -632,6 +670,7 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                                     crackerCurrentTargetSsid = _crackerCurrentTargetSsid.value,
                                 )
                             }
+                            publishForeground()
                             if (wifiAutoAuditStopRequested || wifiAutoAuditSkipRequested) {
                                 stopCrackerImpl()
                                 break
@@ -670,9 +709,9 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                             finishStage(
                                 WifiAutoAuditStage.WPA_CRACKER,
                                 WifiAutoAuditStageStatus.FAILED,
-                                "Wordlist exhausted without a match.",
+                                "Completed with no match.",
                             )
-                            skippedStageMessage = "Wordlist exhausted without a match."
+                            skippedStageMessage = "Completed with no match."
                         }
                     }
                 }
@@ -754,6 +793,7 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                                 },
                             )
                         }
+                        publishForeground()
                         if (validatedCredentials > 0) {
                             evilSucceeded = true
                             break
@@ -939,6 +979,8 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                     },
                 )
             }
+            updateForegroundService()
+            if (!wifiAutoAuditScreenVisible) clearWifiAutoAuditTransientAssetsImpl()
             appendLog(
                 "WiFi Auto Audit finished: ${finalStatus.name} — ${finalMessage ?: "no message"}",
                 if (finalStatus == WifiAutoAuditSessionStatus.COMPLETED) {
@@ -1156,6 +1198,7 @@ private fun MainViewModel.resumeWifiAutoAuditCrackerFromSavedCapture(
             latestSessionId = saved.id,
         )
     }
+    updateForegroundService()
 
     wifiAutoAuditJob = scope.launch {
         var finalStatus = WifiAutoAuditSessionStatus.FAILED
@@ -1164,6 +1207,14 @@ private fun MainViewModel.resumeWifiAutoAuditCrackerFromSavedCapture(
         var resultPin: String? = null
         var crackerStatus = WifiAutoAuditStageStatus.RUNNING
         var crackerEndedAt: Long? = null
+        var lastForegroundUpdateAt = 0L
+        fun publishForeground() {
+            val now = System.currentTimeMillis()
+            if (now - lastForegroundUpdateAt >= 1_000L) {
+                lastForegroundUpdateAt = now
+                updateForegroundService()
+            }
+        }
         try {
             setCrackerCustomPcapImpl(Uri.parse(captureUri), saved.captureName ?: "audit capture")
             setCrackerWordlistImpl(Uri.parse(wordlistUri), wordlistName)
@@ -1199,6 +1250,7 @@ private fun MainViewModel.resumeWifiAutoAuditCrackerFromSavedCapture(
                         crackerCurrentTargetSsid = _crackerCurrentTargetSsid.value,
                     )
                 }
+                publishForeground()
                 if (wifiAutoAuditStopRequested || wifiAutoAuditSkipRequested) {
                     stopCrackerImpl()
                     break
@@ -1223,7 +1275,7 @@ private fun MainViewModel.resumeWifiAutoAuditCrackerFromSavedCapture(
             } else {
                 crackerStatus = WifiAutoAuditStageStatus.FAILED
                 finalStatus = WifiAutoAuditSessionStatus.COMPLETED
-                finalMessage = "Wordlist exhausted without a match."
+                finalMessage = "Completed with no match."
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -1289,6 +1341,8 @@ private fun MainViewModel.resumeWifiAutoAuditCrackerFromSavedCapture(
                     },
                 )
             }
+            updateForegroundService()
+            if (!wifiAutoAuditScreenVisible) clearWifiAutoAuditTransientAssetsImpl()
             appendLog(
                 "WiFi Auto Audit resume finished: ${finalStatus.name} — " +
                     (finalMessage ?: "no message"),

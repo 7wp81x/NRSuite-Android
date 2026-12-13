@@ -419,7 +419,7 @@ internal val modules = listOf(
     ModuleCardSpec(
         id = "wifi_auto_audit",
         title = "WiFi Auto Audit",
-        description = "Run a controlled handshake capture and cracking workflow for one authorized target.",
+        description = "Wifite-style capture and crack workflow for one authorized target.",
         icon = Icons.Default.PlayCircle,
         category = "WiFi Attacks",
         radio = "2.4 / 5 GHz",

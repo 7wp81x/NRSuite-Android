@@ -181,7 +181,7 @@ internal fun WpaCrackerRoute(
             )
         },
         onSelectManagedWordlist = { item: ManagedWordlist ->
-            viewModel.setCrackerWordlist(Uri.parse(item.uri), item.name)
+            viewModel.setCrackerManagedWordlist(Uri.parse(item.uri), item.name)
         },
         onRefreshWordlists = viewModel::refreshManagedWordlists,
         onOpenWordlistManager = onOpenWordlistManager,

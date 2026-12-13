@@ -12,6 +12,7 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.swp81x.nrsuite.core.settings.WifiToolPreferences
 import com.swp81x.nrsuite.core.terminal.SshTerminalManager
 import com.swp81x.nrsuite.core.terminal.TerminalConfig
 import com.swp81x.nrsuite.core.terminal.TerminalKeyInfo
@@ -261,12 +262,14 @@ class MainViewModel(internal val app: Application) {
     internal val wifiAutoAuditSessionStore = com.swp81x.nrsuite.core.audit.WifiAutoAuditSessionStore(
         File(app.filesDir, "WifiAutoAudit/sessions.json"),
     )
+    internal val wifiToolPreferences = WifiToolPreferences(app)
     internal val _wifiAutoAuditState = MutableStateFlow(WifiAutoAuditUiState())
     val wifiAutoAuditState: StateFlow<WifiAutoAuditUiState> =
         _wifiAutoAuditState.asStateFlow()
     internal var wifiAutoAuditJob: Job? = null
     internal var wifiAutoAuditStopRequested = false
     internal var wifiAutoAuditSkipRequested = false
+    internal var wifiAutoAuditScreenVisible = false
     val pwnCandidateLimit: Int = PwnModeStore.candidateLimitForCores(
         Runtime.getRuntime().availableProcessors().coerceAtLeast(1),
     )
@@ -1655,6 +1658,7 @@ class MainViewModel(internal val app: Application) {
         initSafely("ouiDatabase") { this.loadOuiDatabaseImpl() }
         initSafely("duckyScripts") { this.loadDuckyScriptsImpl() }
         initSafely("wifiAutoAuditSessions") { this.loadWifiAutoAuditSessionsImpl() }
+        initSafely("wifiToolDefaults") { this.restoreWifiToolDefaultsImpl() }
         initSafely("history") { loadHistory() }
         initSafely("rfidHistory") { this.loadRfidHistoryImpl() }
         initSafely("bssidGeolocationHistory") { this.loadBssidGeolocationHistoryImpl() }
@@ -2512,6 +2516,9 @@ class MainViewModel(internal val app: Application) {
 
     fun clearEvilTwinHtmlFile() = this.clearEvilTwinHtmlFileImpl()
 
+    fun setWifiAutoAuditCustomHtmlFile(uri: Uri, name: String?) =
+        this.setWifiAutoAuditCustomHtmlFileImpl(uri, name)
+
     fun setFirmwareFlashFile(uri: Uri, name: String?) = this.setFirmwareFlashFileImpl(uri, name)
 
 
@@ -2750,6 +2757,9 @@ class MainViewModel(internal val app: Application) {
         this.selectAllCrackerTargetsImpl(selected)
 
     fun setCrackerWordlist(uri: Uri, name: String?) = this.setCrackerWordlistImpl(uri, name)
+
+    fun setCrackerManagedWordlist(uri: Uri, name: String?) =
+        this.setCrackerManagedWordlistImpl(uri, name)
 
     fun clearCrackerWordlist() = this.clearCrackerWordlistImpl()
 
@@ -3197,6 +3207,22 @@ class MainViewModel(internal val app: Application) {
         val activeText = when {
             _firmwareFlashing.value ->
                 "Firmware flash active · ${_firmwareFlashProgress.value.coerceIn(0, 100)}%"
+            _wifiAutoAuditState.value.running -> {
+                val audit = _wifiAutoAuditState.value
+                when {
+                    audit.stopping -> "WiFi Auto Audit · cleaning up modules"
+                    audit.currentStage == com.swp81x.nrsuite.core.audit.WifiAutoAuditStage.WPA_CRACKER -> {
+                        val percent = if (audit.crackerProgressKnown) {
+                            " · ${(audit.crackerProgressFraction * 100f).toInt().coerceIn(0, 100)}%"
+                        } else {
+                            ""
+                        }
+                        "WiFi Auto Audit · cracking${audit.crackerCurrentTargetSsid.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()}$percent"
+                    }
+                    else -> "WiFi Auto Audit · ${audit.currentStage?.label ?: "running"}" +
+                        audit.target?.ssid?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                }
+            }
             autoHandshake.uiState.value.running &&
                 autoHandshake.uiState.value.phase != AutoHandshakePhase.STOPPING -> "NRuGochi active"
             _pinBruteforce.value.running -> "PIN bruteforce active"
@@ -3231,7 +3257,7 @@ class MainViewModel(internal val app: Application) {
             else -> null
         }
         val crackerIntent = Intent(context, WpaCrackerForegroundService::class.java)
-        if (_crackerRunning.value) {
+        if (_crackerRunning.value && !_wifiAutoAuditState.value.running) {
             val total = _crackerSelectedTargetCount.value.coerceAtLeast(1)
             val current = (_crackerCurrentTargetIndex.value + 1).coerceAtMost(total)
             val testLabel = "target $current/$total"

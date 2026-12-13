@@ -5,6 +5,7 @@ import android.provider.OpenableColumns
 import com.swp81x.nrsuite.core.log.LogLevel
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -80,6 +81,43 @@ internal fun MainViewModel.refreshHtmlTemplatesImpl() {
                     "${templates.size} template(s) in NRSuite/Portals."
                 }
                 _htmlTemplateMessageIsError.value = false
+                val shared = wifiToolPreferences.loadLastSavedTemplate()
+                if (shared != null) {
+                    val match = templates.firstOrNull { it.uri == shared.uri }
+                    if (match != null) {
+                        if (_evilTwinHtmlUri.value == null ||
+                            _evilTwinHtmlUri.value?.toString() == match.uri
+                        ) {
+                            _evilTwinHtmlUri.value = Uri.parse(match.uri)
+                            _evilTwinHtmlName.value = match.name
+                            _evilTwinHtmlSelectedSize.value = match.sizeBytes
+                            _evilTwinHtmlComplete.value = false
+                        }
+                        if (_portalHtmlUri.value == null ||
+                            _portalHtmlUri.value?.toString() == match.uri
+                        ) {
+                            _portalHtmlUri.value = Uri.parse(match.uri)
+                            _portalHtmlName.value = match.name
+                            _portalHtmlSelectedSize.value = match.sizeBytes
+                            _portalHtmlComplete.value = false
+                        }
+                    } else {
+                        if (_evilTwinHtmlUri.value?.toString() == shared.uri &&
+                            !_wifiAutoAuditState.value.customTemplateSelected
+                        ) {
+                            _evilTwinHtmlUri.value = null
+                            _evilTwinHtmlName.value = null
+                            _evilTwinHtmlSelectedSize.value = null
+                            _evilTwinHtmlComplete.value = false
+                        }
+                        if (_portalHtmlUri.value?.toString() == shared.uri) {
+                            _portalHtmlUri.value = null
+                            _portalHtmlName.value = null
+                            _portalHtmlSelectedSize.value = null
+                            _portalHtmlComplete.value = false
+                        }
+                    }
+                }
             }
             .onFailure { error ->
                 _htmlTemplates.value = emptyList()
@@ -208,6 +246,7 @@ internal fun MainViewModel.useHtmlTemplateForPortalImpl(id: String) {
             _portalHtmlUploading.value = false
             _portalHtmlUploadProgress.value = 0
             _portalHtmlComplete.value = false
+            saveSharedSavedTemplateImpl(uri, template.name)
             _htmlTemplateMessage.value = "Portal will use '${template.name}'."
             _htmlTemplateMessageIsError.value = false
             appendLog("Portal HTML template selected: ${template.name}.")
@@ -228,6 +267,8 @@ internal fun MainViewModel.useHtmlTemplateForEvilTwinImpl(id: String) {
             _evilTwinHtmlUploading.value = false
             _evilTwinHtmlUploadProgress.value = 0
             _evilTwinHtmlComplete.value = false
+            _wifiAutoAuditState.update { it.copy(customTemplateSelected = false) }
+            saveSharedSavedTemplateImpl(uri, template.name)
             _htmlTemplateMessage.value = "Evil Twin will use '${template.name}'."
             _htmlTemplateMessageIsError.value = false
             appendLog("Evil Twin HTML template selected: ${template.name}.")

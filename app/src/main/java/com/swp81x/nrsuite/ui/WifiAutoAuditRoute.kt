@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -11,6 +12,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.swp81x.nrsuite.MainViewModel
 import com.swp81x.nrsuite.core.session.ConnectionState
+import com.swp81x.nrsuite.onWifiAutoAuditScreenClosedImpl
+import com.swp81x.nrsuite.onWifiAutoAuditScreenOpenedImpl
 import com.swp81x.nrsuite.toNetworkTargetOrNull
 import org.json.JSONObject
 
@@ -31,6 +34,7 @@ internal fun WifiAutoAuditRoute(
     val evilTwinHtmlProgress by viewModel.evilTwinHtmlUploadProgress.collectAsState()
     val evilTwinHtmlComplete by viewModel.evilTwinHtmlComplete.collectAsState()
     val htmlTemplateMessage by viewModel.htmlTemplateMessage.collectAsState()
+    val htmlTemplateMessageIsError by viewModel.htmlTemplateMessageIsError.collectAsState()
     val targets = remember(networks) {
         networks.mapNotNull { it.toNetworkTargetOrNull() }
     }
@@ -44,7 +48,7 @@ internal fun WifiAutoAuditRoute(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION,
                 )
             }
-            viewModel.setEvilTwinHtmlFile(uri, null)
+            viewModel.setWifiAutoAuditCustomHtmlFile(uri, null)
         }
     }
     val wordlistPicker = rememberLauncherForActivityResult(
@@ -60,6 +64,10 @@ internal fun WifiAutoAuditRoute(
             viewModel.setWifiAutoAuditCustomWordlist(uri, null)
         }
     }
+    DisposableEffect(Unit) {
+        viewModel.onWifiAutoAuditScreenOpenedImpl()
+        onDispose { viewModel.onWifiAutoAuditScreenClosedImpl() }
+    }
     WifiAutoAuditScreen(
         state = state,
         connected = connectionState is ConnectionState.Connected,
@@ -72,6 +80,7 @@ internal fun WifiAutoAuditRoute(
         evilTwinHtmlProgress = evilTwinHtmlProgress,
         evilTwinHtmlComplete = evilTwinHtmlComplete,
         htmlTemplateMessage = htmlTemplateMessage,
+        htmlTemplateMessageIsError = htmlTemplateMessageIsError,
         onScan = viewModel::scanWifiAutoAuditNetworks,
         onSelectTarget = viewModel::selectWifiAutoAuditTarget,
         onSelectWordlist = viewModel::selectWifiAutoAuditWordlist,

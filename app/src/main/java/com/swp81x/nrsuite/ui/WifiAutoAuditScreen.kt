@@ -124,6 +124,7 @@ internal fun WifiAutoAuditScreen(
     evilTwinHtmlProgress: Int,
     evilTwinHtmlComplete: Boolean,
     htmlTemplateMessage: String?,
+    htmlTemplateMessageIsError: Boolean,
     onScan: () -> Unit,
     onSelectTarget: (NetworkTarget?) -> Unit,
     onSelectWordlist: (ManagedWordlist?) -> Unit,
@@ -245,6 +246,7 @@ internal fun WifiAutoAuditScreen(
                         evilTwinHtmlProgress = evilTwinHtmlProgress,
                         evilTwinHtmlComplete = evilTwinHtmlComplete,
                         htmlTemplateMessage = htmlTemplateMessage,
+                        htmlTemplateMessageIsError = htmlTemplateMessageIsError,
                         setupExpanded = setupExpanded,
                         onSetupExpandedChange = { setupExpanded = it },
                         advancedExpanded = advancedExpanded,
@@ -278,7 +280,6 @@ internal fun WifiAutoAuditScreen(
                         onCrackerEnabledChange = onCrackerEnabledChange,
                         onEvilTwinEnabledChange = onEvilTwinEnabledChange,
                         onDeauthAssistEnabledChange = onDeauthAssistEnabledChange,
-                        onRefreshHtmlTemplates = onRefreshHtmlTemplates,
                         onUseHtmlTemplate = onUseHtmlTemplate,
                         onChooseEvilTwinHtml = onChooseEvilTwinHtml,
                         onChooseCustomWordlist = onChooseCustomWordlist,
@@ -487,6 +488,7 @@ private fun AuditSetupCard(
     evilTwinHtmlProgress: Int,
     evilTwinHtmlComplete: Boolean,
     htmlTemplateMessage: String?,
+    htmlTemplateMessageIsError: Boolean,
     setupExpanded: Boolean,
     onSetupExpandedChange: (Boolean) -> Unit,
     advancedExpanded: Boolean,
@@ -506,7 +508,6 @@ private fun AuditSetupCard(
     onCrackerEnabledChange: (Boolean) -> Unit,
     onEvilTwinEnabledChange: (Boolean) -> Unit,
     onDeauthAssistEnabledChange: (Boolean) -> Unit,
-    onRefreshHtmlTemplates: () -> Unit,
     onUseHtmlTemplate: (String) -> Unit,
     onChooseEvilTwinHtml: () -> Unit,
     onChooseCustomWordlist: () -> Unit,
@@ -675,15 +676,14 @@ private fun AuditSetupCard(
                             onSelectTemplate = onUseHtmlTemplate,
                             onChoose = onChooseEvilTwinHtml,
                         )
-                        htmlTemplateMessage?.let {
-                            Text(
-                                text = it,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NrOnSurfaceVariant,
-                            )
-                        }
-                        TextButton(onClick = onRefreshHtmlTemplates) {
-                            Text("Refresh portal templates")
+                        if (htmlTemplateMessageIsError) {
+                            htmlTemplateMessage?.let {
+                                Text(
+                                    text = it,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = StatusRed,
+                                )
+                            }
                         }
                     }
 
@@ -698,8 +698,9 @@ private fun AuditSetupCard(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .clickable { onAdvancedExpandedChange(!advancedExpanded) }
-                            .padding(vertical = 4.dp),
+                            .padding(horizontal = 4.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
@@ -806,93 +807,93 @@ private fun WordlistSelector(
 ) {
     var menuExpanded by rememberSaveable { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(
-                onClick = { menuExpanded = true },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-            ) {
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
-                    Text(
-                        text = "Cracking wordlist",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = NrOnSurfaceVariant,
-                    )
-                    Text(
-                        text = selectedName ?: "Select managed wordlist",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = if (selectedName != null) FontWeight.Medium else FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Icon(
-                    imageVector = Icons.Default.ExpandMore,
-                    contentDescription = "Open managed wordlist list",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false },
-            ) {
-                if (managedWordlists.isEmpty()) {
-                    DropdownMenuItem(
-                        text = { Text("No managed wordlists found") },
-                        onClick = { menuExpanded = false },
-                    )
-                } else {
-                    managedWordlists.forEach { wordlist ->
-                        DropdownMenuItem(
-                            text = {
-                                Column {
-                                    Text(wordlist.name, maxLines = 1)
-                                    Text(
-                                        text = formatAutoAuditBytes(wordlist.sizeBytes),
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = FontFamily.Monospace,
-                                        ),
-                                        color = NrOnSurfaceVariant,
-                                    )
-                                }
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onSelectManaged(wordlist)
-                            },
-                        )
-                    }
-                }
-            }
-        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Box(modifier = Modifier.weight(1f)) {
+                OutlinedButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                ) {
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+                        Text(
+                            text = "Wordlist",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NrOnSurfaceVariant,
+                        )
+                        Text(
+                            text = selectedName ?: "Select wordlist",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = if (selectedName != null) FontWeight.Medium else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Default.ExpandMore,
+                        contentDescription = "Open managed wordlist list",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    if (managedWordlists.isEmpty()) {
+                        DropdownMenuItem(
+                            text = { Text("No managed wordlists found") },
+                            onClick = { menuExpanded = false },
+                        )
+                    } else {
+                        managedWordlists.forEach { wordlist ->
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(wordlist.name, maxLines = 1)
+                                        Text(
+                                            text = formatAutoAuditBytes(wordlist.sizeBytes),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = FontFamily.Monospace,
+                                            ),
+                                            color = NrOnSurfaceVariant,
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onSelectManaged(wordlist)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
             OutlinedButton(
                 onClick = onChooseCustom,
-                modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)),
                 colors = ButtonDefaults.outlinedButtonColors(
                     contentColor = MaterialTheme.colorScheme.primary,
                 ),
             ) {
-                Text(if (customSelected) "Choose another custom wordlist" else "Choose custom wordlist")
+                Text("Choose wordlist")
             }
-            if (customSelected) {
-                TextButton(onClick = onClearCustom) {
-                    Text("Clear")
-                }
+        }
+        if (customSelected) {
+            TextButton(onClick = onClearCustom) {
+                Text("Clear custom wordlist")
             }
         }
     }
+
 }
 
 @Composable
