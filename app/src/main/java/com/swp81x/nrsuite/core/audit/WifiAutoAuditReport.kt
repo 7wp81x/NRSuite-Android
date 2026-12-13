@@ -34,6 +34,9 @@ fun WifiAutoAuditSession.toAuditReportJson(): JSONObject = JSONObject().apply {
         put("uri", captureUri ?: "")
     })
     put("resultPassword", resultPassword ?: "")
+    put("resultPin", resultPin ?: "")
+    put("evilTwinCredentials", evilTwinCredentials)
+    put("portalTemplateName", portalTemplateName ?: "")
     put("stages", JSONArray().apply {
         stages.forEach { record ->
             put(JSONObject().apply {

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,29 +23,37 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -60,15 +69,19 @@ import com.swp81x.nrsuite.WifiAutoAuditUiState
 import com.swp81x.nrsuite.core.audit.WifiAutoAuditSession
 import com.swp81x.nrsuite.core.audit.WifiAutoAuditSessionStatus
 import com.swp81x.nrsuite.core.audit.WifiAutoAuditStage
+import com.swp81x.nrsuite.core.audit.WifiAutoAuditStageRecord
 import com.swp81x.nrsuite.core.audit.WifiAutoAuditStageStatus
 import com.swp81x.nrsuite.core.audit.toAuditReportText
+import com.swp81x.nrsuite.core.portal.HtmlTemplate
 import com.swp81x.nrsuite.core.wifi.NetworkTarget
 import com.swp81x.nrsuite.core.wordlist.ManagedWordlist
+import com.swp81x.nrsuite.ui.components.HtmlUploadSection
 import com.swp81x.nrsuite.ui.components.NetworkStatusBadge
 import com.swp81x.nrsuite.ui.components.NetworkTargetRow
 import com.swp81x.nrsuite.ui.components.NrAnimatedVisibility
-import com.swp81x.nrsuite.ui.components.NrPrimaryButton
 import com.swp81x.nrsuite.ui.components.NrSecondaryButton
+import com.swp81x.nrsuite.ui.components.NrStatusAction
+import com.swp81x.nrsuite.ui.components.RoundedTabRow
 import com.swp81x.nrsuite.ui.components.SavedItemDropdown
 import com.swp81x.nrsuite.ui.components.ScanButtonContent
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
@@ -80,13 +93,15 @@ import com.swp81x.nrsuite.ui.theme.StatusGreen
 import com.swp81x.nrsuite.ui.theme.StatusNeutral
 import com.swp81x.nrsuite.ui.theme.StatusRed
 
-private enum class AutoAuditPlanState {
-    AVAILABLE,
-    UNAVAILABLE,
+private enum class StageVisualState {
+    READY,
     RUNNING,
+    PAUSED,
     SUCCEEDED,
     FAILED,
     SKIPPED,
+    UNAVAILABLE,
+    DISABLED,
 }
 
 @Composable
@@ -94,371 +109,257 @@ internal fun WifiAutoAuditScreen(
     state: WifiAutoAuditUiState,
     networks: List<NetworkTarget>,
     managedWordlists: List<ManagedWordlist>,
+    htmlTemplates: List<HtmlTemplate>,
+    evilTwinHtmlName: String?,
+    evilTwinHtmlSize: Long?,
+    evilTwinHtmlUploading: Boolean,
+    evilTwinHtmlProgress: Int,
+    evilTwinHtmlComplete: Boolean,
+    htmlTemplateMessage: String?,
     onScan: () -> Unit,
     onSelectTarget: (NetworkTarget?) -> Unit,
     onSelectWordlist: (ManagedWordlist?) -> Unit,
     onCaptureTimeoutChange: (Int) -> Unit,
+    onWpsPixieEnabledChange: (Boolean) -> Unit,
+    onWpsTimeoutChange: (Int) -> Unit,
+    onEvilTwinEnabledChange: (Boolean) -> Unit,
+    onEvilTwinTimeoutChange: (Int) -> Unit,
+    onEvilTwinStopAfterFirstCredentialChange: (Boolean) -> Unit,
+    onDeauthAssistEnabledChange: (Boolean) -> Unit,
+    onDeauthCountChange: (Int) -> Unit,
     onRefreshWordlists: () -> Unit,
+    onRefreshHtmlTemplates: () -> Unit,
+    onUseHtmlTemplate: (String) -> Unit,
+    onChooseEvilTwinHtml: () -> Unit,
     onStart: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onSkip: () -> Unit,
     onStop: () -> Unit,
     onResumeSession: (String) -> Unit,
+    onDeleteSession: (String) -> Unit,
     onClearSessions: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var advancedExpanded by rememberSaveable { mutableStateOf(false) }
     var targetExpanded by rememberSaveable { mutableStateOf(true) }
     var confirmStart by rememberSaveable { mutableStateOf(false) }
-    var timeoutText by rememberSaveable {
-        mutableStateOf(state.captureTimeoutSeconds.toString())
-    }
+    var confirmStop by rememberSaveable { mutableStateOf(false) }
+    var confirmClearAll by rememberSaveable { mutableStateOf(false) }
+    var deleteSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var expandedStageName by rememberSaveable { mutableStateOf<String?>(null) }
+    var autoFollowStage by rememberSaveable { mutableStateOf(true) }
+    var timeoutText by rememberSaveable { mutableStateOf(state.captureTimeoutSeconds.toString()) }
+    var wpsTimeoutText by rememberSaveable { mutableStateOf(state.wpsTimeoutSeconds.toString()) }
+    var evilTwinTimeoutText by rememberSaveable { mutableStateOf((state.evilTwinTimeoutSeconds / 60).toString()) }
+    var deauthCountText by rememberSaveable { mutableStateOf(state.deauthCount.toString()) }
     var selectedWordlistUri by rememberSaveable { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+
+    LaunchedEffect(Unit) {
+        onRefreshWordlists()
+        onRefreshHtmlTemplates()
+    }
     LaunchedEffect(state.captureTimeoutSeconds) {
         if (timeoutText.toIntOrNull() != state.captureTimeoutSeconds) {
             timeoutText = state.captureTimeoutSeconds.toString()
         }
     }
-    LaunchedEffect(Unit) { onRefreshWordlists() }
+    LaunchedEffect(state.wpsTimeoutSeconds) {
+        if (wpsTimeoutText.toIntOrNull() != state.wpsTimeoutSeconds) {
+            wpsTimeoutText = state.wpsTimeoutSeconds.toString()
+        }
+    }
+    LaunchedEffect(state.evilTwinTimeoutSeconds) {
+        val minutes = (state.evilTwinTimeoutSeconds / 60).toString()
+        if (evilTwinTimeoutText != minutes) evilTwinTimeoutText = minutes
+    }
+    LaunchedEffect(state.deauthCount) {
+        if (deauthCountText.toIntOrNull() != state.deauthCount) {
+            deauthCountText = state.deauthCount.toString()
+        }
+    }
+    LaunchedEffect(state.wordlist?.uri) {
+        selectedWordlistUri = state.wordlist?.uri
+    }
     LaunchedEffect(state.running) {
         if (state.running) targetExpanded = false
     }
+    LaunchedEffect(state.currentStage, state.running, state.stopping, autoFollowStage) {
+        if (state.running && !state.stopping && autoFollowStage) {
+            expandedStageName = state.currentStage?.name
+        } else if (!state.running && !state.stopping) {
+            expandedStageName = null
+        }
+    }
+    LaunchedEffect(state.evilTwinEnabled) {
+        if (state.evilTwinEnabled) onRefreshHtmlTemplates()
+    }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = NrSurface),
-            shape = RoundedCornerShape(12.dp),
+    val latestSession = state.latestSessionId?.let { id ->
+        state.sessions.firstOrNull { it.id == id }
+    }
+    val canStart = state.target != null && state.wordlist != null && !state.scanning
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.PlayCircle,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = "Audit setup",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = NrOnSurface,
-                        )
-                        Text(
-                            text = "Authorized single-target capture and offline crack.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = NrOnSurfaceVariant,
-                        )
-                    }
-                }
+            RoundedTabRow(
+                selectedIndex = selectedTab,
+                tabs = listOf(
+                    "Overview",
+                    "Sessions (${state.sessions.size})",
+                ),
+                onSelect = { selectedTab = it },
+            )
 
-                Row(
+            if (selectedTab == 0) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = !state.running) { targetExpanded = !targetExpanded },
-                    verticalAlignment = Alignment.CenterVertically,
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Wifi,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = "Target network",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = NrOnSurface,
-                        )
-                        Text(
-                            text = when {
-                                state.running -> state.target?.ssid?.ifBlank { state.target?.bssid.orEmpty() }
-                                    ?: "Audit running"
-                                state.scanning -> "Scanning nearby networks…"
-                                state.target != null -> {
-                                    "${state.target.ssid.ifBlank { "(hidden)" }} · " +
-                                        "${state.target.bssid} · ch ${state.target.channel}"
-                                }
-                                else -> "Scan and select an access point"
-                            },
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = if (state.target != null && !state.scanning) {
-                                    FontFamily.Monospace
-                                } else {
-                                    FontFamily.Default
-                                },
-                            ),
-                            color = NrOnSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Icon(
-                        imageVector = if (targetExpanded) {
-                            Icons.Default.ExpandLess
-                        } else {
-                            Icons.Default.ExpandMore
-                        },
-                        contentDescription = if (targetExpanded) {
-                            "Collapse target selection"
-                        } else {
-                            "Expand target selection"
-                        },
-                        tint = NrOnSurfaceVariant,
-                    )
-                }
-
-                NrAnimatedVisibility(visible = targetExpanded && !state.running) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(
-                            onClick = onScan,
-                            enabled = !state.scanning,
-                        ) {
-                            ScanButtonContent(
-                                scanning = state.scanning,
-                                idleLabel = "Scan WiFi for targets",
-                            )
-                        }
-                        if (state.scanning) {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
-                        if (networks.isNotEmpty()) {
-                            Text(
-                                text = "Nearby APs (${networks.size})",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = NrOnSurfaceVariant,
-                            )
-                            LazyColumn(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 300.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                items(networks, key = { it.bssid }) { target ->
-                                    NetworkTargetRow(
-                                        ssid = target.ssid,
-                                        bssid = target.bssid,
-                                        channel = target.channel,
-                                        rssi = target.rssi,
-                                        security = target.security,
-                                        selected = state.target?.bssid.equals(
-                                            target.bssid,
-                                            ignoreCase = true,
-                                        ),
-                                        wps = target.wps,
-                                        vendor = target.vendor,
-                                        ouiWhitelisted = target.ouiWhitelisted,
-                                        ouiBlacklisted = target.ouiBlacklisted,
-                                        enabled = !state.scanning,
-                                        onClick = { onSelectTarget(target) },
-                                    )
-                                }
-                            }
-                        } else if (!state.scanning) {
-                            Text(
-                                text = "No scan results yet. Run a scan to populate the target list.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NrOnSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-
-                Text(
-                    text = "Stage plan",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = NrOnSurfaceVariant,
-                )
-                PlanRow(
-                    label = "WPS Pixie",
-                    detail = if (state.target?.wps == true) {
-                        "Pending hardware validation"
-                    } else {
-                        "Target does not advertise WPS"
-                    },
-                    state = state.planStateFor(
-                        WifiAutoAuditStage.WPS_PIXIE,
-                        AutoAuditPlanState.UNAVAILABLE,
-                    ),
-                )
-                PlanRow(
-                    label = "PMKID capture",
-                    detail = "Firmware support required",
-                    state = state.planStateFor(
-                        WifiAutoAuditStage.PMKID_CAPTURE,
-                        AutoAuditPlanState.UNAVAILABLE,
-                    ),
-                )
-                PlanRow(
-                    label = "4-way handshake capture",
-                    detail = when {
-                        state.target == null -> "Select a target"
-                        state.wordlist == null -> "Select a wordlist"
-                        else -> "Ready"
-                    },
-                    state = state.planStateFor(
-                        WifiAutoAuditStage.HANDSHAKE_CAPTURE,
-                        if (state.target != null && state.wordlist != null) {
-                            AutoAuditPlanState.AVAILABLE
-                        } else {
-                            AutoAuditPlanState.UNAVAILABLE
-                        },
-                    ),
-                )
-                PlanRow(
-                    label = "Evil Twin fallback",
-                    detail = "Optional · explicit confirmation required",
-                    state = state.planStateFor(
-                        WifiAutoAuditStage.EVIL_TWIN,
-                        AutoAuditPlanState.UNAVAILABLE,
-                    ),
-                )
-                PlanRow(
-                    label = "WPA/WPA2 Cracker",
-                    detail = if (state.wordlist == null) {
-                        "Select a wordlist"
-                    } else {
-                        "Uses ${state.wordlist.name}"
-                    },
-                    state = state.planStateFor(
-                        WifiAutoAuditStage.WPA_CRACKER,
-                        if (state.target != null && state.wordlist != null) {
-                            AutoAuditPlanState.AVAILABLE
-                        } else {
-                            AutoAuditPlanState.UNAVAILABLE
-                        },
-                    ),
-                )
-
-                SavedItemDropdown(
-                    label = "Cracking wordlist",
-                    selectedName = selectedWordlistUri,
-                    selectedDisplayName = state.wordlist?.name ?: "Select a wordlist",
-                    names = managedWordlists.map { it.uri },
-                    enabled = !state.running,
-                    sortNames = false,
-                    itemLabel = { uri ->
-                        managedWordlists.firstOrNull { it.uri == uri }?.name ?: uri
-                    },
-                    itemSupportingText = { uri ->
-                        managedWordlists.firstOrNull { it.uri == uri }?.let {
-                            formatAutoAuditBytes(it.sizeBytes)
-                        }.orEmpty()
-                    },
-                    onSelect = { uri ->
-                        selectedWordlistUri = uri
-                        onSelectWordlist(managedWordlists.firstOrNull { it.uri == uri })
-                    },
-                )
-
-                OutlinedButton(
-                    onClick = { advancedExpanded = !advancedExpanded },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !state.running,
-                ) {
-                    Text(if (advancedExpanded) "Hide advanced options" else "Advanced options")
-                    Icon(
-                        imageVector = if (advancedExpanded) {
-                            Icons.Default.ExpandLess
-                        } else {
-                            Icons.Default.ExpandMore
-                        },
-                        contentDescription = null,
-                    )
-                }
-                NrAnimatedVisibility(visible = advancedExpanded && !state.running) {
-                    OutlinedTextField(
-                        value = timeoutText,
-                        onValueChange = {
-                            timeoutText = it.filter(Char::isDigit).take(3)
+                    AuditSetupCard(
+                        state = state,
+                        networks = networks,
+                        managedWordlists = managedWordlists,
+                        htmlTemplates = htmlTemplates,
+                        evilTwinHtmlName = evilTwinHtmlName,
+                        evilTwinHtmlSize = evilTwinHtmlSize,
+                        evilTwinHtmlUploading = evilTwinHtmlUploading,
+                        evilTwinHtmlProgress = evilTwinHtmlProgress,
+                        evilTwinHtmlComplete = evilTwinHtmlComplete,
+                        htmlTemplateMessage = htmlTemplateMessage,
+                        targetExpanded = targetExpanded,
+                        onTargetExpandedChange = { targetExpanded = it },
+                        advancedExpanded = advancedExpanded,
+                        onAdvancedExpandedChange = { advancedExpanded = it },
+                        timeoutText = timeoutText,
+                        onTimeoutTextChange = { value ->
+                            timeoutText = value.filter(Char::isDigit).take(3)
                             timeoutText.toIntOrNull()?.let(onCaptureTimeoutChange)
                         },
-                        label = { Text("Handshake capture timeout (seconds)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth(),
+                        wpsTimeoutText = wpsTimeoutText,
+                        onWpsTimeoutTextChange = { value ->
+                            wpsTimeoutText = value.filter(Char::isDigit).take(3)
+                            wpsTimeoutText.toIntOrNull()?.let(onWpsTimeoutChange)
+                        },
+                        evilTwinTimeoutText = evilTwinTimeoutText,
+                        onEvilTwinTimeoutTextChange = { value ->
+                            evilTwinTimeoutText = value.filter(Char::isDigit).take(2)
+                            evilTwinTimeoutText.toIntOrNull()?.let { minutes ->
+                                onEvilTwinTimeoutChange((minutes * 60).coerceIn(60, 3_600))
+                            }
+                        },
+                        deauthCountText = deauthCountText,
+                        onDeauthCountTextChange = { value ->
+                            deauthCountText = value.filter(Char::isDigit).take(2)
+                            deauthCountText.toIntOrNull()?.let(onDeauthCountChange)
+                        },
+                        selectedWordlistUri = selectedWordlistUri,
+                        onSelectedWordlistUriChange = { selectedWordlistUri = it },
+                        onScan = onScan,
+                        onSelectTarget = onSelectTarget,
+                        onSelectWordlist = onSelectWordlist,
+                        onWpsPixieEnabledChange = onWpsPixieEnabledChange,
+                        onEvilTwinEnabledChange = onEvilTwinEnabledChange,
+                        onEvilTwinStopAfterFirstCredentialChange =
+                            onEvilTwinStopAfterFirstCredentialChange,
+                        onDeauthAssistEnabledChange = onDeauthAssistEnabledChange,
+                        onRefreshHtmlTemplates = onRefreshHtmlTemplates,
+                        onUseHtmlTemplate = onUseHtmlTemplate,
+                        onChooseEvilTwinHtml = onChooseEvilTwinHtml,
                     )
-                }
-
-                state.error?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = StatusRed)
-                }
-                if (!state.running) {
-                    NrPrimaryButton(
-                        text = "Start audit",
-                        onClick = { confirmStart = true },
-                        enabled = state.target != null && state.wordlist != null && !state.scanning,
-                        modifier = Modifier.fillMaxWidth(),
+                    AttackStagesCard(
+                        state = state,
+                        expandedStageName = expandedStageName,
+                        autoFollowStage = autoFollowStage,
+                        onToggleStage = { stage ->
+                            val currentlyExpanded = expandedStageName == stage.name
+                            expandedStageName = if (currentlyExpanded) null else stage.name
+                            if (state.running &&
+                                (currentlyExpanded || stage != state.currentStage)
+                            ) {
+                                autoFollowStage = false
+                            }
+                        },
+                        onFollowCurrentStage = {
+                            autoFollowStage = true
+                            expandedStageName = state.currentStage?.name
+                        },
+                        onPause = onPause,
+                        onResume = onResume,
+                        onSkip = onSkip,
                     )
-                    if (state.status.isNotBlank()) {
-                        Text(
-                            text = state.status,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = NrOnSurfaceVariant,
+                    if (!state.running && !state.stopping && latestSession != null) {
+                        AuditResultCard(
+                            session = latestSession,
+                            onExport = { shareAutoAuditSession(context, latestSession) },
+                            canResume = latestSession.status != WifiAutoAuditSessionStatus.COMPLETED,
+                            onResume = { onResumeSession(latestSession.id) },
                         )
                     }
+                    Spacer(Modifier.height(86.dp))
                 }
+            } else {
+                SessionsTab(
+                    sessions = state.sessions,
+                    running = state.running || state.stopping,
+                    onExport = { session -> shareAutoAuditSession(context, session) },
+                    onResume = onResumeSession,
+                    onRequestDelete = { session -> deleteSessionId = session.id },
+                    onRequestClearAll = { confirmClearAll = true },
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
 
-        if (state.running) {
-            AuditProgressCard(
-                state = state,
-                onPause = onPause,
-                onResume = onResume,
-                onSkip = onSkip,
-                onStop = onStop,
-            )
-        }
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = NrSurface),
-            shape = RoundedCornerShape(12.dp),
-        ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "Audit sessions",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(
-                        onClick = onClearSessions,
-                        enabled = state.sessions.isNotEmpty() && !state.running,
-                    ) {
-                        Text("Clear")
+        if (selectedTab == 0 || state.running || state.stopping) {
+            ModuleActionFab(
+                onClick = {
+                    if (state.stopping) return@ModuleActionFab
+                    if (state.running) {
+                        confirmStop = true
+                    } else if (canStart) {
+                        confirmStart = true
                     }
-                }
-                if (state.sessions.isEmpty()) {
-                    Text(
-                        text = "No audit sessions yet.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NrOnSurfaceVariant,
+                },
+                enabled = !state.stopping && (state.running || canStart),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(20.dp),
+                statusAction = when {
+                    state.stopping -> NrStatusAction.PAUSE
+                    state.running -> NrStatusAction.STOP
+                    else -> NrStatusAction.START
+                },
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+            ) {
+                if (state.stopping) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
                     )
                 } else {
-                    state.sessions.take(20).forEach { session ->
-                        AutoAuditSessionRow(
-                            session = session,
-                            canResume = !state.running &&
-                                session.status != WifiAutoAuditSessionStatus.COMPLETED,
-                            onResume = { onResumeSession(session.id) },
-                        )
-                    }
+                    Icon(
+                        imageVector = if (state.running) Icons.Default.Stop else Icons.Default.PlayArrow,
+                        contentDescription = when {
+                            state.stopping -> "Cleaning up modules"
+                            state.running -> "Stop audit"
+                            else -> "Start audit"
+                        },
+                    )
                 }
             }
         }
-        Spacer(Modifier.height(70.dp))
     }
 
     if (confirmStart) {
@@ -467,9 +368,17 @@ internal fun WifiAutoAuditScreen(
             title = { Text("Start authorized audit?") },
             text = {
                 Text(
-                    "Only continue if you own this network or have explicit permission to " +
-                        "test it. The audit will send deauthentication frames, capture a " +
-                        "handshake, and run the local wordlist cracker.",
+                    buildString {
+                        append(
+                            "Only continue if you own this network or have explicit permission " +
+                                "to test it. The audit may send deauthentication frames, capture " +
+                                "a handshake, run the local wordlist cracker",
+                        )
+                        if (state.evilTwinEnabled) {
+                            append(", and start an explicitly enabled Evil Twin fallback")
+                        }
+                        append(".")
+                    },
                 )
             },
             confirmButton = {
@@ -478,97 +387,642 @@ internal fun WifiAutoAuditScreen(
                         confirmStart = false
                         onStart()
                     },
-                ) {
-                    Text("Start audit")
-                }
+                ) { Text("Start audit") }
             },
             dismissButton = {
-                TextButton(onClick = { confirmStart = false }) {
-                    Text("Cancel")
-                }
+                TextButton(onClick = { confirmStart = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (confirmStop) {
+        AlertDialog(
+            onDismissRequest = { confirmStop = false },
+            title = { Text("Stop audit and clean up?") },
+            text = {
+                Text(
+                    "This stops the active stage, preserves the current audit result and " +
+                        "capture checkpoint, then stops all WiFi and BLE modules on the device.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmStop = false
+                        onStop()
+                    },
+                ) { Text("Stop audit") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmStop = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    deleteSessionId?.let { id ->
+        AlertDialog(
+            onDismissRequest = { deleteSessionId = null },
+            title = { Text("Delete audit session?") },
+            text = {
+                Text(
+                    "This removes the saved audit history entry. Capture files and exported " +
+                        "reports are not deleted.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleteSessionId = null
+                        onDeleteSession(id)
+                    },
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteSessionId = null }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (confirmClearAll) {
+        AlertDialog(
+            onDismissRequest = { confirmClearAll = false },
+            title = { Text("Clear all audit sessions?") },
+            text = {
+                Text(
+                    "This removes all saved audit history entries. Capture files and exported " +
+                        "reports are not deleted.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmClearAll = false
+                        onClearSessions()
+                    },
+                ) { Text("Clear all") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearAll = false }) { Text("Cancel") }
             },
         )
     }
 }
 
 @Composable
-private fun AuditProgressCard(
+private fun AuditSetupCard(
     state: WifiAutoAuditUiState,
-    onPause: () -> Unit,
-    onResume: () -> Unit,
-    onSkip: () -> Unit,
-    onStop: () -> Unit,
+    networks: List<NetworkTarget>,
+    managedWordlists: List<ManagedWordlist>,
+    htmlTemplates: List<HtmlTemplate>,
+    evilTwinHtmlName: String?,
+    evilTwinHtmlSize: Long?,
+    evilTwinHtmlUploading: Boolean,
+    evilTwinHtmlProgress: Int,
+    evilTwinHtmlComplete: Boolean,
+    htmlTemplateMessage: String?,
+    targetExpanded: Boolean,
+    onTargetExpandedChange: (Boolean) -> Unit,
+    advancedExpanded: Boolean,
+    onAdvancedExpandedChange: (Boolean) -> Unit,
+    timeoutText: String,
+    onTimeoutTextChange: (String) -> Unit,
+    wpsTimeoutText: String,
+    onWpsTimeoutTextChange: (String) -> Unit,
+    evilTwinTimeoutText: String,
+    onEvilTwinTimeoutTextChange: (String) -> Unit,
+    deauthCountText: String,
+    onDeauthCountTextChange: (String) -> Unit,
+    selectedWordlistUri: String?,
+    onSelectedWordlistUriChange: (String?) -> Unit,
+    onScan: () -> Unit,
+    onSelectTarget: (NetworkTarget?) -> Unit,
+    onSelectWordlist: (ManagedWordlist?) -> Unit,
+    onWpsPixieEnabledChange: (Boolean) -> Unit,
+    onEvilTwinEnabledChange: (Boolean) -> Unit,
+    onEvilTwinStopAfterFirstCredentialChange: (Boolean) -> Unit,
+    onDeauthAssistEnabledChange: (Boolean) -> Unit,
+    onRefreshHtmlTemplates: () -> Unit,
+    onUseHtmlTemplate: (String) -> Unit,
+    onChooseEvilTwinHtml: () -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant),
+        colors = CardDefaults.cardColors(containerColor = NrSurface),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.PlayCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "Audit setup",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = NrOnSurface,
+                    )
+                    Text(
+                        text = "Configure target, stages, and cleanup behavior.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !state.running) {
+                        onTargetExpandedChange(!targetExpanded)
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Wifi,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "Target network",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = NrOnSurface,
+                    )
+                    Text(
+                        text = when {
+                            state.running -> state.target?.ssid?.ifBlank {
+                                state.target?.bssid.orEmpty()
+                            } ?: "Audit running"
+                            state.scanning -> "Scanning nearby networks…"
+                            state.target != null -> {
+                                "${state.target.ssid.ifBlank { "(hidden)" }} · " +
+                                    "${state.target.bssid} · ch ${state.target.channel}"
+                            }
+                            else -> "Scan and select an access point"
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = if (state.target != null && !state.scanning) {
+                                FontFamily.Monospace
+                            } else {
+                                FontFamily.Default
+                            },
+                        ),
+                        color = NrOnSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(
+                    imageVector = if (targetExpanded) {
+                        Icons.Default.ExpandLess
+                    } else {
+                        Icons.Default.ExpandMore
+                    },
+                    contentDescription = if (targetExpanded) {
+                        "Collapse target selection"
+                    } else {
+                        "Expand target selection"
+                    },
+                    tint = NrOnSurfaceVariant,
+                )
+            }
+            NrAnimatedVisibility(visible = targetExpanded && !state.running) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = onScan,
+                        enabled = !state.scanning,
+                    ) {
+                        ScanButtonContent(
+                            scanning = state.scanning,
+                            idleLabel = "Scan WiFi for targets",
+                        )
+                    }
+                    if (state.scanning) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    if (networks.isNotEmpty()) {
+                        Text(
+                            text = "Nearby APs (${networks.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = NrOnSurfaceVariant,
+                        )
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 280.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(networks, key = { it.bssid }) { target ->
+                                NetworkTargetRow(
+                                    ssid = target.ssid,
+                                    bssid = target.bssid,
+                                    channel = target.channel,
+                                    rssi = target.rssi,
+                                    security = target.security,
+                                    selected = state.target?.bssid.equals(target.bssid, ignoreCase = true),
+                                    wps = target.wps,
+                                    vendor = target.vendor,
+                                    ouiWhitelisted = target.ouiWhitelisted,
+                                    ouiBlacklisted = target.ouiBlacklisted,
+                                    enabled = !state.scanning,
+                                    onClick = { onSelectTarget(target) },
+                                )
+                            }
+                        }
+                    } else if (!state.scanning) {
+                        Text(
+                            text = "No scan results yet. Run a scan to populate the target list.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NrOnSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            SavedItemDropdown(
+                label = "Cracking wordlist",
+                selectedName = selectedWordlistUri,
+                selectedDisplayName = state.wordlist?.name ?: "Select a wordlist",
+                names = managedWordlists.map { it.uri },
+                enabled = !state.running,
+                sortNames = false,
+                itemLabel = { uri -> managedWordlists.firstOrNull { it.uri == uri }?.name ?: uri },
+                itemSupportingText = { uri ->
+                    managedWordlists.firstOrNull { it.uri == uri }?.let {
+                        formatAutoAuditBytes(it.sizeBytes)
+                    }.orEmpty()
+                },
+                onSelect = { uri ->
+                    onSelectedWordlistUriChange(uri)
+                    onSelectWordlist(managedWordlists.firstOrNull { it.uri == uri })
+                },
+            )
+
+            Text(
+                text = "Stage configuration",
+                style = MaterialTheme.typography.labelMedium,
+                color = NrOnSurfaceVariant,
+            )
+
+            ConfigSwitchRow(
+                title = "WPS Pixie first",
+                supporting = if (state.target?.wps == true) {
+                    "Try WPS Pixie before handshake capture. Falls through on failure."
+                } else {
+                    "Select a WPS-enabled target to enable this stage."
+                },
+                checked = state.wpsPixieEnabled,
+                onCheckedChange = onWpsPixieEnabledChange,
+                enabled = !state.running && state.target?.wps == true,
+            )
+            if (state.wpsPixieEnabled) {
+                OutlinedTextField(
+                    value = wpsTimeoutText,
+                    onValueChange = onWpsTimeoutTextChange,
+                    label = { Text("WPS attempt timeout (seconds)") },
+                    singleLine = true,
+                    enabled = !state.running,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "Handshake capture",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = NrOnSurface,
+                    )
+                    Text(
+                        text = "Capture a target handshake and run the local WPA cracker.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                }
+                NetworkStatusBadge(text = "Required", color = StatusGreen)
+            }
+            OutlinedTextField(
+                value = timeoutText,
+                onValueChange = onTimeoutTextChange,
+                label = { Text("Handshake capture timeout (seconds)") },
+                singleLine = true,
+                enabled = !state.running,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            ConfigSwitchRow(
+                title = "Deauth assist",
+                supporting = if (state.deauthAssistEnabled) {
+                    "Actively sends a targeted deauth burst and retries during capture."
+                } else {
+                    "Passive capture only. No deauthentication frames are sent."
+                },
+                checked = state.deauthAssistEnabled,
+                onCheckedChange = onDeauthAssistEnabledChange,
+                enabled = !state.running,
+            )
+            if (state.deauthAssistEnabled) {
+                OutlinedTextField(
+                    value = deauthCountText,
+                    onValueChange = onDeauthCountTextChange,
+                    label = { Text("Deauth burst frames") },
+                    singleLine = true,
+                    enabled = !state.running,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            ConfigSwitchRow(
+                title = "Evil Twin fallback",
+                supporting = "Fallback only · requires confirmation.",
+                checked = state.evilTwinEnabled,
+                onCheckedChange = onEvilTwinEnabledChange,
+                enabled = !state.running,
+            )
+            if (state.evilTwinEnabled) {
+                HtmlUploadSection(
+                    selectedName = evilTwinHtmlName,
+                    selectedSizeBytes = evilTwinHtmlSize,
+                    uploading = evilTwinHtmlUploading,
+                    progress = evilTwinHtmlProgress,
+                    completed = evilTwinHtmlComplete,
+                    enabled = !state.running,
+                    templates = htmlTemplates,
+                    onSelectTemplate = onUseHtmlTemplate,
+                    onChoose = onChooseEvilTwinHtml,
+                )
+                htmlTemplateMessage?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                }
+                OutlinedTextField(
+                    value = evilTwinTimeoutText,
+                    onValueChange = onEvilTwinTimeoutTextChange,
+                    label = { Text("Evil Twin max runtime (minutes)") },
+                    singleLine = true,
+                    enabled = !state.running,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                ConfigSwitchRow(
+                    title = "Stop after first credential",
+                    supporting = "Stop the portal and finish the audit after the first captured credential.",
+                    checked = state.evilTwinStopAfterFirstCredential,
+                    onCheckedChange = onEvilTwinStopAfterFirstCredentialChange,
+                    enabled = !state.running,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.WarningAmber,
+                        contentDescription = null,
+                        tint = StatusAmber,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "Evil Twin is high impact and must only be used with explicit authorization.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusAmber,
+                    )
+                }
+                TextButton(onClick = onRefreshHtmlTemplates, enabled = !state.running) {
+                    Text("Refresh portal templates")
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "WPA/WPA2 cracker",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = "Backend: Kotlin (default) · pause/resume supported",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = NrOnSurfaceVariant,
+                    )
+                }
+                NetworkStatusBadge(text = "Ready", color = StatusGreen)
+            }
+
+            OutlinedButton(
+                onClick = { onAdvancedExpandedChange(!advancedExpanded) },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !state.running,
+            ) {
+                Text(if (advancedExpanded) "Hide advanced options" else "Advanced options")
+                Icon(
+                    imageVector = if (advancedExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null,
+                )
+            }
+            NrAnimatedVisibility(visible = advancedExpanded && !state.running) {
+                Text(
+                    text = "Deauth retry interval: ${state.deauthRetryIntervalMs / 1000} s · " +
+                        "Capture owner: WiFi Auto Audit",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = NrOnSurfaceVariant,
+                )
+            }
+
+            state.error?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = StatusRed)
+            }
+            if (!state.running) {
+                Text(
+                    text = state.status,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NrOnSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfigSwitchRow(
+    title: String,
+    supporting: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = if (enabled) NrOnSurface else NrOnSurfaceVariant,
+            )
+            Text(
+                text = supporting,
+                style = MaterialTheme.typography.bodySmall,
+                color = NrOnSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+        )
+    }
+}
+
+@Composable
+private fun AttackStagesCard(
+    state: WifiAutoAuditUiState,
+    expandedStageName: String?,
+    autoFollowStage: Boolean,
+    onToggleStage: (WifiAutoAuditStage) -> Unit,
+    onFollowCurrentStage: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onSkip: () -> Unit,
+) {
+    val stageOrder = listOf(
+        WifiAutoAuditStage.WPS_PIXIE,
+        WifiAutoAuditStage.HANDSHAKE_CAPTURE,
+        WifiAutoAuditStage.WPA_CRACKER,
+        WifiAutoAuditStage.EVIL_TWIN,
+        WifiAutoAuditStage.PMKID_CAPTURE,
+    )
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = NrSurface),
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = state.currentStage?.label ?: "Finishing…",
-                        style = MaterialTheme.typography.titleSmall,
+                        text = "Attack stages",
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "Total ${formatAutoAuditElapsed(state.elapsedMs)} · " +
-                            "Stage ${formatAutoAuditElapsed(state.stageElapsedMs)}",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                        ),
+                        text = when {
+                            state.stopping -> "Cleaning up modules…"
+                            state.running -> state.currentStage?.label ?: "Finishing…"
+                            state.stages.any() -> "Stage results and diagnostics"
+                            else -> "The workflow expands the active stage automatically."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
                         color = NrOnSurfaceVariant,
                     )
                 }
-                NetworkStatusBadge(
-                    text = if (state.paused) "Paused" else "Running",
-                    color = if (state.paused) StatusAmber else StatusGreen,
-                )
-            }
-            Text(
-                text = state.status,
-                style = MaterialTheme.typography.bodySmall,
-                color = NrOnSurfaceVariant,
-            )
-            state.captureName?.let { capture ->
-                Text(
-                    text = "Capture: $capture",
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                    ),
-                    color = NrOnSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (state.currentStage == WifiAutoAuditStage.WPA_CRACKER) {
-                    if (state.paused) {
-                        NrSecondaryButton(
-                            text = "Resume",
-                            onClick = onResume,
-                            compact = true,
-                        )
-                    } else {
-                        NrSecondaryButton(
-                            text = "Pause",
-                            onClick = onPause,
-                            compact = true,
-                        )
+                if (state.running && !autoFollowStage && !state.stopping) {
+                    TextButton(onClick = onFollowCurrentStage) {
+                        Text("Follow")
                     }
                 }
-                NrSecondaryButton(
-                    text = when (state.currentStage) {
-                        WifiAutoAuditStage.HANDSHAKE_CAPTURE -> "Skip capture"
-                        WifiAutoAuditStage.WPA_CRACKER -> "Skip cracking"
-                        else -> "Skip stage"
-                    },
-                    onClick = onSkip,
-                    compact = true,
-                )
-                OutlinedButton(onClick = onStop) {
-                    Text("Stop", color = StatusRed)
+            }
+
+            stageOrder.forEach { stage ->
+                val visual = stageVisual(state, stage)
+                val visualDetail = stageVisualDetail(state, stage, visual)
+                val expanded = expandedStageName == stage.name
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleStage(stage) }
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            StageStatusIcon(visual)
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = stage.displayLabel(),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (visual == StageVisualState.UNAVAILABLE) {
+                                        NrOnSurfaceVariant
+                                    } else {
+                                        NrOnSurface
+                                    },
+                                )
+                                Text(
+                                    text = visualDetail,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = visual.color(),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (stage == WifiAutoAuditStage.PMKID_CAPTURE) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = "PMKID unavailable",
+                                    tint = StatusNeutral,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (expanded) {
+                                        Icons.Default.ExpandLess
+                                    } else {
+                                        Icons.Default.ExpandMore
+                                    },
+                                    contentDescription = if (expanded) {
+                                        "Collapse ${stage.label}"
+                                    } else {
+                                        "Expand ${stage.label}"
+                                    },
+                                    tint = NrOnSurfaceVariant,
+                                )
+                            }
+                        }
+                        NrAnimatedVisibility(visible = expanded) {
+                            Column(
+                                modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                StageDetails(state = state, stage = stage)
+                                if (state.running && !state.stopping && stage == state.currentStage) {
+                                    StageControlRow(
+                                        state = state,
+                                        stage = stage,
+                                        onPause = onPause,
+                                        onResume = onResume,
+                                        onSkip = onSkip,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -576,92 +1030,433 @@ private fun AuditProgressCard(
 }
 
 @Composable
-private fun PlanRow(
-    label: String,
-    detail: String,
-    state: AutoAuditPlanState,
-) {
-    val icon = when (state) {
-        AutoAuditPlanState.SUCCEEDED -> Icons.Default.CheckCircle
-        AutoAuditPlanState.RUNNING -> Icons.Default.PlayCircle
-        AutoAuditPlanState.FAILED -> Icons.Default.ErrorOutline
-        AutoAuditPlanState.UNAVAILABLE -> Icons.Default.Lock
-        AutoAuditPlanState.AVAILABLE, AutoAuditPlanState.SKIPPED -> Icons.Default.RadioButtonUnchecked
-    }
-    val tint = when (state) {
-        AutoAuditPlanState.SUCCEEDED -> StatusGreen
-        AutoAuditPlanState.RUNNING -> MaterialTheme.colorScheme.primary
-        AutoAuditPlanState.FAILED -> StatusRed
-        AutoAuditPlanState.AVAILABLE -> MaterialTheme.colorScheme.primary
-        AutoAuditPlanState.UNAVAILABLE, AutoAuditPlanState.SKIPPED -> StatusNeutral
-    }
-    val contentDescription = when (state) {
-        AutoAuditPlanState.SUCCEEDED -> "$label succeeded"
-        AutoAuditPlanState.RUNNING -> "$label running"
-        AutoAuditPlanState.FAILED -> "$label failed"
-        AutoAuditPlanState.UNAVAILABLE -> "$label unavailable"
-        AutoAuditPlanState.AVAILABLE -> "$label available"
-        AutoAuditPlanState.SKIPPED -> "$label skipped"
-    }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = Modifier.size(20.dp),
+private fun StageDetails(state: WifiAutoAuditUiState, stage: WifiAutoAuditStage) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.running && !state.stopping && state.currentStage == stage) {
+            Text(
+                text = "Stage elapsed: ${formatAutoAuditElapsed(state.stageElapsedMs)}",
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                color = NrOnSurfaceVariant,
+            )
+            if (stage != WifiAutoAuditStage.WPA_CRACKER) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+        }
+        when (stage) {
+        WifiAutoAuditStage.WPS_PIXIE -> StageInfoRows(
+            listOf(
+                "Configured" to if (state.wpsPixieEnabled) "On" else "Off",
+                "Attempt timeout" to "${state.wpsTimeoutSeconds} s",
+                "PIN strategy" to "Stored → generated → fallback",
+                "Current status" to state.status,
+            ),
         )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (state == AutoAuditPlanState.UNAVAILABLE) {
-                NrOnSurfaceVariant
-            } else {
-                NrOnSurface
-            },
-            modifier = Modifier.weight(1f),
+        WifiAutoAuditStage.HANDSHAKE_CAPTURE -> StageInfoRows(
+            listOf(
+                "Capture timeout" to "${state.captureTimeoutSeconds} s",
+                "Deauth assist" to if (state.deauthAssistEnabled) {
+                    "On · ${state.deauthCount} frames · retry every ${state.deauthRetryIntervalMs / 1000} s"
+                } else {
+                    "Off · passive capture"
+                },
+                "Capture file" to (state.captureName ?: "Not created yet"),
+                "Current status" to state.status,
+            ),
         )
-        Text(
-            text = detail,
-            style = MaterialTheme.typography.labelSmall,
-            color = when (state) {
-                AutoAuditPlanState.FAILED -> StatusRed
-                AutoAuditPlanState.RUNNING, AutoAuditPlanState.SUCCEEDED -> StatusGreen
-                AutoAuditPlanState.AVAILABLE -> MaterialTheme.colorScheme.primary
-                AutoAuditPlanState.UNAVAILABLE, AutoAuditPlanState.SKIPPED -> StatusNeutral
-            },
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+        WifiAutoAuditStage.PMKID_CAPTURE -> {
+            Text(
+                text = "PMKID capture is firmware-first and remains unavailable until firmware support exists. " +
+                    "If added later, NRSuite will export WPA*01 .22000 records and will not add app-side PMKID cracking.",
+                style = MaterialTheme.typography.bodySmall,
+                color = NrOnSurfaceVariant,
+            )
+        }
+        WifiAutoAuditStage.EVIL_TWIN -> StageInfoRows(
+            listOf(
+                "Configured" to if (state.evilTwinEnabled) "On" else "Off",
+                "Portal template" to (state.sessions.firstOrNull {
+                    it.id == state.latestSessionId
+                }?.portalTemplateName ?: "Select in Audit setup"),
+                "Max runtime" to "${state.evilTwinTimeoutSeconds / 60} min",
+                "Stop after first credential" to if (state.evilTwinStopAfterFirstCredential) "Yes" else "No",
+                "Credentials captured" to state.evilTwinCredentialCount.toString(),
+                "Current status" to state.status,
+            ),
         )
-    }
-}
-
-private fun WifiAutoAuditUiState.planStateFor(
-    stage: WifiAutoAuditStage,
-    fallback: AutoAuditPlanState,
-): AutoAuditPlanState {
-    if (currentStage != stage) return fallback
-    return when (stageStatus) {
-        WifiAutoAuditStageStatus.RUNNING -> AutoAuditPlanState.RUNNING
-        WifiAutoAuditStageStatus.SUCCEEDED -> AutoAuditPlanState.SUCCEEDED
-        WifiAutoAuditStageStatus.FAILED,
-        WifiAutoAuditStageStatus.TIMED_OUT -> AutoAuditPlanState.FAILED
-        WifiAutoAuditStageStatus.SKIPPED,
-        WifiAutoAuditStageStatus.CANCELLED -> AutoAuditPlanState.SKIPPED
-        WifiAutoAuditStageStatus.PENDING, null -> fallback
+        WifiAutoAuditStage.WPA_CRACKER -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            CrackerProgress(state)
+            StageInfoRows(
+                listOf(
+                    "Backend" to "Kotlin (default)",
+                    "Current status" to state.status,
+                ),
+            )
+        }
+        }
     }
 }
 
 @Composable
-private fun AutoAuditSessionRow(
+private fun CrackerProgress(state: WifiAutoAuditUiState) {
+    val candidateText = state.crackerCandidateCount?.let { total ->
+        "${formatAutoAuditCount(state.crackerTested)} / ${formatAutoAuditCount(total)} candidates"
+    } ?: "${formatAutoAuditCount(state.crackerTested)} candidates tested"
+    if (state.crackerProgressKnown) {
+        LinearProgressIndicator(
+            progress = { state.crackerProgressFraction.coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    } else if (state.currentStage == WifiAutoAuditStage.WPA_CRACKER && state.running) {
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+    }
+    Text(
+        text = candidateText,
+        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+        color = NrOnSurfaceVariant,
+    )
+    if (state.crackerProgressKnown) {
+        Text(
+            text = String.format(
+                java.util.Locale.US,
+                "%.1f%% · %.1f candidates/s · ETA %s",
+                state.crackerProgressFraction * 100f,
+                state.crackerSpeed,
+                formatAutoAuditEta(state.crackerEtaSeconds),
+            ),
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            color = NrOnSurfaceVariant,
+        )
+    }
+    if (state.crackerSelectedTargetCount > 0) {
+        Text(
+            text = "Target ${state.crackerCurrentTargetIndex + 1}/${state.crackerSelectedTargetCount}" +
+                state.crackerCurrentTargetSsid.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty(),
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            color = NrOnSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun StageInfoRows(rows: List<Pair<String, String>>) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        rows.forEach { (label, value) ->
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NrOnSurfaceVariant,
+                    modifier = Modifier.width(150.dp),
+                )
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = NrOnSurface,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StageControlRow(
+    state: WifiAutoAuditUiState,
+    stage: WifiAutoAuditStage,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onSkip: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (stage == WifiAutoAuditStage.WPA_CRACKER) {
+            if (state.paused) {
+                NrSecondaryButton(
+                    text = "Resume",
+                    onClick = onResume,
+                    compact = true,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                NrSecondaryButton(
+                    text = "Pause",
+                    onClick = onPause,
+                    compact = true,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        NrSecondaryButton(
+            text = "Skip",
+            onClick = onSkip,
+            compact = true,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun StageStatusIcon(visual: StageVisualState) {
+    when (visual) {
+        StageVisualState.RUNNING -> CircularProgressIndicator(
+            modifier = Modifier.size(20.dp),
+            strokeWidth = 2.dp,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        else -> Icon(
+            imageVector = visual.icon(),
+            contentDescription = visual.contentDescription(),
+            tint = visual.color(),
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+private fun WifiAutoAuditStage.displayLabel(): String = when (this) {
+    WifiAutoAuditStage.WPS_PIXIE -> "WPS Pixie"
+    WifiAutoAuditStage.PMKID_CAPTURE -> "PMKID capture"
+    WifiAutoAuditStage.HANDSHAKE_CAPTURE -> "Handshake capture"
+    WifiAutoAuditStage.EVIL_TWIN -> "Evil Twin fallback"
+    WifiAutoAuditStage.WPA_CRACKER -> "WPA/WPA2 cracker"
+}
+
+private fun stageVisual(
+    state: WifiAutoAuditUiState,
+    stage: WifiAutoAuditStage,
+): StageVisualState {
+    if (stage == WifiAutoAuditStage.PMKID_CAPTURE) {
+        return StageVisualState.UNAVAILABLE
+    }
+    if (stage == WifiAutoAuditStage.WPS_PIXIE && state.target?.wps != true) {
+        return StageVisualState.UNAVAILABLE
+    }
+    if (stage == WifiAutoAuditStage.WPS_PIXIE && !state.wpsPixieEnabled) {
+        return StageVisualState.DISABLED
+    }
+    if (stage == WifiAutoAuditStage.EVIL_TWIN && !state.evilTwinEnabled) {
+        return StageVisualState.DISABLED
+    }
+    if (state.running && !state.stopping && state.currentStage == stage) {
+        return if (state.paused) StageVisualState.PAUSED else StageVisualState.RUNNING
+    }
+    val record = state.stages.firstOrNull { it.stage == stage }
+    return when (record?.status) {
+        WifiAutoAuditStageStatus.RUNNING -> StageVisualState.RUNNING
+        WifiAutoAuditStageStatus.SUCCEEDED -> StageVisualState.SUCCEEDED
+        WifiAutoAuditStageStatus.FAILED,
+        WifiAutoAuditStageStatus.TIMED_OUT -> StageVisualState.FAILED
+        WifiAutoAuditStageStatus.SKIPPED,
+        WifiAutoAuditStageStatus.CANCELLED -> StageVisualState.SKIPPED
+        WifiAutoAuditStageStatus.PENDING, null -> StageVisualState.READY
+    }
+}
+
+private fun stageVisualDetail(
+    state: WifiAutoAuditUiState,
+    stage: WifiAutoAuditStage,
+    visual: StageVisualState,
+): String = when (visual) {
+    StageVisualState.RUNNING -> state.status
+    StageVisualState.PAUSED -> state.status
+    StageVisualState.SUCCEEDED -> state.stages.firstOrNull { it.stage == stage }?.message ?: "Completed"
+    StageVisualState.FAILED -> state.stages.firstOrNull { it.stage == stage }?.message ?: "Failed"
+    StageVisualState.SKIPPED -> state.stages.firstOrNull { it.stage == stage }?.message ?: "Skipped"
+    StageVisualState.UNAVAILABLE -> when (stage) {
+        WifiAutoAuditStage.PMKID_CAPTURE -> "Firmware support required"
+        WifiAutoAuditStage.WPS_PIXIE -> "Target does not advertise WPS"
+        else -> "Unavailable"
+    }
+    StageVisualState.DISABLED -> "Disabled in Audit setup"
+    StageVisualState.READY -> when (stage) {
+        WifiAutoAuditStage.WPA_CRACKER -> "Ready after a successful handshake capture"
+        WifiAutoAuditStage.EVIL_TWIN -> "Ready after earlier stages fail"
+        else -> "Pending"
+    }
+}
+
+private fun StageVisualState.icon() = when (this) {
+    StageVisualState.SUCCEEDED -> Icons.Default.CheckCircle
+    StageVisualState.PAUSED -> Icons.Default.PlayCircle
+    StageVisualState.FAILED -> Icons.Default.ErrorOutline
+    StageVisualState.SKIPPED -> Icons.Default.SkipNext
+    StageVisualState.UNAVAILABLE -> Icons.Default.Lock
+    StageVisualState.DISABLED -> Icons.Default.RadioButtonUnchecked
+    StageVisualState.READY, StageVisualState.RUNNING, StageVisualState.PAUSED ->
+        Icons.Default.RadioButtonUnchecked
+}
+
+@Composable
+private fun StageVisualState.color(): androidx.compose.ui.graphics.Color = when (this) {
+    StageVisualState.SUCCEEDED -> StatusGreen
+    StageVisualState.RUNNING -> MaterialTheme.colorScheme.primary
+    StageVisualState.PAUSED -> StatusAmber
+    StageVisualState.FAILED -> StatusRed
+    StageVisualState.READY -> MaterialTheme.colorScheme.primary
+    StageVisualState.SKIPPED,
+    StageVisualState.UNAVAILABLE,
+    StageVisualState.DISABLED -> StatusNeutral
+}
+
+private fun StageVisualState.contentDescription(): String = when (this) {
+    StageVisualState.SUCCEEDED -> "Stage succeeded"
+    StageVisualState.RUNNING -> "Stage running"
+    StageVisualState.PAUSED -> "Stage paused"
+    StageVisualState.FAILED -> "Stage failed"
+    StageVisualState.SKIPPED -> "Stage skipped"
+    StageVisualState.UNAVAILABLE -> "Stage unavailable"
+    StageVisualState.DISABLED -> "Stage disabled"
+    StageVisualState.READY -> "Stage pending"
+}
+
+@Composable
+private fun AuditResultCard(
     session: WifiAutoAuditSession,
+    onExport: () -> Unit,
     canResume: Boolean,
     onResume: () -> Unit,
 ) {
-    val context = LocalContext.current
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = NrSurface),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Audit result",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                NetworkStatusBadge(text = session.statusLabel(), color = session.statusColor())
+            }
+            Text(
+                text = session.ssid.ifBlank { session.bssid },
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = "${session.bssid} · ch ${session.channel} · " +
+                    formatAutoAuditDuration((session.endedAt ?: session.startedAt) - session.startedAt),
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = NrOnSurfaceVariant,
+            )
+            session.message?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (session.status == WifiAutoAuditSessionStatus.FAILED) StatusRed else NrOnSurfaceVariant,
+                )
+            }
+            session.resultPassword?.let {
+                Text(
+                    text = "Recovered password: $it",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = StatusGreen,
+                )
+            }
+            session.resultPin?.let {
+                Text(
+                    text = "Recovered WPS PIN: $it",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = StatusGreen,
+                )
+            }
+            if (session.evilTwinCredentials > 0) {
+                Text(
+                    text = "Evil Twin credentials: ${session.evilTwinCredentials}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StatusGreen,
+                )
+            }
+            session.captureName?.let {
+                Text(
+                    text = "Capture: $it",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = NrOnSurfaceVariant,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = onExport) {
+                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Export")
+                }
+                if (canResume) {
+                    OutlinedButton(onClick = onResume) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Resume")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionsTab(
+    sessions: List<WifiAutoAuditSession>,
+    running: Boolean,
+    onExport: (WifiAutoAuditSession) -> Unit,
+    onResume: (String) -> Unit,
+    onRequestDelete: (WifiAutoAuditSession) -> Unit,
+    onRequestClearAll: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Audit sessions",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = onRequestClearAll,
+                    enabled = sessions.isNotEmpty() && !running,
+                ) {
+                    Text("Clear all")
+                }
+            }
+        }
+        if (sessions.isEmpty()) {
+            item {
+                Text(
+                    text = "No audit sessions yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NrOnSurfaceVariant,
+                )
+            }
+        } else {
+            items(sessions.take(50), key = { it.id }) { session ->
+                AuditSessionCard(
+                    session = session,
+                    running = running,
+                    onExport = { onExport(session) },
+                    onResume = { onResume(session.id) },
+                    onRequestDelete = { onRequestDelete(session) },
+                )
+            }
+        }
+        item { Spacer(Modifier.height(86.dp)) }
+    }
+}
+
+@Composable
+private fun AuditSessionCard(
+    session: WifiAutoAuditSession,
+    running: Boolean,
+    onExport: () -> Unit,
+    onResume: () -> Unit,
+    onRequestDelete: () -> Unit,
+) {
     var expanded by rememberSaveable(session.id) { mutableStateOf(false) }
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -687,29 +1482,23 @@ private fun AutoAuditSessionRow(
                     Text(
                         text = "${session.bssid} · ch ${session.channel} · " +
                             formatAutoAuditTimestamp(session.startedAt),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                        ),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                         color = NrOnSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                NetworkStatusBadge(
-                    text = session.statusLabel(),
-                    color = session.statusColor(),
-                )
+                NetworkStatusBadge(text = session.statusLabel(), color = session.statusColor())
+                IconButton(onClick = onRequestDelete, enabled = !running) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = "Delete audit session",
+                        tint = if (running) NrOnSurfaceVariant else StatusRed,
+                    )
+                }
                 Icon(
-                    imageVector = if (expanded) {
-                        Icons.Default.ExpandLess
-                    } else {
-                        Icons.Default.ExpandMore
-                    },
-                    contentDescription = if (expanded) {
-                        "Collapse audit session"
-                    } else {
-                        "Expand audit session"
-                    },
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Collapse session" else "Expand session",
                     tint = NrOnSurfaceVariant,
                     modifier = Modifier.padding(start = 4.dp),
                 )
@@ -721,11 +1510,8 @@ private fun AutoAuditSessionRow(
                 ) {
                     Text(
                         text = "Target: ${session.ssid.ifBlank { "(hidden)" }} · " +
-                            "${session.bssid} · ch ${session.channel} · " +
-                            "${session.targetSecurity}",
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                        ),
+                            "${session.bssid} · ch ${session.channel} · ${session.targetSecurity}",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         color = NrOnSurfaceVariant,
                     )
                     Text(
@@ -733,21 +1519,38 @@ private fun AutoAuditSessionRow(
                         style = MaterialTheme.typography.bodySmall,
                         color = NrOnSurfaceVariant,
                     )
+                    session.portalTemplateName?.let {
+                        Text(
+                            text = "Evil Twin template: $it",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NrOnSurfaceVariant,
+                        )
+                    }
                     session.captureName?.let {
                         Text(
                             text = "Capture: $it",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                            ),
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             color = NrOnSurfaceVariant,
                         )
                     }
                     session.resultPassword?.let {
                         Text(
                             text = "Recovered password: $it",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                            ),
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = StatusGreen,
+                        )
+                    }
+                    session.resultPin?.let {
+                        Text(
+                            text = "Recovered WPS PIN: $it",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = StatusGreen,
+                        )
+                    }
+                    if (session.evilTwinCredentials > 0) {
+                        Text(
+                            text = "Evil Twin credentials: ${session.evilTwinCredentials}",
+                            style = MaterialTheme.typography.bodySmall,
                             color = StatusGreen,
                         )
                     }
@@ -757,7 +1560,13 @@ private fun AutoAuditSessionRow(
                         color = NrOnSurfaceVariant,
                     )
                     session.stages.forEach { record ->
-                        SessionTimelineRow(record.stage, record.status, record.startedAt, record.endedAt, record.message)
+                        SessionTimelineRow(
+                            stage = record.stage,
+                            status = record.status,
+                            startedAt = record.startedAt,
+                            endedAt = record.endedAt,
+                            message = record.message,
+                        )
                     }
                     session.message?.let {
                         Text(
@@ -767,24 +1576,14 @@ private fun AutoAuditSessionRow(
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(
-                            onClick = { shareAutoAuditSession(context, session) },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Share,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
+                        OutlinedButton(onClick = onExport) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Export")
                         }
-                        if (canResume) {
+                        if (!running && session.status != WifiAutoAuditSessionStatus.COMPLETED) {
                             OutlinedButton(onClick = onResume) {
-                                Icon(
-                                    imageVector = Icons.Default.Refresh,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Resume")
                             }
@@ -804,38 +1603,24 @@ private fun SessionTimelineRow(
     endedAt: Long?,
     message: String?,
 ) {
-    val icon = when (status) {
-        WifiAutoAuditStageStatus.SUCCEEDED -> Icons.Default.CheckCircle
-        WifiAutoAuditStageStatus.RUNNING -> Icons.Default.PlayCircle
+    val visual = when (status) {
+        WifiAutoAuditStageStatus.SUCCEEDED -> StageVisualState.SUCCEEDED
+        WifiAutoAuditStageStatus.RUNNING -> StageVisualState.RUNNING
         WifiAutoAuditStageStatus.FAILED,
-        WifiAutoAuditStageStatus.TIMED_OUT -> Icons.Default.ErrorOutline
+        WifiAutoAuditStageStatus.TIMED_OUT -> StageVisualState.FAILED
         WifiAutoAuditStageStatus.SKIPPED,
-        WifiAutoAuditStageStatus.CANCELLED,
-        WifiAutoAuditStageStatus.PENDING -> Icons.Default.RadioButtonUnchecked
-    }
-    val tint = when (status) {
-        WifiAutoAuditStageStatus.SUCCEEDED -> StatusGreen
-        WifiAutoAuditStageStatus.RUNNING -> MaterialTheme.colorScheme.primary
-        WifiAutoAuditStageStatus.FAILED,
-        WifiAutoAuditStageStatus.TIMED_OUT -> StatusRed
-        WifiAutoAuditStageStatus.SKIPPED,
-        WifiAutoAuditStageStatus.CANCELLED,
-        WifiAutoAuditStageStatus.PENDING -> StatusNeutral
+        WifiAutoAuditStageStatus.CANCELLED -> StageVisualState.SKIPPED
+        WifiAutoAuditStageStatus.PENDING -> StageVisualState.READY
     }
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = "${stage.label} ${status.name.lowercase()}",
-            tint = tint,
-            modifier = Modifier.size(18.dp),
-        )
+        StageStatusIcon(visual)
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                text = stage.label,
+                text = stage.displayLabel(),
                 style = MaterialTheme.typography.bodySmall,
                 color = NrOnSurface,
             )
@@ -884,12 +1669,7 @@ private fun WifiAutoAuditSession.statusColor(): androidx.compose.ui.graphics.Col
 
 private fun formatAutoAuditElapsed(milliseconds: Long): String {
     val totalSeconds = (milliseconds / 1000L).coerceAtLeast(0L)
-    return String.format(
-        java.util.Locale.US,
-        "%02d:%02d",
-        totalSeconds / 60L,
-        totalSeconds % 60L,
-    )
+    return String.format(java.util.Locale.US, "%02d:%02d", totalSeconds / 60L, totalSeconds % 60L)
 }
 
 private fun formatAutoAuditDuration(milliseconds: Long): String {
@@ -910,4 +1690,11 @@ private fun formatAutoAuditBytes(bytes: Long): String = when {
     bytes >= 1_048_576L -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1_048_576.0)
     bytes >= 1_024L -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1_024.0)
     else -> "$bytes B"
+}
+
+private fun formatAutoAuditCount(value: Long): String = String.format(java.util.Locale.US, "%,d", value)
+
+private fun formatAutoAuditEta(seconds: Long?): String {
+    if (seconds == null || seconds < 0L) return "—"
+    return formatAutoAuditDuration(seconds * 1000L)
 }

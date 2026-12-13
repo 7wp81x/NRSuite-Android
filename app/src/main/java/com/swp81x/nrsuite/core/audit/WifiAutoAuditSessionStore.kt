@@ -42,6 +42,9 @@ class WifiAutoAuditSessionStore(private val file: File) {
         put("captureName", captureName ?: "")
         put("captureUri", captureUri ?: "")
         put("resultPassword", resultPassword ?: "")
+        put("resultPin", resultPin ?: "")
+        put("evilTwinCredentials", evilTwinCredentials)
+        put("portalTemplateName", portalTemplateName ?: "")
         put("message", message ?: "")
         put("targetRssi", targetRssi)
         put("targetSecurity", targetSecurity)
@@ -75,6 +78,9 @@ class WifiAutoAuditSessionStore(private val file: File) {
         captureName = optString("captureName").takeIf { it.isNotBlank() },
         captureUri = optString("captureUri").takeIf { it.isNotBlank() },
         resultPassword = optString("resultPassword").takeIf { it.isNotBlank() },
+        resultPin = optString("resultPin").takeIf { it.isNotBlank() },
+        evilTwinCredentials = optInt("evilTwinCredentials", 0).coerceAtLeast(0),
+        portalTemplateName = optString("portalTemplateName").takeIf { it.isNotBlank() },
         message = optString("message").takeIf { it.isNotBlank() },
         targetRssi = optInt("targetRssi", -100),
         targetSecurity = optString("targetSecurity", "UNKNOWN"),

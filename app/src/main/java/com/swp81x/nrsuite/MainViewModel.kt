@@ -2261,6 +2261,27 @@ class MainViewModel(internal val app: Application) {
     fun setWifiAutoAuditCaptureTimeoutSeconds(seconds: Int) =
         this.setWifiAutoAuditCaptureTimeoutSecondsImpl(seconds)
 
+    fun setWifiAutoAuditWpsPixieEnabled(enabled: Boolean) =
+        this.setWifiAutoAuditWpsPixieEnabledImpl(enabled)
+
+    fun setWifiAutoAuditWpsTimeoutSeconds(seconds: Int) =
+        this.setWifiAutoAuditWpsTimeoutSecondsImpl(seconds)
+
+    fun setWifiAutoAuditEvilTwinEnabled(enabled: Boolean) =
+        this.setWifiAutoAuditEvilTwinEnabledImpl(enabled)
+
+    fun setWifiAutoAuditEvilTwinTimeoutSeconds(seconds: Int) =
+        this.setWifiAutoAuditEvilTwinTimeoutSecondsImpl(seconds)
+
+    fun setWifiAutoAuditEvilTwinStopAfterFirstCredential(enabled: Boolean) =
+        this.setWifiAutoAuditEvilTwinStopAfterFirstCredentialImpl(enabled)
+
+    fun setWifiAutoAuditDeauthAssistEnabled(enabled: Boolean) =
+        this.setWifiAutoAuditDeauthAssistEnabledImpl(enabled)
+
+    fun setWifiAutoAuditDeauthCount(count: Int) =
+        this.setWifiAutoAuditDeauthCountImpl(count)
+
     fun startWifiAutoAudit() = this.startWifiAutoAuditImpl()
 
     fun stopWifiAutoAudit() = this.stopWifiAutoAuditImpl()
@@ -2273,6 +2294,9 @@ class MainViewModel(internal val app: Application) {
 
     fun resumeWifiAutoAuditSession(sessionId: String) =
         this.resumeWifiAutoAuditSessionImpl(sessionId)
+
+    fun deleteWifiAutoAuditSession(sessionId: String) =
+        this.deleteWifiAutoAuditSessionImpl(sessionId)
 
     fun clearWifiAutoAuditSessions() = this.clearWifiAutoAuditSessionsImpl()
 

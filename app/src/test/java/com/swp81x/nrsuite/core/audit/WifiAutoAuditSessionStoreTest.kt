@@ -25,6 +25,9 @@ class WifiAutoAuditSessionStoreTest {
                 captureName = "HS_HomeNet.pcap",
                 captureUri = "content://nrsuite/captures/HS_HomeNet.pcap",
                 resultPassword = "password123",
+                resultPin = "12345670",
+                evilTwinCredentials = 2,
+                portalTemplateName = "portal.html",
                 targetRssi = -48,
                 targetSecurity = "WPA2",
                 targetWps = true,
@@ -64,6 +67,9 @@ class WifiAutoAuditSessionStoreTest {
             wordlistName = "lab.txt",
             captureName = "audit.pcap",
             captureUri = "content://nrsuite/captures/audit.pcap",
+            resultPin = "87654321",
+            evilTwinCredentials = 1,
+            portalTemplateName = "lab-portal.html",
             stages = listOf(
                 WifiAutoAuditStageRecord(
                     stage = WifiAutoAuditStage.HANDSHAKE_CAPTURE,
@@ -86,6 +92,8 @@ class WifiAutoAuditSessionStoreTest {
         assertEquals("nrsuite.wifi_auto_audit.report/v1", report.getString("schema"))
         assertEquals("LabNet", report.getJSONObject("target").getString("ssid"))
         assertEquals("audit.pcap", report.getJSONObject("capture").getString("name"))
+        assertEquals("87654321", report.getString("resultPin"))
+        assertEquals(1, report.getInt("evilTwinCredentials"))
         assertEquals(20_000L, report.getJSONArray("stages").getJSONObject(0).getLong("durationMs"))
         assertTrue(report.toString().contains("Wordlist exhausted without a match."))
     }

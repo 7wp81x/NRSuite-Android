@@ -21,8 +21,10 @@ data class WifiAutoAuditUiState(
     val wordlist: ManagedWordlist? = null,
     val running: Boolean = false,
     val paused: Boolean = false,
+    val stopping: Boolean = false,
     val currentStage: WifiAutoAuditStage? = null,
     val stageStatus: WifiAutoAuditStageStatus? = null,
+    val stages: List<WifiAutoAuditStageRecord> = emptyList(),
     val status: String = "Scan for a target and choose a wordlist.",
     val error: String? = null,
     val elapsedMs: Long = 0L,
@@ -30,6 +32,25 @@ data class WifiAutoAuditUiState(
     val captureTimeoutSeconds: Int = 120,
     val captureName: String? = null,
     val captureUri: String? = null,
+    val wpsPixieEnabled: Boolean = false,
+    val wpsTimeoutSeconds: Int = 90,
+    val evilTwinEnabled: Boolean = false,
+    val evilTwinTimeoutSeconds: Int = 300,
+    val evilTwinStopAfterFirstCredential: Boolean = true,
+    val evilTwinCredentialCount: Int = 0,
+    val deauthAssistEnabled: Boolean = true,
+    val deauthCount: Int = 8,
+    val deauthRetryIntervalMs: Int = 5_000,
+    val crackerProgressKnown: Boolean = false,
+    val crackerProgressFraction: Float = 0f,
+    val crackerTested: Long = 0L,
+    val crackerCandidateCount: Long? = null,
+    val crackerSpeed: Double = 0.0,
+    val crackerEtaSeconds: Long? = null,
+    val crackerCurrentTargetIndex: Int = 0,
+    val crackerSelectedTargetCount: Int = 0,
+    val crackerCurrentTargetSsid: String = "",
+    val latestSessionId: String? = null,
     val sessions: List<WifiAutoAuditSession> = emptyList(),
 )
 
@@ -60,6 +81,7 @@ internal fun MainViewModel.selectWifiAutoAuditTargetImpl(target: NetworkTarget?)
         it.copy(
             target = target,
             error = null,
+            wpsPixieEnabled = if (target?.wps == true) it.wpsPixieEnabled else false,
             status = target?.let { item -> "Target selected: ${item.ssid.ifBlank { item.bssid }}" }
                 ?: "Select a target.",
         )
@@ -88,6 +110,50 @@ internal fun MainViewModel.setWifiAutoAuditCaptureTimeoutSecondsImpl(seconds: In
     }
 }
 
+internal fun MainViewModel.setWifiAutoAuditWpsPixieEnabledImpl(enabled: Boolean) {
+    if (_wifiAutoAuditState.value.running) return
+    _wifiAutoAuditState.update {
+        it.copy(
+            wpsPixieEnabled = enabled && it.target?.wps == true,
+            error = null,
+        )
+    }
+}
+
+internal fun MainViewModel.setWifiAutoAuditWpsTimeoutSecondsImpl(seconds: Int) {
+    if (_wifiAutoAuditState.value.running) return
+    _wifiAutoAuditState.update {
+        it.copy(wpsTimeoutSeconds = seconds.coerceIn(30, 600))
+    }
+}
+
+internal fun MainViewModel.setWifiAutoAuditEvilTwinEnabledImpl(enabled: Boolean) {
+    if (_wifiAutoAuditState.value.running) return
+    _wifiAutoAuditState.update { it.copy(evilTwinEnabled = enabled, error = null) }
+}
+
+internal fun MainViewModel.setWifiAutoAuditEvilTwinTimeoutSecondsImpl(seconds: Int) {
+    if (_wifiAutoAuditState.value.running) return
+    _wifiAutoAuditState.update {
+        it.copy(evilTwinTimeoutSeconds = seconds.coerceIn(60, 3_600))
+    }
+}
+
+internal fun MainViewModel.setWifiAutoAuditEvilTwinStopAfterFirstCredentialImpl(enabled: Boolean) {
+    if (_wifiAutoAuditState.value.running) return
+    _wifiAutoAuditState.update { it.copy(evilTwinStopAfterFirstCredential = enabled) }
+}
+
+internal fun MainViewModel.setWifiAutoAuditDeauthAssistEnabledImpl(enabled: Boolean) {
+    if (_wifiAutoAuditState.value.running) return
+    _wifiAutoAuditState.update { it.copy(deauthAssistEnabled = enabled) }
+}
+
+internal fun MainViewModel.setWifiAutoAuditDeauthCountImpl(count: Int) {
+    if (_wifiAutoAuditState.value.running) return
+    _wifiAutoAuditState.update { it.copy(deauthCount = count.coerceIn(1, 20)) }
+}
+
 internal fun MainViewModel.startWifiAutoAuditImpl() {
     val state = _wifiAutoAuditState.value
     if (state.running) return
@@ -109,9 +175,24 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
         }
         return
     }
-    if (_scanning.value || _sniffing.value || _crackerRunning.value) {
+    if (_scanning.value || _sniffing.value || _crackerRunning.value || _portalRunning.value) {
         _wifiAutoAuditState.update {
-            it.copy(error = "Stop the active scan, capture, or cracker first.")
+            it.copy(error = "Stop the active scan, capture, portal, or cracker first.")
+        }
+        return
+    }
+    val wpsEnabled = state.wpsPixieEnabled && target.wps
+    if (state.wpsPixieEnabled && !target.wps) {
+        _wifiAutoAuditState.update {
+            it.copy(error = "WPS Pixie is enabled, but the selected target does not advertise WPS.")
+        }
+        return
+    }
+    if (state.evilTwinEnabled && _evilTwinHtmlUri.value == null) {
+        _wifiAutoAuditState.update {
+            it.copy(
+                error = "Select an Evil Twin portal template or HTML file before starting.",
+            )
         }
         return
     }
@@ -120,15 +201,16 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
     wifiAutoAuditSkipRequested = false
     val sessionId = System.currentTimeMillis().toString()
     val startedAt = System.currentTimeMillis()
-    val captureStage = WifiAutoAuditStageRecord(
-        stage = WifiAutoAuditStage.HANDSHAKE_CAPTURE,
-        status = WifiAutoAuditStageStatus.RUNNING,
-        startedAt = startedAt,
-    )
-    val crackerStage = WifiAutoAuditStageRecord(
-        stage = WifiAutoAuditStage.WPA_CRACKER,
-        status = WifiAutoAuditStageStatus.PENDING,
-    )
+    val initialStages = buildList {
+        if (wpsEnabled) {
+            add(WifiAutoAuditStageRecord(WifiAutoAuditStage.WPS_PIXIE))
+        }
+        add(WifiAutoAuditStageRecord(WifiAutoAuditStage.HANDSHAKE_CAPTURE))
+        add(WifiAutoAuditStageRecord(WifiAutoAuditStage.WPA_CRACKER))
+        if (state.evilTwinEnabled) {
+            add(WifiAutoAuditStageRecord(WifiAutoAuditStage.EVIL_TWIN))
+        }
+    }
     val sessionRecord = WifiAutoAuditSession(
         id = sessionId,
         ssid = target.ssid,
@@ -137,25 +219,39 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
         startedAt = startedAt,
         wordlistName = wordlist.name,
         wordlistUri = wordlist.uri,
-        stages = listOf(captureStage, crackerStage),
+        stages = initialStages,
         targetRssi = target.rssi,
         targetSecurity = target.security,
         targetWps = target.wps,
         targetVendor = target.vendor,
+        portalTemplateName = _evilTwinHtmlName.value.takeIf { state.evilTwinEnabled },
     )
     persistWifiAutoAuditSession(sessionRecord)
     _wifiAutoAuditState.update {
         it.copy(
             running = true,
             paused = false,
-            currentStage = WifiAutoAuditStage.HANDSHAKE_CAPTURE,
-            stageStatus = WifiAutoAuditStageStatus.RUNNING,
-            status = "Capturing handshake for ${target.ssid.ifBlank { target.bssid }}…",
+            stopping = false,
+            currentStage = null,
+            stageStatus = null,
+            stages = initialStages,
+            status = "Preparing WiFi Auto Audit…",
             error = null,
             elapsedMs = 0L,
             stageElapsedMs = 0L,
             captureName = null,
             captureUri = null,
+            evilTwinCredentialCount = 0,
+            crackerProgressKnown = false,
+            crackerProgressFraction = 0f,
+            crackerTested = 0L,
+            crackerCandidateCount = null,
+            crackerSpeed = 0.0,
+            crackerEtaSeconds = null,
+            crackerCurrentTargetIndex = 0,
+            crackerSelectedTargetCount = 0,
+            crackerCurrentTargetSsid = "",
+            latestSessionId = sessionId,
         )
     }
 
@@ -165,55 +261,198 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
         var captureName: String? = null
         var captureUri: String? = null
         var resultPassword: String? = null
-        var captureStartedAt: Long? = startedAt
-        var captureEndedAt: Long? = null
-        var crackerStartedAt: Long? = null
-        var crackerEndedAt: Long? = null
-        var captureStageStatus = WifiAutoAuditStageStatus.RUNNING
-        var crackerStageStatus = WifiAutoAuditStageStatus.PENDING
+        var resultPin: String? = null
+        var evilTwinCredentials = 0
+        var stages = initialStages
+        var skippedStageMessage: String? = null
+        var skippedByUserToEnd = false
 
-        fun currentStages(message: String?): List<WifiAutoAuditStageRecord> = listOf(
-            WifiAutoAuditStageRecord(
-                stage = WifiAutoAuditStage.HANDSHAKE_CAPTURE,
-                status = captureStageStatus,
-                startedAt = captureStartedAt,
-                endedAt = captureEndedAt,
-                message = message.takeIf { captureStageStatus != WifiAutoAuditStageStatus.SUCCEEDED },
-            ),
-            WifiAutoAuditStageRecord(
-                stage = WifiAutoAuditStage.WPA_CRACKER,
-                status = crackerStageStatus,
-                startedAt = crackerStartedAt,
-                endedAt = crackerEndedAt,
-                message = message.takeIf { crackerStageStatus != WifiAutoAuditStageStatus.PENDING },
-            ),
-        )
-        var stages = currentStages(null)
+        fun replaceStage(
+            stage: WifiAutoAuditStage,
+            status: WifiAutoAuditStageStatus,
+            message: String? = null,
+            startedAt: Long? = null,
+            endedAt: Long? = null,
+        ) {
+            val existing = stages.firstOrNull { it.stage == stage }
+            val record = WifiAutoAuditStageRecord(
+                stage = stage,
+                status = status,
+                startedAt = startedAt ?: existing?.startedAt,
+                endedAt = endedAt,
+                message = message,
+            )
+            stages = if (existing == null) {
+                stages + record
+            } else {
+                stages.map { if (it.stage == stage) record else it }
+            }
+        }
+
+        fun startStage(stage: WifiAutoAuditStage, message: String) {
+            val now = System.currentTimeMillis()
+            replaceStage(stage, WifiAutoAuditStageStatus.RUNNING, startedAt = now)
+            _wifiAutoAuditState.update {
+                it.copy(
+                    currentStage = stage,
+                    stageStatus = WifiAutoAuditStageStatus.RUNNING,
+                    stages = stages,
+                    status = message,
+                    paused = false,
+                    stageElapsedMs = 0L,
+                )
+            }
+        }
+
+        fun finishStage(
+            stage: WifiAutoAuditStage,
+            status: WifiAutoAuditStageStatus,
+            message: String?,
+        ) {
+            replaceStage(
+                stage = stage,
+                status = status,
+                message = message,
+                endedAt = System.currentTimeMillis(),
+            )
+            _wifiAutoAuditState.update {
+                it.copy(
+                    currentStage = null,
+                    stageStatus = status,
+                    stages = stages,
+                    paused = false,
+                )
+            }
+        }
+
+        fun updateStageProgress(message: String) {
+            _wifiAutoAuditState.update { it.copy(status = message) }
+        }
 
         try {
+            if (wpsEnabled && !wifiAutoAuditStopRequested) {
+                startStage(WifiAutoAuditStage.WPS_PIXIE, "Trying WPS Pixie for ${target.ssid.ifBlank { target.bssid }}…")
+                val wpsStartedAt = System.currentTimeMillis()
+                selectWpsTargetImpl(target)
+                startWpsPixieLiveAttemptImpl()
+                var sawRunning = false
+                var wpsSuccess = false
+                while (!wifiAutoAuditStopRequested && !wifiAutoAuditSkipRequested) {
+                    val current = _wpsPixieLive.value
+                    val now = System.currentTimeMillis()
+                    val message = current.message.ifBlank {
+                        current.stage.ifBlank { "WPS Pixie running…" }
+                    }
+                    _wifiAutoAuditState.update {
+                        it.copy(
+                            elapsedMs = now - startedAt,
+                            stageElapsedMs = now - wpsStartedAt,
+                            status = message,
+                        )
+                    }
+                    if (current.running) sawRunning = true
+                    if (current.psk != null) {
+                        resultPassword = current.psk
+                        resultPin = current.recoveredPin
+                        wpsSuccess = true
+                        break
+                    }
+                    if (sawRunning && !current.running) {
+                        finalMessage = current.error ?: current.message.ifBlank {
+                            "WPS Pixie did not recover a PSK."
+                        }
+                        break
+                    }
+                    if (!sawRunning && now - wpsStartedAt > 3_000L && !current.running) {
+                        finalMessage = current.error ?: "WPS Pixie did not start."
+                        break
+                    }
+                    if (now - wpsStartedAt >= state.wpsTimeoutSeconds * 1000L) {
+                        finalMessage = "WPS Pixie timed out."
+                        stopWpsPixieLiveAttemptImpl()
+                        break
+                    }
+                    delay(250)
+                }
+                if (wifiAutoAuditStopRequested) {
+                    stopWpsPixieLiveAttemptImpl()
+                    finishStage(
+                        WifiAutoAuditStage.WPS_PIXIE,
+                        WifiAutoAuditStageStatus.CANCELLED,
+                        "Audit stopped by user.",
+                    )
+                    finalStatus = WifiAutoAuditSessionStatus.STOPPED
+                    finalMessage = "Audit stopped by user."
+                    return@launch
+                }
+                if (wpsSuccess) {
+                    finishStage(
+                        WifiAutoAuditStage.WPS_PIXIE,
+                        WifiAutoAuditStageStatus.SUCCEEDED,
+                        "WPS PSK recovered.",
+                    )
+                    finalStatus = WifiAutoAuditSessionStatus.COMPLETED
+                    finalMessage = "WPS PSK recovered for ${target.ssid.ifBlank { target.bssid }}."
+                    return@launch
+                }
+                if (wifiAutoAuditSkipRequested) {
+                    stopWpsPixieLiveAttemptImpl()
+                    finishStage(
+                        WifiAutoAuditStage.WPS_PIXIE,
+                        WifiAutoAuditStageStatus.SKIPPED,
+                        "WPS Pixie skipped.",
+                    )
+                    wifiAutoAuditSkipRequested = false
+                    skippedStageMessage = "WPS Pixie skipped."
+                } else {
+                    finishStage(
+                        WifiAutoAuditStage.WPS_PIXIE,
+                        if (finalMessage?.contains("timed out", ignoreCase = true) == true) {
+                            WifiAutoAuditStageStatus.TIMED_OUT
+                        } else {
+                            WifiAutoAuditStageStatus.FAILED
+                        },
+                        finalMessage,
+                    )
+                    skippedStageMessage = finalMessage
+                }
+            }
+
+            if (wifiAutoAuditStopRequested) {
+                finalStatus = WifiAutoAuditSessionStatus.STOPPED
+                finalMessage = "Audit stopped by user."
+                return@launch
+            }
+
+            startStage(WifiAutoAuditStage.HANDSHAKE_CAPTURE, "Capturing handshake for ${target.ssid.ifBlank { target.bssid }}…")
+            val captureStarted = System.currentTimeMillis()
+            var handshakeComplete = false
             val request = SniffRequest(
                 fixedMode = true,
                 channel = target.channel,
                 intervalMs = 500,
-                deauthBeforeCapture = true,
+                deauthBeforeCapture = state.deauthAssistEnabled,
                 targetBssid = target.bssid,
                 targetSsid = target.ssid,
                 eapolOnly = true,
                 targetNetworkOnly = true,
-                deauthCount = 8,
-                deauthRetryDuringCapture = true,
-                deauthRetryIntervalMs = 5_000,
+                deauthCount = if (state.deauthAssistEnabled) state.deauthCount else 0,
+                deauthRetryDuringCapture = state.deauthAssistEnabled,
+                deauthRetryIntervalMs = state.deauthRetryIntervalMs,
             )
             startSniffImpl(request, overwriteExisting = true)
-            val captureStarted = System.currentTimeMillis()
-            captureStartedAt = captureStarted
-            var handshakeComplete = false
+            var handshakeFailure: String? = null
             while (!wifiAutoAuditStopRequested && !wifiAutoAuditSkipRequested) {
                 val now = System.currentTimeMillis()
                 _wifiAutoAuditState.update {
                     it.copy(
                         elapsedMs = now - startedAt,
                         stageElapsedMs = now - captureStarted,
+                        status = if (state.deauthAssistEnabled) {
+                            "Capturing handshake with deauth assist…"
+                        } else {
+                            "Capturing handshake passively…"
+                        },
                     )
                 }
                 if (_sniffHandshake.value.isComplete) {
@@ -222,154 +461,326 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                     break
                 }
                 if (!_sniffing.value && now - captureStarted > 3_000L) {
-                    finalMessage = "Handshake capture did not start."
+                    handshakeFailure = "Handshake capture did not start."
                     break
                 }
                 if (now - captureStarted >= state.captureTimeoutSeconds * 1000L) {
-                    finalMessage = "Handshake capture timed out."
+                    handshakeFailure = "Handshake capture timed out."
                     if (_sniffing.value) stopSniffImpl()
                     break
                 }
                 delay(250)
             }
-            if (wifiAutoAuditSkipRequested && !handshakeComplete) {
-                captureEndedAt = System.currentTimeMillis()
-                captureStageStatus = WifiAutoAuditStageStatus.SKIPPED
-                crackerStageStatus = WifiAutoAuditStageStatus.SKIPPED
-                finalMessage = "Handshake capture skipped."
-                finalStatus = WifiAutoAuditSessionStatus.STOPPED
-                stages = currentStages(finalMessage)
-                return@launch
-            }
             if (wifiAutoAuditStopRequested) {
                 if (_sniffing.value) stopSniffImpl()
-                captureEndedAt = System.currentTimeMillis()
-                captureStageStatus = WifiAutoAuditStageStatus.CANCELLED
-                crackerStageStatus = WifiAutoAuditStageStatus.CANCELLED
-                finalMessage = "Audit stopped by user."
-                finalStatus = WifiAutoAuditSessionStatus.STOPPED
-                stages = currentStages(finalMessage)
-                return@launch
-            }
-            if (!handshakeComplete) {
-                if (_sniffing.value) stopSniffImpl()
-                captureEndedAt = System.currentTimeMillis()
-                captureStageStatus = if (finalMessage?.contains("timed out") == true) {
-                    WifiAutoAuditStageStatus.TIMED_OUT
-                } else {
-                    WifiAutoAuditStageStatus.FAILED
-                }
-                crackerStageStatus = WifiAutoAuditStageStatus.SKIPPED
-                finalStatus = WifiAutoAuditSessionStatus.FAILED
-                stages = currentStages(finalMessage)
-                return@launch
-            }
-
-            captureEndedAt = System.currentTimeMillis()
-            // Let the capture writer flush and close before analysis.
-            var waitedForClose = 0L
-            while (pcapWriter != null && waitedForClose < 5_000L) {
-                delay(100)
-                waitedForClose += 100
-            }
-            val captureDocumentUri = _captureDocumentUri.value
-            if (captureDocumentUri == null) {
-                captureStageStatus = WifiAutoAuditStageStatus.FAILED
-                crackerStageStatus = WifiAutoAuditStageStatus.SKIPPED
-                finalStatus = WifiAutoAuditSessionStatus.FAILED
-                finalMessage = "Capture file was not created."
-                stages = currentStages(finalMessage)
-                return@launch
-            }
-            captureName = _capturePath.value
-            captureUri = captureDocumentUri.toString()
-            captureStageStatus = WifiAutoAuditStageStatus.SUCCEEDED
-            crackerStartedAt = System.currentTimeMillis()
-            crackerStageStatus = WifiAutoAuditStageStatus.RUNNING
-            _wifiAutoAuditState.update {
-                it.copy(
-                    currentStage = WifiAutoAuditStage.WPA_CRACKER,
-                    stageStatus = WifiAutoAuditStageStatus.RUNNING,
-                    status = "Handshake captured. Preparing WPA Cracker…",
-                    captureName = captureName,
-                    captureUri = captureUri,
-                    stageElapsedMs = 0L,
+                finishStage(
+                    WifiAutoAuditStage.HANDSHAKE_CAPTURE,
+                    WifiAutoAuditStageStatus.CANCELLED,
+                    "Audit stopped by user.",
                 )
-            }
-            stages = currentStages(null)
-
-            setCrackerCustomPcapImpl(captureDocumentUri, captureName)
-            setCrackerWordlistImpl(
-                Uri.parse(wordlist.uri),
-                wordlist.name,
-            )
-            var waitedForAnalysis = 0L
-            while (_crackerTargetsLoading.value && waitedForAnalysis < 15_000L) {
-                delay(100)
-                waitedForAnalysis += 100
-            }
-            if (_crackerTargets.value.isEmpty()) {
-                crackerEndedAt = System.currentTimeMillis()
-                crackerStageStatus = WifiAutoAuditStageStatus.FAILED
-                finalStatus = WifiAutoAuditSessionStatus.FAILED
-                finalMessage = "No crackable handshake was found in the capture."
-                stages = currentStages(finalMessage)
+                finalStatus = WifiAutoAuditSessionStatus.STOPPED
+                finalMessage = "Audit stopped by user."
                 return@launch
             }
-            startCrackerImpl()
-            while (_crackerRunning.value || _crackerPaused.value) {
-                val now = System.currentTimeMillis()
-                _wifiAutoAuditState.update {
-                    it.copy(
-                        paused = _crackerPaused.value,
-                        elapsedMs = now - startedAt,
-                        stageElapsedMs = now - (crackerStartedAt ?: now),
-                        status = _crackerStatus.value ?: it.status,
-                    )
-                }
-                if (wifiAutoAuditStopRequested || wifiAutoAuditSkipRequested) {
-                    stopCrackerImpl()
-                    break
-                }
-                delay(250)
-            }
-            resultPassword = _crackerResult.value
-            crackerEndedAt = System.currentTimeMillis()
-            if (wifiAutoAuditStopRequested) {
-                crackerStageStatus = WifiAutoAuditStageStatus.CANCELLED
-                finalStatus = WifiAutoAuditSessionStatus.STOPPED
-                finalMessage = "Audit stopped by user. Cracker checkpoint retained."
-            } else if (wifiAutoAuditSkipRequested) {
-                crackerStageStatus = WifiAutoAuditStageStatus.SKIPPED
-                finalStatus = WifiAutoAuditSessionStatus.STOPPED
-                finalMessage = "Cracking skipped. Cracker checkpoint retained."
-            } else if (resultPassword != null) {
-                crackerStageStatus = WifiAutoAuditStageStatus.SUCCEEDED
-                finalStatus = WifiAutoAuditSessionStatus.COMPLETED
-                finalMessage = "Password found for ${target.ssid.ifBlank { target.bssid }}."
+            if (wifiAutoAuditSkipRequested) {
+                if (_sniffing.value) stopSniffImpl()
+                finishStage(
+                    WifiAutoAuditStage.HANDSHAKE_CAPTURE,
+                    WifiAutoAuditStageStatus.SKIPPED,
+                    "Handshake capture skipped.",
+                )
+                wifiAutoAuditSkipRequested = false
+                skippedStageMessage = "Handshake capture skipped."
+                skippedByUserToEnd = true
+            } else if (!handshakeComplete) {
+                if (_sniffing.value) stopSniffImpl()
+                finishStage(
+                    WifiAutoAuditStage.HANDSHAKE_CAPTURE,
+                    if (handshakeFailure?.contains("timed out", ignoreCase = true) == true) {
+                        WifiAutoAuditStageStatus.TIMED_OUT
+                    } else {
+                        WifiAutoAuditStageStatus.FAILED
+                    },
+                    handshakeFailure,
+                )
+                skippedStageMessage = handshakeFailure
             } else {
-                crackerStageStatus = WifiAutoAuditStageStatus.FAILED
-                finalStatus = WifiAutoAuditSessionStatus.COMPLETED
-                finalMessage = "Wordlist exhausted without a match."
+                // Let the capture writer flush and close before analysis.
+                var waitedForClose = 0L
+                while (pcapWriter != null && waitedForClose < 5_000L) {
+                    delay(100)
+                    waitedForClose += 100
+                }
+                val captureDocumentUri = _captureDocumentUri.value
+                if (captureDocumentUri == null) {
+                    finishStage(
+                        WifiAutoAuditStage.HANDSHAKE_CAPTURE,
+                        WifiAutoAuditStageStatus.FAILED,
+                        "Capture file was not created.",
+                    )
+                    skippedStageMessage = "Capture file was not created."
+                } else {
+                    captureName = _capturePath.value
+                    captureUri = captureDocumentUri.toString()
+                    finishStage(
+                        WifiAutoAuditStage.HANDSHAKE_CAPTURE,
+                        WifiAutoAuditStageStatus.SUCCEEDED,
+                        "Handshake captured.",
+                    )
+                    _wifiAutoAuditState.update {
+                        it.copy(captureName = captureName, captureUri = captureUri)
+                    }
+                    startStage(WifiAutoAuditStage.WPA_CRACKER, "Preparing WPA Cracker…")
+                    setCrackerCustomPcapImpl(captureDocumentUri, captureName)
+                    setCrackerWordlistImpl(Uri.parse(wordlist.uri), wordlist.name)
+                    var waitedForAnalysis = 0L
+                    while (_crackerTargetsLoading.value && waitedForAnalysis < 15_000L) {
+                        delay(100)
+                        waitedForAnalysis += 100
+                    }
+                    if (_crackerTargets.value.isEmpty()) {
+                        finishStage(
+                            WifiAutoAuditStage.WPA_CRACKER,
+                            WifiAutoAuditStageStatus.FAILED,
+                            "No crackable handshake was found in the capture.",
+                        )
+                        skippedStageMessage = "No crackable handshake was found in the capture."
+                    } else {
+                        startCrackerImpl()
+                        while (_crackerRunning.value || _crackerPaused.value) {
+                            val now = System.currentTimeMillis()
+                            _wifiAutoAuditState.update {
+                                it.copy(
+                                    paused = _crackerPaused.value,
+                                    elapsedMs = now - startedAt,
+                                    stageElapsedMs = now - (stages.firstOrNull {
+                                        it.stage == WifiAutoAuditStage.WPA_CRACKER
+                                    }?.startedAt ?: now),
+                                    status = _crackerStatus.value ?: it.status,
+                                    crackerProgressKnown = _crackerProgressKnown.value,
+                                    crackerProgressFraction = _crackerProgressFraction.value,
+                                    crackerTested = _crackerTested.value,
+                                    crackerCandidateCount = _crackerWordlistCandidateCount.value,
+                                    crackerSpeed = _crackerSpeed.value,
+                                    crackerEtaSeconds = _crackerEtaSeconds.value,
+                                    crackerCurrentTargetIndex = _crackerCurrentTargetIndex.value,
+                                    crackerSelectedTargetCount = _crackerSelectedTargetCount.value,
+                                    crackerCurrentTargetSsid = _crackerCurrentTargetSsid.value,
+                                )
+                            }
+                            if (wifiAutoAuditStopRequested || wifiAutoAuditSkipRequested) {
+                                stopCrackerImpl()
+                                break
+                            }
+                            delay(250)
+                        }
+                        resultPassword = _crackerResult.value
+                        if (wifiAutoAuditStopRequested) {
+                            finishStage(
+                                WifiAutoAuditStage.WPA_CRACKER,
+                                WifiAutoAuditStageStatus.CANCELLED,
+                                "Audit stopped by user. Cracker checkpoint retained.",
+                            )
+                            finalStatus = WifiAutoAuditSessionStatus.STOPPED
+                            finalMessage = "Audit stopped by user. Cracker checkpoint retained."
+                            return@launch
+                        } else if (wifiAutoAuditSkipRequested) {
+                            finishStage(
+                                WifiAutoAuditStage.WPA_CRACKER,
+                                WifiAutoAuditStageStatus.SKIPPED,
+                                "Cracking skipped. Cracker checkpoint retained.",
+                            )
+                            wifiAutoAuditSkipRequested = false
+                            skippedStageMessage = "Cracking skipped. Cracker checkpoint retained."
+                            skippedByUserToEnd = true
+                        } else if (resultPassword != null) {
+                            finishStage(
+                                WifiAutoAuditStage.WPA_CRACKER,
+                                WifiAutoAuditStageStatus.SUCCEEDED,
+                                "Password recovered.",
+                            )
+                            finalStatus = WifiAutoAuditSessionStatus.COMPLETED
+                            finalMessage = "Password found for ${target.ssid.ifBlank { target.bssid }}."
+                            return@launch
+                        } else {
+                            finishStage(
+                                WifiAutoAuditStage.WPA_CRACKER,
+                                WifiAutoAuditStageStatus.FAILED,
+                                "Wordlist exhausted without a match.",
+                            )
+                            skippedStageMessage = "Wordlist exhausted without a match."
+                        }
+                    }
+                }
             }
-            stages = currentStages(finalMessage)
+
+            if (wifiAutoAuditStopRequested) {
+                finalStatus = WifiAutoAuditSessionStatus.STOPPED
+                finalMessage = "Audit stopped by user."
+                return@launch
+            }
+
+            if (state.evilTwinEnabled) {
+                startStage(
+                    WifiAutoAuditStage.EVIL_TWIN,
+                    "Starting Evil Twin fallback for ${target.ssid.ifBlank { target.bssid }}…",
+                )
+                val evilStartedAt = System.currentTimeMillis()
+                if (_evilTwinHtmlUri.value == null) {
+                    finishStage(
+                        WifiAutoAuditStage.EVIL_TWIN,
+                        WifiAutoAuditStageStatus.FAILED,
+                        "No Evil Twin portal template was selected.",
+                    )
+                    finalStatus = WifiAutoAuditSessionStatus.FAILED
+                    finalMessage = "Evil Twin fallback could not start: no portal template selected."
+                    return@launch
+                }
+                startEvilTwinImpl(target.ssid, target.channel, target.bssid)
+                var sawPortalRunning = false
+                var evilSucceeded = false
+                var evilTimedOut = false
+                while (!wifiAutoAuditStopRequested && !wifiAutoAuditSkipRequested) {
+                    val now = System.currentTimeMillis()
+                    val credentials = _evilTwinPasswords.value.size
+                    evilTwinCredentials = maxOf(evilTwinCredentials, credentials)
+                    if (_portalRunning.value) sawPortalRunning = true
+                    _wifiAutoAuditState.update {
+                        it.copy(
+                            elapsedMs = now - startedAt,
+                            stageElapsedMs = now - evilStartedAt,
+                            evilTwinCredentialCount = credentials,
+                            status = when {
+                                sawPortalRunning && credentials > 0 ->
+                                    "Evil Twin running · $credentials credential(s) captured."
+                                sawPortalRunning -> "Evil Twin running · waiting for portal credentials…"
+                                _portalStarting.value -> "Starting Evil Twin portal…"
+                                else -> "Evil Twin portal did not start."
+                            },
+                        )
+                    }
+                    if (sawPortalRunning && credentials > 0 && state.evilTwinStopAfterFirstCredential) {
+                        evilSucceeded = true
+                        break
+                    }
+                    if (sawPortalRunning && !_portalRunning.value && !_portalStarting.value) {
+                        break
+                    }
+                    if (!sawPortalRunning && now - evilStartedAt > 12_000L && !_portalStarting.value) {
+                        break
+                    }
+                    if (now - evilStartedAt >= state.evilTwinTimeoutSeconds * 1000L) {
+                        evilTimedOut = true
+                        break
+                    }
+                    delay(500)
+                }
+                if (wifiAutoAuditStopRequested) {
+                    stopPortalImpl()
+                    waitForPortalStop()
+                    finishStage(
+                        WifiAutoAuditStage.EVIL_TWIN,
+                        WifiAutoAuditStageStatus.CANCELLED,
+                        "Audit stopped by user.",
+                    )
+                    finalStatus = WifiAutoAuditSessionStatus.STOPPED
+                    finalMessage = "Audit stopped by user. Evil Twin portal stopped."
+                    return@launch
+                }
+                if (wifiAutoAuditSkipRequested) {
+                    stopPortalImpl()
+                    waitForPortalStop()
+                    finishStage(
+                        WifiAutoAuditStage.EVIL_TWIN,
+                        WifiAutoAuditStageStatus.SKIPPED,
+                        "Evil Twin fallback skipped.",
+                    )
+                    wifiAutoAuditSkipRequested = false
+                    finalStatus = WifiAutoAuditSessionStatus.STOPPED
+                    finalMessage = "Evil Twin fallback skipped."
+                    return@launch
+                }
+                if (evilSucceeded) {
+                    stopPortalImpl()
+                    waitForPortalStop()
+                    finishStage(
+                        WifiAutoAuditStage.EVIL_TWIN,
+                        WifiAutoAuditStageStatus.SUCCEEDED,
+                        "Captured $evilTwinCredentials portal credential(s).",
+                    )
+                    finalStatus = WifiAutoAuditSessionStatus.COMPLETED
+                    finalMessage = "Evil Twin captured $evilTwinCredentials credential(s)."
+                    return@launch
+                }
+                if (evilTimedOut && evilTwinCredentials > 0) {
+                    stopPortalImpl()
+                    waitForPortalStop()
+                    finishStage(
+                        WifiAutoAuditStage.EVIL_TWIN,
+                        WifiAutoAuditStageStatus.SUCCEEDED,
+                        "Evil Twin timed out after capturing $evilTwinCredentials credential(s).",
+                    )
+                    finalStatus = WifiAutoAuditSessionStatus.COMPLETED
+                    finalMessage = "Evil Twin captured $evilTwinCredentials credential(s)."
+                } else {
+                    stopPortalImpl()
+                    waitForPortalStop()
+                    finishStage(
+                        WifiAutoAuditStage.EVIL_TWIN,
+                        if (evilTimedOut) {
+                            WifiAutoAuditStageStatus.TIMED_OUT
+                        } else {
+                            WifiAutoAuditStageStatus.FAILED
+                        },
+                        "Evil Twin produced no credentials.",
+                    )
+                    finalStatus = WifiAutoAuditSessionStatus.FAILED
+                    finalMessage = "Evil Twin produced no credentials."
+                }
+                return@launch
+            }
+
+            finalStatus = if (skippedByUserToEnd) {
+                WifiAutoAuditSessionStatus.STOPPED
+            } else {
+                WifiAutoAuditSessionStatus.FAILED
+            }
+            finalMessage = skippedStageMessage ?: "Audit finished without a recoverable result."
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
-            val now = System.currentTimeMillis()
-            if (crackerStageStatus == WifiAutoAuditStageStatus.RUNNING) {
-                crackerEndedAt = now
-                crackerStageStatus = WifiAutoAuditStageStatus.FAILED
-            } else if (captureStageStatus == WifiAutoAuditStageStatus.RUNNING) {
-                captureEndedAt = now
-                captureStageStatus = WifiAutoAuditStageStatus.FAILED
-            }
             finalStatus = WifiAutoAuditSessionStatus.FAILED
             finalMessage = error.message ?: error.javaClass.simpleName
-            stages = currentStages(finalMessage)
             appendLog("WiFi Auto Audit failed: $finalMessage", LogLevel.ERROR)
         } finally {
             if (_sniffing.value) stopSniffImpl()
+            if (_wpsPixieLive.value.running) stopWpsPixieLiveAttemptImpl()
+            if (_portalRunning.value || _portalStarting.value) {
+                stopPortalImpl()
+                waitForPortalStop()
+            }
+            stages = stages.map { record ->
+                if (record.status == WifiAutoAuditStageStatus.PENDING) {
+                    record.copy(
+                        status = if (finalStatus == WifiAutoAuditSessionStatus.STOPPED) {
+                            WifiAutoAuditStageStatus.CANCELLED
+                        } else {
+                            WifiAutoAuditStageStatus.SKIPPED
+                        },
+                    )
+                } else if (record.status == WifiAutoAuditStageStatus.RUNNING) {
+                    record.copy(
+                        status = if (finalStatus == WifiAutoAuditSessionStatus.STOPPED) {
+                            WifiAutoAuditStageStatus.CANCELLED
+                        } else {
+                            WifiAutoAuditStageStatus.FAILED
+                        },
+                        endedAt = System.currentTimeMillis(),
+                    )
+                } else {
+                    record
+                }
+            }
             val endedAt = System.currentTimeMillis()
             val completed = sessionRecord.copy(
                 endedAt = endedAt,
@@ -378,6 +789,9 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                 captureName = captureName,
                 captureUri = captureUri,
                 resultPassword = resultPassword,
+                resultPin = resultPin,
+                evilTwinCredentials = evilTwinCredentials,
+                portalTemplateName = _evilTwinHtmlName.value.takeIf { state.evilTwinEnabled },
                 message = finalMessage,
                 stages = stages,
                 targetRssi = target.rssi,
@@ -388,14 +802,36 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
             persistWifiAutoAuditSession(completed)
             _wifiAutoAuditState.update {
                 it.copy(
-                    running = false,
+                    running = true,
                     paused = false,
+                    stopping = true,
                     currentStage = null,
                     stageStatus = null,
+                    stages = stages,
                     elapsedMs = endedAt - startedAt,
                     stageElapsedMs = 0L,
                     captureName = captureName,
                     captureUri = captureUri,
+                    evilTwinCredentialCount = evilTwinCredentials,
+                    status = "Cleaning up WiFi/Bluetooth modules…",
+                    error = null,
+                )
+            }
+            cleanupWifiAutoAuditModules()
+            _wifiAutoAuditState.update {
+                it.copy(
+                    running = false,
+                    paused = false,
+                    stopping = false,
+                    currentStage = null,
+                    stageStatus = null,
+                    stages = stages,
+                    elapsedMs = endedAt - startedAt,
+                    stageElapsedMs = 0L,
+                    captureName = captureName,
+                    captureUri = captureUri,
+                    evilTwinCredentialCount = evilTwinCredentials,
+                    latestSessionId = sessionId,
                     status = finalMessage ?: "Audit finished.",
                     error = if (finalStatus == WifiAutoAuditSessionStatus.FAILED) {
                         finalMessage
@@ -420,28 +856,41 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
 }
 
 internal fun MainViewModel.stopWifiAutoAuditImpl() {
-    if (!_wifiAutoAuditState.value.running) return
+    val current = _wifiAutoAuditState.value
+    if (!current.running || current.stopping) return
     wifiAutoAuditStopRequested = true
+    _wifiAutoAuditState.update {
+        it.copy(stopping = true, status = "Stopping audit and cleaning up modules…")
+    }
     if (_crackerRunning.value) stopCrackerImpl()
     if (_sniffing.value) stopSniffImpl()
-    _wifiAutoAuditState.update { it.copy(status = "Stopping audit…") }
+    if (_wpsPixieLive.value.running) stopWpsPixieLiveAttemptImpl()
+    if (_portalRunning.value || _portalStarting.value) stopPortalImpl()
 }
 
 internal fun MainViewModel.skipWifiAutoAuditStageImpl() {
-    if (!_wifiAutoAuditState.value.running) return
+    val current = _wifiAutoAuditState.value
+    if (!current.running || current.stopping) return
     wifiAutoAuditSkipRequested = true
     if (_crackerRunning.value) {
         stopCrackerImpl()
     } else if (_sniffing.value) {
         stopSniffImpl()
+    } else if (_wpsPixieLive.value.running) {
+        stopWpsPixieLiveAttemptImpl()
+    } else if (_portalRunning.value || _portalStarting.value) {
+        stopPortalImpl()
     }
     _wifiAutoAuditState.update { it.copy(status = "Skipping current stage…") }
 }
 
 internal fun MainViewModel.pauseWifiAutoAuditImpl() {
-    if (_wifiAutoAuditState.value.running && _crackerRunning.value) {
+    if (_wifiAutoAuditState.value.running &&
+        !_wifiAutoAuditState.value.stopping &&
+        _crackerRunning.value
+    ) {
         pauseCrackerImpl()
-        _wifiAutoAuditState.update { it.copy(paused = true) }
+        _wifiAutoAuditState.update { it.copy(paused = true, status = "Cracker paused.") }
     }
 }
 
@@ -450,6 +899,19 @@ internal fun MainViewModel.resumeWifiAutoAuditImpl() {
         resumeCrackerImpl()
         _wifiAutoAuditState.update { it.copy(paused = false) }
     }
+}
+
+internal fun MainViewModel.deleteWifiAutoAuditSessionImpl(sessionId: String) {
+    val current = _wifiAutoAuditState.value
+    if (current.running) return
+    val updated = current.sessions.filterNot { it.id == sessionId }
+    _wifiAutoAuditState.update {
+        it.copy(
+            sessions = updated,
+            latestSessionId = it.latestSessionId.takeUnless { id -> id == sessionId },
+        )
+    }
+    scope.launch(Dispatchers.IO) { wifiAutoAuditSessionStore.save(updated) }
 }
 
 internal fun MainViewModel.resumeWifiAutoAuditSessionImpl(sessionId: String) {
@@ -486,6 +948,7 @@ internal fun MainViewModel.resumeWifiAutoAuditSessionImpl(sessionId: String) {
             target = target,
             wordlist = wordlist,
             error = null,
+            latestSessionId = saved.id,
             status = "Resuming saved audit for ${saved.ssid.ifBlank { saved.bssid }}…",
         )
     }
@@ -510,9 +973,9 @@ private fun MainViewModel.resumeWifiAutoAuditCrackerFromSavedCapture(
         _wifiAutoAuditState.update { it.copy(error = "Connect to a device first.") }
         return
     }
-    if (_scanning.value || _sniffing.value || _crackerRunning.value) {
+    if (_scanning.value || _sniffing.value || _crackerRunning.value || _portalRunning.value) {
         _wifiAutoAuditState.update {
-            it.copy(error = "Stop the active scan, capture, or cracker first.")
+            it.copy(error = "Stop the active scan, capture, portal, or cracker first.")
         }
         return
     }
@@ -538,6 +1001,7 @@ private fun MainViewModel.resumeWifiAutoAuditCrackerFromSavedCapture(
         endedAt = null,
         message = null,
         resultPassword = null,
+        resultPin = saved.resultPin,
         wordlistUri = wordlist.uri,
         captureUri = captureUri,
         stages = listOf(captureRecord, crackerRecord),
@@ -551,14 +1015,17 @@ private fun MainViewModel.resumeWifiAutoAuditCrackerFromSavedCapture(
         it.copy(
             running = true,
             paused = false,
+            stopping = false,
             currentStage = WifiAutoAuditStage.WPA_CRACKER,
             stageStatus = WifiAutoAuditStageStatus.RUNNING,
+            stages = listOf(captureRecord, crackerRecord),
             status = "Resuming WPA Cracker from saved capture…",
             error = null,
             elapsedMs = 0L,
             stageElapsedMs = 0L,
             captureName = saved.captureName,
             captureUri = captureUri,
+            latestSessionId = saved.id,
         )
     }
 
@@ -566,13 +1033,11 @@ private fun MainViewModel.resumeWifiAutoAuditCrackerFromSavedCapture(
         var finalStatus = WifiAutoAuditSessionStatus.FAILED
         var finalMessage: String? = null
         var resultPassword: String? = null
+        var resultPin: String? = null
         var crackerStatus = WifiAutoAuditStageStatus.RUNNING
         var crackerEndedAt: Long? = null
         try {
-            setCrackerCustomPcapImpl(
-                Uri.parse(captureUri),
-                saved.captureName ?: "audit capture",
-            )
+            setCrackerCustomPcapImpl(Uri.parse(captureUri), saved.captureName ?: "audit capture")
             setCrackerWordlistImpl(Uri.parse(wordlist.uri), wordlist.name)
             var waitedForAnalysis = 0L
             while (_crackerTargetsLoading.value && waitedForAnalysis < 15_000L) {
@@ -595,6 +1060,15 @@ private fun MainViewModel.resumeWifiAutoAuditCrackerFromSavedCapture(
                         elapsedMs = now - resumedAt,
                         stageElapsedMs = now - resumedAt,
                         status = _crackerStatus.value ?: it.status,
+                        crackerProgressKnown = _crackerProgressKnown.value,
+                        crackerProgressFraction = _crackerProgressFraction.value,
+                        crackerTested = _crackerTested.value,
+                        crackerCandidateCount = _crackerWordlistCandidateCount.value,
+                        crackerSpeed = _crackerSpeed.value,
+                        crackerEtaSeconds = _crackerEtaSeconds.value,
+                        crackerCurrentTargetIndex = _crackerCurrentTargetIndex.value,
+                        crackerSelectedTargetCount = _crackerSelectedTargetCount.value,
+                        crackerCurrentTargetSsid = _crackerCurrentTargetSsid.value,
                     )
                 }
                 if (wifiAutoAuditStopRequested || wifiAutoAuditSkipRequested) {
@@ -604,6 +1078,7 @@ private fun MainViewModel.resumeWifiAutoAuditCrackerFromSavedCapture(
                 delay(250)
             }
             resultPassword = _crackerResult.value
+            resultPin = saved.resultPin
             crackerEndedAt = System.currentTimeMillis()
             if (wifiAutoAuditStopRequested) {
                 crackerStatus = WifiAutoAuditStageStatus.CANCELLED
@@ -636,6 +1111,7 @@ private fun MainViewModel.resumeWifiAutoAuditCrackerFromSavedCapture(
                 endedAt = endedAt,
                 status = finalStatus,
                 resultPassword = resultPassword,
+                resultPin = resultPin,
                 message = finalMessage,
                 stages = listOf(
                     captureRecord,
@@ -649,14 +1125,34 @@ private fun MainViewModel.resumeWifiAutoAuditCrackerFromSavedCapture(
             persistWifiAutoAuditSession(completed)
             _wifiAutoAuditState.update {
                 it.copy(
-                    running = false,
+                    running = true,
                     paused = false,
+                    stopping = true,
                     currentStage = null,
                     stageStatus = null,
+                    stages = completed.stages,
                     elapsedMs = endedAt - resumedAt,
                     stageElapsedMs = 0L,
                     captureName = saved.captureName,
                     captureUri = captureUri,
+                    status = "Cleaning up WiFi/Bluetooth modules…",
+                    error = null,
+                )
+            }
+            cleanupWifiAutoAuditModules()
+            _wifiAutoAuditState.update {
+                it.copy(
+                    running = false,
+                    paused = false,
+                    stopping = false,
+                    currentStage = null,
+                    stageStatus = null,
+                    stages = completed.stages,
+                    elapsedMs = endedAt - resumedAt,
+                    stageElapsedMs = 0L,
+                    captureName = saved.captureName,
+                    captureUri = captureUri,
+                    latestSessionId = saved.id,
                     status = finalMessage ?: "Resumed audit finished.",
                     error = if (finalStatus == WifiAutoAuditSessionStatus.FAILED) {
                         finalMessage
@@ -683,7 +1179,7 @@ private fun MainViewModel.resumeWifiAutoAuditCrackerFromSavedCapture(
 
 internal fun MainViewModel.clearWifiAutoAuditSessionsImpl() {
     if (_wifiAutoAuditState.value.running) return
-    _wifiAutoAuditState.update { it.copy(sessions = emptyList()) }
+    _wifiAutoAuditState.update { it.copy(sessions = emptyList(), latestSessionId = null) }
     scope.launch(Dispatchers.IO) { wifiAutoAuditSessionStore.save(emptyList()) }
 }
 
@@ -693,4 +1189,55 @@ private fun MainViewModel.persistWifiAutoAuditSession(session: WifiAutoAuditSess
         .sortedByDescending { it.startedAt }
     _wifiAutoAuditState.update { it.copy(sessions = updated) }
     scope.launch(Dispatchers.IO) { wifiAutoAuditSessionStore.save(updated) }
+}
+
+private suspend fun MainViewModel.waitForPortalStop() {
+    var waited = 0L
+    while ((_portalStopping.value || _portalRunning.value) && waited < 8_000L) {
+        delay(100)
+        waited += 100
+    }
+}
+
+private suspend fun MainViewModel.cleanupWifiAutoAuditModules() {
+    if (_wpsPixieLive.value.running) stopWpsPixieLiveAttemptImpl()
+    if (_sniffing.value) stopSniffImpl()
+    if (_crackerRunning.value) stopCrackerImpl()
+    if (_portalRunning.value || _portalStarting.value) {
+        stopPortalImpl()
+        waitForPortalStop()
+    }
+    stopActiveOperations()
+    updateForegroundService()
+
+    val activeSession = session
+    if (activeSession == null) {
+        appendLog("WiFi Auto Audit cleanup: no active device session.", level = LogLevel.INFO)
+        return
+    }
+    val response = runCatching {
+        activeSession.sendCommand("STOP_ALL", timeoutMs = 3_000)
+    }.getOrElse { error ->
+        appendLog(
+            "WiFi Auto Audit cleanup STOP_ALL failed: " +
+                (error.message ?: error.javaClass.simpleName),
+            level = LogLevel.ERROR,
+        )
+        null
+    }
+    if (response?.optBoolean("ok") == true) {
+        appendLog("WiFi Auto Audit cleanup: all WiFi/BLE modules stopped.")
+    } else if (response != null) {
+        appendLog(
+            "WiFi Auto Audit cleanup warning: firmware rejected STOP_ALL: " +
+                response.optString("msg").ifBlank { "unknown error" },
+            level = LogLevel.INFO,
+        )
+    } else {
+        appendLog(
+            "WiFi Auto Audit cleanup warning: device did not acknowledge STOP_ALL.",
+            level = LogLevel.INFO,
+        )
+    }
+    runCatching { activeSession.refreshStatus(timeoutMs = 3_000) }
 }
