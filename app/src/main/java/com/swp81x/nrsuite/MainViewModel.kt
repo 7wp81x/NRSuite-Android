@@ -1184,6 +1184,7 @@ class MainViewModel(internal val app: Application) {
 
     internal val _evilTwinResults = MutableStateFlow<List<EvilTwinResult>>(emptyList())
     val evilTwinResults: StateFlow<List<EvilTwinResult>> = _evilTwinResults.asStateFlow()
+    internal var wifiAutoAuditEvilTwinCaptureActive = false
 
     internal val credentialStore = CredentialStore(File(app.filesDir, "Credentials"))
     internal val wpsPinStore = WpsPinStore(File(app.filesDir, "Credentials"))
@@ -2258,6 +2259,11 @@ class MainViewModel(internal val app: Application) {
     fun selectWifiAutoAuditWordlist(wordlist: ManagedWordlist?) =
         this.selectWifiAutoAuditWordlistImpl(wordlist)
 
+    fun setWifiAutoAuditCustomWordlist(uri: Uri, name: String?) =
+        this.setWifiAutoAuditCustomWordlistImpl(uri, name)
+
+    fun clearWifiAutoAuditCustomWordlist() = this.clearWifiAutoAuditCustomWordlistImpl()
+
     fun setWifiAutoAuditCaptureTimeoutSeconds(seconds: Int) =
         this.setWifiAutoAuditCaptureTimeoutSecondsImpl(seconds)
 
@@ -2267,14 +2273,14 @@ class MainViewModel(internal val app: Application) {
     fun setWifiAutoAuditWpsTimeoutSeconds(seconds: Int) =
         this.setWifiAutoAuditWpsTimeoutSecondsImpl(seconds)
 
+    fun setWifiAutoAuditCrackerEnabled(enabled: Boolean) =
+        this.setWifiAutoAuditCrackerEnabledImpl(enabled)
+
     fun setWifiAutoAuditEvilTwinEnabled(enabled: Boolean) =
         this.setWifiAutoAuditEvilTwinEnabledImpl(enabled)
 
     fun setWifiAutoAuditEvilTwinTimeoutSeconds(seconds: Int) =
         this.setWifiAutoAuditEvilTwinTimeoutSecondsImpl(seconds)
-
-    fun setWifiAutoAuditEvilTwinStopAfterFirstCredential(enabled: Boolean) =
-        this.setWifiAutoAuditEvilTwinStopAfterFirstCredentialImpl(enabled)
 
     fun setWifiAutoAuditDeauthAssistEnabled(enabled: Boolean) =
         this.setWifiAutoAuditDeauthAssistEnabledImpl(enabled)
@@ -4062,6 +4068,16 @@ internal fun MainViewModel.handleCaptiveDataEventImpl(event: JSONObject) {
             _evilTwinPasswords.update {
                 (it + CapturedPassword(submittedPassword, capturedAt)).takeLast(50)
             }
+        }
+        if (wifiAutoAuditEvilTwinCaptureActive) {
+            // Auto Audit owns this Evil Twin run. Keep candidates only in the
+            // audit-local snapshot so the dedicated Evil Twin/Credential
+            // Manager surfaces do not gain a duplicate campaign session.
+            if (submittedPassword.isNotBlank()) {
+                this.verifyEvilTwinPasswordsImpl()
+            }
+            updateForegroundService()
+            return
         }
         synchronized(credentialLock) {
             activeCredentialSession = activeCredentialSession

@@ -10,6 +10,8 @@ import com.swp81x.nrsuite.core.log.LogLevel
 import com.swp81x.nrsuite.core.sniff.SniffRequest
 import com.swp81x.nrsuite.core.wifi.NetworkTarget
 import com.swp81x.nrsuite.core.wordlist.ManagedWordlist
+import com.swp81x.nrsuite.core.wordlist.isWordlistFileName
+import com.swp81x.nrsuite.core.wpa.EvilTwinResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
@@ -18,14 +20,13 @@ import kotlinx.coroutines.launch
 data class WifiAutoAuditUiState(
     val scanning: Boolean = false,
     val target: NetworkTarget? = null,
-    val wordlist: ManagedWordlist? = null,
     val running: Boolean = false,
     val paused: Boolean = false,
     val stopping: Boolean = false,
     val currentStage: WifiAutoAuditStage? = null,
     val stageStatus: WifiAutoAuditStageStatus? = null,
     val stages: List<WifiAutoAuditStageRecord> = emptyList(),
-    val status: String = "Scan for a target and choose a wordlist.",
+    val status: String = "Scan for a target and enable an attack plan.",
     val error: String? = null,
     val elapsedMs: Long = 0L,
     val stageElapsedMs: Long = 0L,
@@ -34,9 +35,12 @@ data class WifiAutoAuditUiState(
     val captureUri: String? = null,
     val wpsPixieEnabled: Boolean = false,
     val wpsTimeoutSeconds: Int = 90,
+    val crackerEnabled: Boolean = true,
+    val wordlist: ManagedWordlist? = null,
+    val customWordlistUri: String? = null,
+    val customWordlistName: String? = null,
     val evilTwinEnabled: Boolean = false,
     val evilTwinTimeoutSeconds: Int = 300,
-    val evilTwinStopAfterFirstCredential: Boolean = true,
     val evilTwinCredentialCount: Int = 0,
     val deauthAssistEnabled: Boolean = true,
     val deauthCount: Int = 8,
@@ -52,7 +56,13 @@ data class WifiAutoAuditUiState(
     val crackerCurrentTargetSsid: String = "",
     val latestSessionId: String? = null,
     val sessions: List<WifiAutoAuditSession> = emptyList(),
-)
+) {
+    val effectiveWordlistUri: String?
+        get() = customWordlistUri ?: wordlist?.uri
+
+    val effectiveWordlistName: String
+        get() = customWordlistName ?: wordlist?.name.orEmpty()
+}
 
 internal fun MainViewModel.loadWifiAutoAuditSessionsImpl() {
     scope.launch(Dispatchers.IO) {
@@ -93,12 +103,52 @@ internal fun MainViewModel.selectWifiAutoAuditWordlistImpl(wordlist: ManagedWord
     _wifiAutoAuditState.update {
         it.copy(
             wordlist = wordlist,
+            customWordlistUri = null,
+            customWordlistName = null,
             error = null,
             status = if (wordlist == null) {
                 it.status
             } else {
                 "Wordlist selected: ${wordlist.name}"
             },
+        )
+    }
+}
+
+internal fun MainViewModel.setWifiAutoAuditCustomWordlistImpl(uri: Uri, name: String?) {
+    if (_wifiAutoAuditState.value.running) return
+    val cleanName = selectDocumentDisplayName(
+        suppliedName = name,
+        queriedName = queryDocumentDisplayNameImpl(uri),
+        uriLastPathSegment = uri.lastPathSegment,
+        fallback = "wordlist.txt",
+    )
+    if (!isWordlistFileName(cleanName)) {
+        _wifiAutoAuditState.update {
+            it.copy(
+                error = "Unsupported wordlist file. Choose TXT, LST, DICT, WORDLIST, WL, GZ, or ZIP.",
+            )
+        }
+        return
+    }
+    _wifiAutoAuditState.update {
+        it.copy(
+            wordlist = null,
+            customWordlistUri = uri.toString(),
+            customWordlistName = cleanName,
+            error = null,
+            status = "Custom wordlist selected: $cleanName",
+        )
+    }
+}
+
+internal fun MainViewModel.clearWifiAutoAuditCustomWordlistImpl() {
+    if (_wifiAutoAuditState.value.running) return
+    _wifiAutoAuditState.update {
+        it.copy(
+            customWordlistUri = null,
+            customWordlistName = null,
+            status = "Custom wordlist cleared.",
         )
     }
 }
@@ -139,9 +189,9 @@ internal fun MainViewModel.setWifiAutoAuditEvilTwinTimeoutSecondsImpl(seconds: I
     }
 }
 
-internal fun MainViewModel.setWifiAutoAuditEvilTwinStopAfterFirstCredentialImpl(enabled: Boolean) {
+internal fun MainViewModel.setWifiAutoAuditCrackerEnabledImpl(enabled: Boolean) {
     if (_wifiAutoAuditState.value.running) return
-    _wifiAutoAuditState.update { it.copy(evilTwinStopAfterFirstCredential = enabled) }
+    _wifiAutoAuditState.update { it.copy(crackerEnabled = enabled, error = null) }
 }
 
 internal fun MainViewModel.setWifiAutoAuditDeauthAssistEnabledImpl(enabled: Boolean) {
@@ -161,8 +211,16 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
         _wifiAutoAuditState.update { it.copy(error = "Select a target first.") }
         return
     }
-    val wordlist = state.wordlist ?: run {
-        _wifiAutoAuditState.update { it.copy(error = "Choose a wordlist first.") }
+    if (!state.wpsPixieEnabled && !state.evilTwinEnabled && !state.crackerEnabled) {
+        _wifiAutoAuditState.update {
+            it.copy(error = "Enable at least one attack plan: WPS Pixie, Evil Twin, or WPA/WPA2 cracker.")
+        }
+        return
+    }
+    val wordlistUri = state.effectiveWordlistUri
+    val wordlistName = state.effectiveWordlistName
+    if (state.crackerEnabled && wordlistUri.isNullOrBlank()) {
+        _wifiAutoAuditState.update { it.copy(error = "Choose a cracking wordlist first.") }
         return
     }
     if (session == null) {
@@ -205,8 +263,10 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
         if (wpsEnabled) {
             add(WifiAutoAuditStageRecord(WifiAutoAuditStage.WPS_PIXIE))
         }
-        add(WifiAutoAuditStageRecord(WifiAutoAuditStage.HANDSHAKE_CAPTURE))
-        add(WifiAutoAuditStageRecord(WifiAutoAuditStage.WPA_CRACKER))
+        if (state.crackerEnabled) {
+            add(WifiAutoAuditStageRecord(WifiAutoAuditStage.HANDSHAKE_CAPTURE))
+            add(WifiAutoAuditStageRecord(WifiAutoAuditStage.WPA_CRACKER))
+        }
         if (state.evilTwinEnabled) {
             add(WifiAutoAuditStageRecord(WifiAutoAuditStage.EVIL_TWIN))
         }
@@ -217,8 +277,8 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
         bssid = target.bssid,
         channel = target.channel,
         startedAt = startedAt,
-        wordlistName = wordlist.name,
-        wordlistUri = wordlist.uri,
+        wordlistName = wordlistName,
+        wordlistUri = wordlistUri,
         stages = initialStages,
         targetRssi = target.rssi,
         targetSecurity = target.security,
@@ -424,6 +484,7 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                 return@launch
             }
 
+            if (state.crackerEnabled) {
             startStage(WifiAutoAuditStage.HANDSHAKE_CAPTURE, "Capturing handshake for ${target.ssid.ifBlank { target.bssid }}…")
             val captureStarted = System.currentTimeMillis()
             var handshakeComplete = false
@@ -532,7 +593,10 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                     }
                     startStage(WifiAutoAuditStage.WPA_CRACKER, "Preparing WPA Cracker…")
                     setCrackerCustomPcapImpl(captureDocumentUri, captureName)
-                    setCrackerWordlistImpl(Uri.parse(wordlist.uri), wordlist.name)
+                    setCrackerWordlistImpl(
+                        Uri.parse(wordlistUri.orEmpty()),
+                        wordlistName,
+                    )
                     var waitedForAnalysis = 0L
                     while (_crackerTargetsLoading.value && waitedForAnalysis < 15_000L) {
                         delay(100)
@@ -613,6 +677,7 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                     }
                 }
             }
+            }
 
             if (wifiAutoAuditStopRequested) {
                 finalStatus = WifiAutoAuditSessionStatus.STOPPED
@@ -626,116 +691,150 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                     "Starting Evil Twin fallback for ${target.ssid.ifBlank { target.bssid }}…",
                 )
                 val evilStartedAt = System.currentTimeMillis()
-                if (_evilTwinHtmlUri.value == null) {
-                    finishStage(
-                        WifiAutoAuditStage.EVIL_TWIN,
-                        WifiAutoAuditStageStatus.FAILED,
-                        "No Evil Twin portal template was selected.",
-                    )
-                    finalStatus = WifiAutoAuditSessionStatus.FAILED
-                    finalMessage = "Evil Twin fallback could not start: no portal template selected."
-                    return@launch
-                }
-                startEvilTwinImpl(target.ssid, target.channel, target.bssid)
-                var sawPortalRunning = false
-                var evilSucceeded = false
-                var evilTimedOut = false
-                while (!wifiAutoAuditStopRequested && !wifiAutoAuditSkipRequested) {
-                    val now = System.currentTimeMillis()
-                    val credentials = _evilTwinPasswords.value.size
-                    evilTwinCredentials = maxOf(evilTwinCredentials, credentials)
-                    if (_portalRunning.value) sawPortalRunning = true
-                    _wifiAutoAuditState.update {
-                        it.copy(
-                            elapsedMs = now - startedAt,
-                            stageElapsedMs = now - evilStartedAt,
-                            evilTwinCredentialCount = credentials,
-                            status = when {
-                                sawPortalRunning && credentials > 0 ->
-                                    "Evil Twin running · $credentials credential(s) captured."
-                                sawPortalRunning -> "Evil Twin running · waiting for portal credentials…"
-                                _portalStarting.value -> "Starting Evil Twin portal…"
-                                else -> "Evil Twin portal did not start."
-                            },
+                val passwordsBeforeAudit = _evilTwinPasswords.value
+                val resultsBeforeAudit = _evilTwinResults.value
+                val passwordBaseline = passwordsBeforeAudit.size
+                wifiAutoAuditEvilTwinCaptureActive = true
+                try {
+                    if (_evilTwinHtmlUri.value == null) {
+                        finishStage(
+                            WifiAutoAuditStage.EVIL_TWIN,
+                            WifiAutoAuditStageStatus.FAILED,
+                            "No Evil Twin portal template was selected.",
                         )
+                        finalStatus = WifiAutoAuditSessionStatus.FAILED
+                        finalMessage = "Evil Twin fallback could not start: no portal template selected."
+                        return@launch
                     }
-                    if (sawPortalRunning && credentials > 0 && state.evilTwinStopAfterFirstCredential) {
-                        evilSucceeded = true
-                        break
+                    startEvilTwinImpl(target.ssid, target.channel, target.bssid)
+                    var sawPortalRunning = false
+                    var evilSucceeded = false
+                    var evilTimedOut = false
+                    var validatedCredentials = 0
+                    var lastVerifiedPasswordCount = passwordBaseline
+                    var lastVerifiedHandshakeComplete = false
+                    while (!wifiAutoAuditStopRequested && !wifiAutoAuditSkipRequested) {
+                        val now = System.currentTimeMillis()
+                        val capturedCandidates = (_evilTwinPasswords.value.size - passwordBaseline)
+                            .coerceAtLeast(0)
+                        evilTwinCredentials = maxOf(evilTwinCredentials, capturedCandidates)
+                        if (capturedCandidates > 0) {
+                            val handshakeComplete = _portalWpaHandshake.value.isComplete
+                            val passwordCount = _evilTwinPasswords.value.size
+                            if (passwordCount != lastVerifiedPasswordCount ||
+                                handshakeComplete != lastVerifiedHandshakeComplete
+                            ) {
+                                verifyEvilTwinPasswordsImpl(forceReevaluate = true)
+                                lastVerifiedPasswordCount = passwordCount
+                                lastVerifiedHandshakeComplete = handshakeComplete
+                            }
+                            val newPasswordValues = _evilTwinPasswords.value
+                                .drop(passwordBaseline)
+                                .map { it.value }
+                                .toSet()
+                            validatedCredentials = _evilTwinResults.value.count { result ->
+                                result.password in newPasswordValues &&
+                                    result.status == EvilTwinResult.Status.CORRECT
+                            }
+                        }
+                        if (_portalRunning.value) sawPortalRunning = true
+                        _wifiAutoAuditState.update {
+                            it.copy(
+                                elapsedMs = now - startedAt,
+                                stageElapsedMs = now - evilStartedAt,
+                                evilTwinCredentialCount = capturedCandidates,
+                                status = when {
+                                    validatedCredentials > 0 ->
+                                        "Evil Twin validated $validatedCredentials credential(s)."
+                                    sawPortalRunning && capturedCandidates > 0 ->
+                                        "Evil Twin running · $capturedCandidates candidate(s); validating…"
+                                    sawPortalRunning -> "Evil Twin running · waiting for portal credentials…"
+                                    _portalStarting.value -> "Starting Evil Twin portal…"
+                                    else -> "Evil Twin portal did not start."
+                                },
+                            )
+                        }
+                        if (validatedCredentials > 0) {
+                            evilSucceeded = true
+                            break
+                        }
+                        if (sawPortalRunning && !_portalRunning.value && !_portalStarting.value) {
+                            break
+                        }
+                        if (!sawPortalRunning && now - evilStartedAt > 12_000L && !_portalStarting.value) {
+                            break
+                        }
+                        if (now - evilStartedAt >= state.evilTwinTimeoutSeconds * 1000L) {
+                            evilTimedOut = true
+                            break
+                        }
+                        delay(500)
                     }
-                    if (sawPortalRunning && !_portalRunning.value && !_portalStarting.value) {
-                        break
+                    if (wifiAutoAuditStopRequested) {
+                        stopPortalImpl()
+                        waitForPortalStop()
+                        finishStage(
+                            WifiAutoAuditStage.EVIL_TWIN,
+                            WifiAutoAuditStageStatus.CANCELLED,
+                            "Audit stopped by user.",
+                        )
+                        finalStatus = WifiAutoAuditSessionStatus.STOPPED
+                        finalMessage = "Audit stopped by user. Evil Twin portal stopped."
+                        return@launch
                     }
-                    if (!sawPortalRunning && now - evilStartedAt > 12_000L && !_portalStarting.value) {
-                        break
+                    if (wifiAutoAuditSkipRequested) {
+                        stopPortalImpl()
+                        waitForPortalStop()
+                        finishStage(
+                            WifiAutoAuditStage.EVIL_TWIN,
+                            WifiAutoAuditStageStatus.SKIPPED,
+                            "Evil Twin fallback skipped.",
+                        )
+                        wifiAutoAuditSkipRequested = false
+                        finalStatus = WifiAutoAuditSessionStatus.STOPPED
+                        finalMessage = "Evil Twin fallback skipped."
+                        return@launch
                     }
-                    if (now - evilStartedAt >= state.evilTwinTimeoutSeconds * 1000L) {
-                        evilTimedOut = true
-                        break
+                    if (evilSucceeded) {
+                        stopPortalImpl()
+                        waitForPortalStop()
+                        finishStage(
+                            WifiAutoAuditStage.EVIL_TWIN,
+                            WifiAutoAuditStageStatus.SUCCEEDED,
+                            "Validated $validatedCredentials credential(s).",
+                        )
+                        finalStatus = WifiAutoAuditSessionStatus.COMPLETED
+                        finalMessage = "Evil Twin validated $validatedCredentials credential(s)."
+                    } else if (evilTwinCredentials > 0) {
+                        stopPortalImpl()
+                        waitForPortalStop()
+                        finishStage(
+                            WifiAutoAuditStage.EVIL_TWIN,
+                            WifiAutoAuditStageStatus.TIMED_OUT,
+                            "Captured $evilTwinCredentials candidate(s), but none validated in time.",
+                        )
+                        finalStatus = WifiAutoAuditSessionStatus.FAILED
+                        finalMessage = "Evil Twin captured $evilTwinCredentials candidate(s), " +
+                            "but none validated within ${state.evilTwinTimeoutSeconds / 60} min."
+                    } else {
+                        stopPortalImpl()
+                        waitForPortalStop()
+                        finishStage(
+                            WifiAutoAuditStage.EVIL_TWIN,
+                            if (evilTimedOut) {
+                                WifiAutoAuditStageStatus.TIMED_OUT
+                            } else {
+                                WifiAutoAuditStageStatus.FAILED
+                            },
+                            "Evil Twin produced no credentials.",
+                        )
+                        finalStatus = WifiAutoAuditSessionStatus.FAILED
+                        finalMessage = "Evil Twin produced no credentials."
                     }
-                    delay(500)
-                }
-                if (wifiAutoAuditStopRequested) {
-                    stopPortalImpl()
-                    waitForPortalStop()
-                    finishStage(
-                        WifiAutoAuditStage.EVIL_TWIN,
-                        WifiAutoAuditStageStatus.CANCELLED,
-                        "Audit stopped by user.",
-                    )
-                    finalStatus = WifiAutoAuditSessionStatus.STOPPED
-                    finalMessage = "Audit stopped by user. Evil Twin portal stopped."
-                    return@launch
-                }
-                if (wifiAutoAuditSkipRequested) {
-                    stopPortalImpl()
-                    waitForPortalStop()
-                    finishStage(
-                        WifiAutoAuditStage.EVIL_TWIN,
-                        WifiAutoAuditStageStatus.SKIPPED,
-                        "Evil Twin fallback skipped.",
-                    )
-                    wifiAutoAuditSkipRequested = false
-                    finalStatus = WifiAutoAuditSessionStatus.STOPPED
-                    finalMessage = "Evil Twin fallback skipped."
-                    return@launch
-                }
-                if (evilSucceeded) {
-                    stopPortalImpl()
-                    waitForPortalStop()
-                    finishStage(
-                        WifiAutoAuditStage.EVIL_TWIN,
-                        WifiAutoAuditStageStatus.SUCCEEDED,
-                        "Captured $evilTwinCredentials portal credential(s).",
-                    )
-                    finalStatus = WifiAutoAuditSessionStatus.COMPLETED
-                    finalMessage = "Evil Twin captured $evilTwinCredentials credential(s)."
-                    return@launch
-                }
-                if (evilTimedOut && evilTwinCredentials > 0) {
-                    stopPortalImpl()
-                    waitForPortalStop()
-                    finishStage(
-                        WifiAutoAuditStage.EVIL_TWIN,
-                        WifiAutoAuditStageStatus.SUCCEEDED,
-                        "Evil Twin timed out after capturing $evilTwinCredentials credential(s).",
-                    )
-                    finalStatus = WifiAutoAuditSessionStatus.COMPLETED
-                    finalMessage = "Evil Twin captured $evilTwinCredentials credential(s)."
-                } else {
-                    stopPortalImpl()
-                    waitForPortalStop()
-                    finishStage(
-                        WifiAutoAuditStage.EVIL_TWIN,
-                        if (evilTimedOut) {
-                            WifiAutoAuditStageStatus.TIMED_OUT
-                        } else {
-                            WifiAutoAuditStageStatus.FAILED
-                        },
-                        "Evil Twin produced no credentials.",
-                    )
-                    finalStatus = WifiAutoAuditSessionStatus.FAILED
-                    finalMessage = "Evil Twin produced no credentials."
+                } finally {
+                    wifiAutoAuditEvilTwinCaptureActive = false
+                    _evilTwinPasswords.value = passwordsBeforeAudit
+                    _evilTwinResults.value = resultsBeforeAudit
                 }
                 return@launch
             }
@@ -785,7 +884,7 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
             val completed = sessionRecord.copy(
                 endedAt = endedAt,
                 status = finalStatus,
-                wordlistUri = wordlist.uri,
+                wordlistUri = wordlistUri,
                 captureName = captureName,
                 captureUri = captureUri,
                 resultPassword = resultPassword,
@@ -921,16 +1020,20 @@ internal fun MainViewModel.resumeWifiAutoAuditSessionImpl(sessionId: String) {
         _wifiAutoAuditState.update { it.copy(error = "Saved audit session was not found.") }
         return
     }
-    val wordlist = _wordlistLibraryState.value.wordlists.firstOrNull { candidate ->
+    val managedWordlist = _wordlistLibraryState.value.wordlists.firstOrNull { candidate ->
         val uriMatches = saved.wordlistUri?.isNotBlank() == true &&
             saved.wordlistUri == candidate.uri
         uriMatches || (saved.wordlistName.isNotBlank() && candidate.name == saved.wordlistName)
-    } ?: run {
+    }
+    val resumeWordlistUri = managedWordlist?.uri ?: saved.wordlistUri
+    val resumeWordlistName = managedWordlist?.name ?: saved.wordlistName
+    val savedNeedsCracker = saved.stages.any {
+        it.stage == WifiAutoAuditStage.HANDSHAKE_CAPTURE ||
+            it.stage == WifiAutoAuditStage.WPA_CRACKER
+    }
+    if (savedNeedsCracker && resumeWordlistUri.isNullOrBlank()) {
         _wifiAutoAuditState.update {
-            it.copy(
-                error = "The saved wordlist '${saved.wordlistName}' is no longer available. " +
-                    "Refresh the wordlist library or select another wordlist.",
-            )
+            it.copy(error = "The saved wordlist is no longer available. Select another wordlist.")
         }
         return
     }
@@ -946,7 +1049,15 @@ internal fun MainViewModel.resumeWifiAutoAuditSessionImpl(sessionId: String) {
     _wifiAutoAuditState.update {
         it.copy(
             target = target,
-            wordlist = wordlist,
+            wordlist = managedWordlist,
+            customWordlistUri = if (managedWordlist == null) saved.wordlistUri else null,
+            customWordlistName = if (managedWordlist == null) saved.wordlistName else null,
+            wpsPixieEnabled = saved.stages.any { it.stage == WifiAutoAuditStage.WPS_PIXIE },
+            crackerEnabled = saved.stages.any {
+                it.stage == WifiAutoAuditStage.HANDSHAKE_CAPTURE ||
+                    it.stage == WifiAutoAuditStage.WPA_CRACKER
+            },
+            evilTwinEnabled = saved.stages.any { it.stage == WifiAutoAuditStage.EVIL_TWIN },
             error = null,
             latestSessionId = saved.id,
             status = "Resuming saved audit for ${saved.ssid.ifBlank { saved.bssid }}…",
@@ -956,8 +1067,14 @@ internal fun MainViewModel.resumeWifiAutoAuditSessionImpl(sessionId: String) {
         it.stage == WifiAutoAuditStage.HANDSHAKE_CAPTURE
     }?.status == WifiAutoAuditStageStatus.SUCCEEDED
     val captureUri = saved.captureUri
-    if (captureSucceeded && !captureUri.isNullOrBlank()) {
-        resumeWifiAutoAuditCrackerFromSavedCapture(saved, target, wordlist, captureUri)
+    if (captureSucceeded && !captureUri.isNullOrBlank() && !resumeWordlistUri.isNullOrBlank()) {
+        resumeWifiAutoAuditCrackerFromSavedCapture(
+            saved = saved,
+            target = target,
+            wordlistUri = resumeWordlistUri,
+            wordlistName = resumeWordlistName,
+            captureUri = captureUri,
+        )
     } else {
         startWifiAutoAuditImpl()
     }
@@ -966,7 +1083,8 @@ internal fun MainViewModel.resumeWifiAutoAuditSessionImpl(sessionId: String) {
 private fun MainViewModel.resumeWifiAutoAuditCrackerFromSavedCapture(
     saved: WifiAutoAuditSession,
     target: NetworkTarget,
-    wordlist: ManagedWordlist,
+    wordlistUri: String,
+    wordlistName: String,
     captureUri: String,
 ) {
     if (session == null) {
@@ -1002,9 +1120,9 @@ private fun MainViewModel.resumeWifiAutoAuditCrackerFromSavedCapture(
         message = null,
         resultPassword = null,
         resultPin = saved.resultPin,
-        wordlistUri = wordlist.uri,
-        captureUri = captureUri,
+        wordlistUri = wordlistUri,
         stages = listOf(captureRecord, crackerRecord),
+        captureUri = captureUri,
         targetRssi = target.rssi,
         targetSecurity = target.security,
         targetWps = target.wps,
@@ -1025,6 +1143,16 @@ private fun MainViewModel.resumeWifiAutoAuditCrackerFromSavedCapture(
             stageElapsedMs = 0L,
             captureName = saved.captureName,
             captureUri = captureUri,
+            wordlist = _wordlistLibraryState.value.wordlists.firstOrNull {
+                it.uri == wordlistUri
+            },
+            customWordlistUri = wordlistUri.takeIf {
+                _wordlistLibraryState.value.wordlists.none { wordlist -> wordlist.uri == it }
+            },
+            customWordlistName = wordlistName.takeIf {
+                _wordlistLibraryState.value.wordlists.none { wordlist -> wordlist.uri == wordlistUri }
+            },
+            crackerEnabled = true,
             latestSessionId = saved.id,
         )
     }
@@ -1038,7 +1166,7 @@ private fun MainViewModel.resumeWifiAutoAuditCrackerFromSavedCapture(
         var crackerEndedAt: Long? = null
         try {
             setCrackerCustomPcapImpl(Uri.parse(captureUri), saved.captureName ?: "audit capture")
-            setCrackerWordlistImpl(Uri.parse(wordlist.uri), wordlist.name)
+            setCrackerWordlistImpl(Uri.parse(wordlistUri), wordlistName)
             var waitedForAnalysis = 0L
             while (_crackerTargetsLoading.value && waitedForAnalysis < 15_000L) {
                 delay(100)

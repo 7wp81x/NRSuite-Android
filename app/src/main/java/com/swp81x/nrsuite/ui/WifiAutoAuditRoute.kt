@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.swp81x.nrsuite.MainViewModel
+import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.toNetworkTargetOrNull
 import org.json.JSONObject
 
@@ -21,6 +22,7 @@ internal fun WifiAutoAuditRoute(
 ) {
     val context = LocalContext.current
     val state by viewModel.wifiAutoAuditState.collectAsState()
+    val connectionState by viewModel.connectionState.collectAsState()
     val wordlistLibrary by viewModel.wordlistLibraryState.collectAsState()
     val htmlTemplates by viewModel.htmlTemplates.collectAsState()
     val evilTwinHtmlName by viewModel.evilTwinHtmlName.collectAsState()
@@ -45,8 +47,22 @@ internal fun WifiAutoAuditRoute(
             viewModel.setEvilTwinHtmlFile(uri, null)
         }
     }
+    val wordlistPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            viewModel.setWifiAutoAuditCustomWordlist(uri, null)
+        }
+    }
     WifiAutoAuditScreen(
         state = state,
+        connected = connectionState is ConnectionState.Connected,
         networks = targets,
         managedWordlists = wordlistLibrary.wordlists,
         htmlTemplates = htmlTemplates,
@@ -62,10 +78,9 @@ internal fun WifiAutoAuditRoute(
         onCaptureTimeoutChange = viewModel::setWifiAutoAuditCaptureTimeoutSeconds,
         onWpsPixieEnabledChange = viewModel::setWifiAutoAuditWpsPixieEnabled,
         onWpsTimeoutChange = viewModel::setWifiAutoAuditWpsTimeoutSeconds,
+        onCrackerEnabledChange = viewModel::setWifiAutoAuditCrackerEnabled,
         onEvilTwinEnabledChange = viewModel::setWifiAutoAuditEvilTwinEnabled,
         onEvilTwinTimeoutChange = viewModel::setWifiAutoAuditEvilTwinTimeoutSeconds,
-        onEvilTwinStopAfterFirstCredentialChange =
-            viewModel::setWifiAutoAuditEvilTwinStopAfterFirstCredential,
         onDeauthAssistEnabledChange = viewModel::setWifiAutoAuditDeauthAssistEnabled,
         onDeauthCountChange = viewModel::setWifiAutoAuditDeauthCount,
         onRefreshWordlists = viewModel::refreshManagedWordlists,
@@ -74,6 +89,19 @@ internal fun WifiAutoAuditRoute(
         onChooseEvilTwinHtml = {
             htmlPicker.launch(arrayOf("text/html", "text/plain", "application/octet-stream"))
         },
+        onChooseCustomWordlist = {
+            wordlistPicker.launch(
+                arrayOf(
+                    "text/plain",
+                    "application/gzip",
+                    "application/x-gzip",
+                    "application/zip",
+                    "application/octet-stream",
+                    "*/*",
+                ),
+            )
+        },
+        onClearCustomWordlist = viewModel::clearWifiAutoAuditCustomWordlist,
         onStart = viewModel::startWifiAutoAudit,
         onPause = viewModel::pauseWifiAutoAudit,
         onResume = viewModel::resumeWifiAutoAudit,

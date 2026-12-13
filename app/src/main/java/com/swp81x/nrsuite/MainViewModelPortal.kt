@@ -668,6 +668,13 @@ internal fun MainViewModel.verifyEvilTwinPasswordsImpl(forceReevaluate: Boolean 
     )
 
     val correct = correctResults.firstOrNull() ?: return
+    if (wifiAutoAuditEvilTwinCaptureActive) {
+        // The Auto Audit orchestrator owns this Evil Twin session. Do not
+        // create a Credential Manager session or auto-stop from the shared
+        // Evil Twin verifier; the campaign runner handles both.
+        appendLog("WiFi Auto Audit validated an Evil Twin credential candidate.")
+        return
+    }
     val shouldStop = synchronized(credentialLock) {
         if (evilTwinAutoStopIssued) {
             false
