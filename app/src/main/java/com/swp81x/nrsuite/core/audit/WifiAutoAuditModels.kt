@@ -33,6 +33,13 @@ data class WifiAutoAuditStageRecord(
     val message: String? = null,
 )
 
+data class WifiAutoAuditPasswordCandidate(
+    val password: String,
+    val validated: Boolean = false,
+    val status: String? = null,
+    val capturedAt: String? = null,
+)
+
 data class WifiAutoAuditSession(
     val id: String,
     val ssid: String,
@@ -47,7 +54,9 @@ data class WifiAutoAuditSession(
     val captureUri: String? = null,
     val resultPassword: String? = null,
     val resultPin: String? = null,
+    val resultSource: String? = null,
     val evilTwinCredentials: Int = 0,
+    val evilTwinCandidates: List<WifiAutoAuditPasswordCandidate> = emptyList(),
     val portalTemplateName: String? = null,
     val stages: List<WifiAutoAuditStageRecord> = emptyList(),
     val message: String? = null,

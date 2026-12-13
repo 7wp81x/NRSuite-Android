@@ -2,7 +2,7 @@ package com.swp81x.nrsuite.ui
 
 import android.content.Context
 import android.content.Intent
-import androidx.compose.foundation.BorderStroke
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,7 +40,6 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -191,7 +190,7 @@ internal fun WifiAutoAuditScreen(
         }
     }
     LaunchedEffect(state.running) {
-        setupExpanded = !state.running
+        if (state.running) setupExpanded = false
     }
     LaunchedEffect(state.currentStage, state.running, state.stopping, autoFollowStage) {
         if (state.running && !state.stopping && autoFollowStage) {
@@ -208,8 +207,6 @@ internal fun WifiAutoAuditScreen(
         state.sessions.firstOrNull { it.id == id }
     }
     val anyAttackPlan = state.wpsPixieEnabled || state.crackerEnabled || state.evilTwinEnabled
-    val canStart = connected && state.target != null && !state.scanning && anyAttackPlan &&
-        (!state.crackerEnabled || state.effectiveWordlistUri != null)
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(
@@ -335,11 +332,25 @@ internal fun WifiAutoAuditScreen(
                     if (state.stopping) return@ModuleActionFab
                     if (state.running) {
                         confirmStop = true
-                    } else if (canStart) {
+                        return@ModuleActionFab
+                    }
+                    val missing = when {
+                        state.scanning -> "Wait for the WiFi scan to finish."
+                        state.target == null -> "Select a target first."
+                        !anyAttackPlan -> "Enable at least one attack plan."
+                        state.crackerEnabled && state.effectiveWordlistUri == null ->
+                            "Wordlist is required."
+                        state.evilTwinEnabled && evilTwinHtmlName == null ->
+                            "Evil Twin portal template is required."
+                        else -> null
+                    }
+                    if (missing != null) {
+                        Toast.makeText(context, missing, Toast.LENGTH_SHORT).show()
+                    } else {
                         confirmStart = true
                     }
                 },
-                enabled = !state.stopping && (state.running || canStart),
+                enabled = !state.stopping,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(20.dp),
@@ -816,11 +827,6 @@ private fun WordlistSelector(
                 OutlinedButton(
                     onClick = { menuExpanded = true },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
                 ) {
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
                         Text(
@@ -839,7 +845,6 @@ private fun WordlistSelector(
                     Icon(
                         imageVector = Icons.Default.ExpandMore,
                         contentDescription = "Open managed wordlist list",
-                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -878,11 +883,6 @@ private fun WordlistSelector(
             }
             OutlinedButton(
                 onClick = onChooseCustom,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.primary,
-                ),
             ) {
                 Text("Choose wordlist")
             }
@@ -1362,54 +1362,61 @@ private fun AuditResultCard(
         colors = CardDefaults.cardColors(containerColor = NrSurface),
         shape = RoundedCornerShape(12.dp),
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "Audit result",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "Audit result",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Completed ${formatAutoAuditTimestamp(session.endedAt ?: session.startedAt)}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                        ),
+                        color = NrOnSurfaceVariant,
+                    )
+                }
                 NetworkStatusBadge(text = session.statusLabel(), color = session.statusColor())
             }
-            Text(
-                text = session.ssid.ifBlank { session.bssid },
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
+
+            DetailRow("Target", session.ssid.ifBlank { "(hidden)" })
+            DetailRow("BSSID", session.bssid, monospace = true)
+            DetailRow("Channel", session.channel.toString(), monospace = true)
+            DetailRow(
+                label = "Duration",
+                value = formatAutoAuditDuration(
+                    (session.endedAt ?: session.startedAt) - session.startedAt,
+                ),
+                monospace = true,
             )
-            Text(
-                text = "${session.bssid} · ch ${session.channel} · " +
-                    formatAutoAuditDuration((session.endedAt ?: session.startedAt) - session.startedAt),
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                color = NrOnSurfaceVariant,
-            )
+            session.resultSource?.let { source -> DetailRow("Result source", source) }
             session.message?.let {
                 Text(
                     text = it,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (session.status == WifiAutoAuditSessionStatus.FAILED) StatusRed else NrOnSurfaceVariant,
+                    color = if (session.status == WifiAutoAuditSessionStatus.FAILED) {
+                        StatusRed
+                    } else {
+                        NrOnSurfaceVariant
+                    },
                 )
             }
-            session.resultPassword?.let {
-                CopyableValueRow(label = "Recovered password", value = it)
+
+            if (session.resultPassword != null && session.resultSource != "Evil Twin") {
+                CopyableValueRow(label = "Password", value = session.resultPassword)
             }
-            session.resultPin?.let {
-                CopyableValueRow(label = "Recovered WPS PIN", value = it)
+            session.resultPin?.let { CopyableValueRow(label = "WPS PIN", value = it) }
+            EvilTwinCandidatesSection(session.evilTwinCandidates)
+
+            DetailSectionTitle("Artifacts")
+            session.captureName?.let { DetailRow("Capture file", it, monospace = true) }
+            session.wordlistName.takeIf { it.isNotBlank() }?.let {
+                DetailRow("Wordlist", it, monospace = true)
             }
-            if (session.evilTwinCredentials > 0) {
-                Text(
-                    text = "Evil Twin credentials: ${session.evilTwinCredentials}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = StatusGreen,
-                )
-            }
-            session.captureName?.let {
-                Text(
-                    text = "Capture: $it",
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = NrOnSurfaceVariant,
-                )
-            }
+            session.portalTemplateName?.let { DetailRow("Portal template", it, monospace = true) }
+
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(onClick = onExport) {
                     Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1425,6 +1432,95 @@ private fun AuditResultCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DetailSectionTitle(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Medium,
+        color = MaterialTheme.colorScheme.primary,
+    )
+}
+
+@Composable
+private fun DetailRow(
+    label: String,
+    value: String,
+    monospace: Boolean = false,
+) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = NrOnSurfaceVariant,
+            modifier = Modifier.width(110.dp),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
+            ),
+            color = NrOnSurface,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun EvilTwinCandidatesSection(
+    candidates: List<com.swp81x.nrsuite.core.audit.WifiAutoAuditPasswordCandidate>,
+) {
+    if (candidates.isEmpty()) return
+    DetailSectionTitle("Evil Twin password attempts")
+    candidates.forEach { candidate ->
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = candidate.password,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = NrOnSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                candidate.status?.takeIf { it.isNotBlank() }?.let { status ->
+                    Text(
+                        text = "Validation: ${status.replace('_', ' ')}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                }
+            }
+            NetworkStatusBadge(
+                text = if (candidate.validated) "Validated" else "Not validated",
+                color = if (candidate.validated) StatusGreen else StatusAmber,
+            )
+            CopyIconButton(
+                value = candidate.password,
+                contentDescription = "Copy Evil Twin password attempt",
+            )
+        }
+    }
+}
+
+@Composable
+private fun CopyIconButton(value: String, contentDescription: String) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    IconButton(
+        onClick = { clipboard.copyWithToast(context, value, "Password copied") },
+    ) {
+        Icon(
+            imageVector = Icons.Default.ContentCopy,
+            contentDescription = contentDescription,
+            tint = StatusGreen,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 
@@ -1567,51 +1663,55 @@ private fun AuditSessionCard(
             NrAnimatedVisibility(visible = expanded) {
                 Column(
                     modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = "Target: ${session.ssid.ifBlank { "(hidden)" }} · " +
-                            "${session.bssid} · ch ${session.channel} · ${session.targetSecurity}",
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = NrOnSurfaceVariant,
+                    DetailSectionTitle("Target")
+                    DetailRow("SSID", session.ssid.ifBlank { "(hidden)" })
+                    DetailRow("BSSID", session.bssid, monospace = true)
+                    DetailRow("Channel", session.channel.toString(), monospace = true)
+                    DetailRow("Security", session.targetSecurity, monospace = true)
+
+                    DetailSectionTitle("Outcome")
+                    DetailRow("Status", session.statusLabel())
+                    DetailRow(
+                        label = "Duration",
+                        value = formatAutoAuditDuration(
+                            (session.endedAt ?: session.startedAt) - session.startedAt,
+                        ),
+                        monospace = true,
                     )
-                    Text(
-                        text = "Wordlist: ${session.wordlistName.ifBlank { "—" }}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NrOnSurfaceVariant,
-                    )
-                    session.portalTemplateName?.let {
+                    session.resultSource?.let { DetailRow("Result source", it) }
+                    session.message?.let {
                         Text(
-                            text = "Evil Twin template: $it",
+                            text = it,
                             style = MaterialTheme.typography.bodySmall,
-                            color = NrOnSurfaceVariant,
+                            color = if (session.status == WifiAutoAuditSessionStatus.FAILED) {
+                                StatusRed
+                            } else {
+                                NrOnSurfaceVariant
+                            },
                         )
                     }
-                    session.captureName?.let {
-                        Text(
-                            text = "Capture: $it",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            color = NrOnSurfaceVariant,
-                        )
-                    }
-                    session.resultPassword?.let {
-                        CopyableValueRow(label = "Recovered password", value = it)
+                    if (session.resultPassword != null && session.resultSource != "Evil Twin") {
+                        CopyableValueRow(label = "Password", value = session.resultPassword)
                     }
                     session.resultPin?.let {
-                        CopyableValueRow(label = "Recovered WPS PIN", value = it)
+                        CopyableValueRow(label = "WPS PIN", value = it)
                     }
-                    if (session.evilTwinCredentials > 0) {
-                        Text(
-                            text = "Evil Twin credentials: ${session.evilTwinCredentials}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = StatusGreen,
-                        )
+                    EvilTwinCandidatesSection(session.evilTwinCandidates)
+
+                    DetailSectionTitle("Artifacts")
+                    session.wordlistName.takeIf { it.isNotBlank() }?.let {
+                        DetailRow("Wordlist", it, monospace = true)
                     }
-                    Text(
-                        text = "Timeline",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = NrOnSurfaceVariant,
-                    )
+                    session.portalTemplateName?.let {
+                        DetailRow("Portal template", it, monospace = true)
+                    }
+                    session.captureName?.let {
+                        DetailRow("Capture file", it, monospace = true)
+                    }
+
+                    DetailSectionTitle("Timeline")
                     session.stages.forEach { record ->
                         SessionTimelineRow(
                             stage = record.stage,
@@ -1621,13 +1721,7 @@ private fun AuditSessionCard(
                             message = record.message,
                         )
                     }
-                    session.message?.let {
-                        Text(
-                            text = it,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = NrOnSurfaceVariant,
-                        )
-                    }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedButton(onClick = onExport) {
                             Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))

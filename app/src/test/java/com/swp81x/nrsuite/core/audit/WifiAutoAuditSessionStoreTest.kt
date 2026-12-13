@@ -26,7 +26,20 @@ class WifiAutoAuditSessionStoreTest {
                 captureUri = "content://nrsuite/captures/HS_HomeNet.pcap",
                 resultPassword = "password123",
                 resultPin = "12345670",
+                resultSource = "WPA/WPA2 cracker",
                 evilTwinCredentials = 2,
+                evilTwinCandidates = listOf(
+                    WifiAutoAuditPasswordCandidate(
+                        password = "candidate-one",
+                        validated = false,
+                        status = "incorrect",
+                    ),
+                    WifiAutoAuditPasswordCandidate(
+                        password = "password123",
+                        validated = true,
+                        status = "correct",
+                    ),
+                ),
                 portalTemplateName = "portal.html",
                 targetRssi = -48,
                 targetSecurity = "WPA2",
@@ -68,7 +81,15 @@ class WifiAutoAuditSessionStoreTest {
             captureName = "audit.pcap",
             captureUri = "content://nrsuite/captures/audit.pcap",
             resultPin = "87654321",
+            resultSource = "Evil Twin",
             evilTwinCredentials = 1,
+            evilTwinCandidates = listOf(
+                WifiAutoAuditPasswordCandidate(
+                    password = "not-validated",
+                    validated = false,
+                    status = "incorrect",
+                ),
+            ),
             portalTemplateName = "lab-portal.html",
             stages = listOf(
                 WifiAutoAuditStageRecord(
@@ -93,7 +114,14 @@ class WifiAutoAuditSessionStoreTest {
         assertEquals("LabNet", report.getJSONObject("target").getString("ssid"))
         assertEquals("audit.pcap", report.getJSONObject("capture").getString("name"))
         assertEquals("87654321", report.getString("resultPin"))
+        assertEquals("Evil Twin", report.getString("resultSource"))
         assertEquals(1, report.getInt("evilTwinCredentials"))
+        assertEquals(
+            "not-validated",
+            report.getJSONArray("evilTwinCandidates")
+                .getJSONObject(0)
+                .getString("password"),
+        )
         assertEquals(20_000L, report.getJSONArray("stages").getJSONObject(0).getLong("durationMs"))
         assertTrue(report.toString().contains("Wordlist exhausted without a match."))
     }

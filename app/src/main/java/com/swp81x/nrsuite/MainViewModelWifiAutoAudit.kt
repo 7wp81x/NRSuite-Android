@@ -1,6 +1,7 @@
 package com.swp81x.nrsuite
 
 import android.net.Uri
+import com.swp81x.nrsuite.core.audit.WifiAutoAuditPasswordCandidate
 import com.swp81x.nrsuite.core.audit.WifiAutoAuditSession
 import com.swp81x.nrsuite.core.audit.WifiAutoAuditSessionStatus
 import com.swp81x.nrsuite.core.audit.WifiAutoAuditStage
@@ -347,7 +348,9 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
         var captureUri: String? = null
         var resultPassword: String? = null
         var resultPin: String? = null
+        var resultSource: String? = null
         var evilTwinCredentials = 0
+        var evilTwinCandidateResults = emptyList<WifiAutoAuditPasswordCandidate>()
         var stages = initialStages
         var skippedStageMessage: String? = null
         var skippedByUserToEnd = false
@@ -451,6 +454,7 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                     if (current.psk != null) {
                         resultPassword = current.psk
                         resultPin = current.recoveredPin
+                        resultSource = "WPS Pixie"
                         wpsSuccess = true
                         break
                     }
@@ -697,6 +701,7 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                             skippedStageMessage = "Cracking skipped. Cracker checkpoint retained."
                             skippedByUserToEnd = true
                         } else if (resultPassword != null) {
+                            resultSource = "WPA/WPA2 cracker"
                             finishStage(
                                 WifiAutoAuditStage.WPA_CRACKER,
                                 WifiAutoAuditStageStatus.SUCCEEDED,
@@ -750,6 +755,7 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                     var evilSucceeded = false
                     var evilTimedOut = false
                     var validatedCredentials = 0
+                    var candidateResults = emptyList<WifiAutoAuditPasswordCandidate>()
                     var lastVerifiedPasswordCount = passwordBaseline
                     var lastVerifiedHandshakeComplete = false
                     while (!wifiAutoAuditStopRequested && !wifiAutoAuditSkipRequested) {
@@ -767,15 +773,25 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                                 lastVerifiedPasswordCount = passwordCount
                                 lastVerifiedHandshakeComplete = handshakeComplete
                             }
-                            val newPasswordValues = _evilTwinPasswords.value
-                                .drop(passwordBaseline)
-                                .map { it.value }
-                                .toSet()
-                            validatedCredentials = _evilTwinResults.value.count { result ->
-                                result.password in newPasswordValues &&
-                                    result.status == EvilTwinResult.Status.CORRECT
+                            val newCaptured = _evilTwinPasswords.value.drop(passwordBaseline)
+                            val newPasswordValues = newCaptured.map { it.value }.toSet()
+                            candidateResults = newCaptured.map { captured ->
+                                val result = _evilTwinResults.value
+                                    .firstOrNull { it.password == captured.value }
+                                WifiAutoAuditPasswordCandidate(
+                                    password = captured.value,
+                                    validated = result?.status == EvilTwinResult.Status.CORRECT,
+                                    status = result?.status?.name?.lowercase(),
+                                    capturedAt = captured.capturedAt,
+                                )
+                            }
+                            validatedCredentials = candidateResults.count { it.validated }
+                            if (validatedCredentials > 0 && resultPassword == null) {
+                                resultPassword = candidateResults.firstOrNull { it.validated }?.password
+                                resultSource = "Evil Twin"
                             }
                         }
+                        evilTwinCandidateResults = candidateResults
                         if (_portalRunning.value) sawPortalRunning = true
                         _wifiAutoAuditState.update {
                             it.copy(
@@ -929,7 +945,9 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                 captureUri = captureUri,
                 resultPassword = resultPassword,
                 resultPin = resultPin,
+                resultSource = resultSource,
                 evilTwinCredentials = evilTwinCredentials,
+                evilTwinCandidates = evilTwinCandidateResults,
                 portalTemplateName = _evilTwinHtmlName.value.takeIf { state.evilTwinEnabled },
                 message = finalMessage,
                 stages = stages,
@@ -1205,6 +1223,7 @@ private fun MainViewModel.resumeWifiAutoAuditCrackerFromSavedCapture(
         var finalMessage: String? = null
         var resultPassword: String? = null
         var resultPin: String? = null
+        var resultSource: String? = null
         var crackerStatus = WifiAutoAuditStageStatus.RUNNING
         var crackerEndedAt: Long? = null
         var lastForegroundUpdateAt = 0L
@@ -1269,6 +1288,7 @@ private fun MainViewModel.resumeWifiAutoAuditCrackerFromSavedCapture(
                 finalStatus = WifiAutoAuditSessionStatus.STOPPED
                 finalMessage = "Resumed cracking skipped. Cracker checkpoint retained."
             } else if (resultPassword != null) {
+                resultSource = "WPA/WPA2 cracker"
                 crackerStatus = WifiAutoAuditStageStatus.SUCCEEDED
                 finalStatus = WifiAutoAuditSessionStatus.COMPLETED
                 finalMessage = "Password found for ${target.ssid.ifBlank { target.bssid }}."
@@ -1292,6 +1312,7 @@ private fun MainViewModel.resumeWifiAutoAuditCrackerFromSavedCapture(
                 status = finalStatus,
                 resultPassword = resultPassword,
                 resultPin = resultPin,
+                resultSource = resultSource,
                 message = finalMessage,
                 stages = listOf(
                     captureRecord,

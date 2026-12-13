@@ -43,7 +43,18 @@ class WifiAutoAuditSessionStore(private val file: File) {
         put("captureUri", captureUri ?: "")
         put("resultPassword", resultPassword ?: "")
         put("resultPin", resultPin ?: "")
+        put("resultSource", resultSource ?: "")
         put("evilTwinCredentials", evilTwinCredentials)
+        put("evilTwinCandidates", JSONArray().apply {
+            evilTwinCandidates.forEach { candidate ->
+                put(JSONObject().apply {
+                    put("password", candidate.password)
+                    put("validated", candidate.validated)
+                    put("status", candidate.status ?: "")
+                    put("capturedAt", candidate.capturedAt ?: "")
+                })
+            }
+        })
         put("portalTemplateName", portalTemplateName ?: "")
         put("message", message ?: "")
         put("targetRssi", targetRssi)
@@ -79,7 +90,26 @@ class WifiAutoAuditSessionStore(private val file: File) {
         captureUri = optString("captureUri").takeIf { it.isNotBlank() },
         resultPassword = optString("resultPassword").takeIf { it.isNotBlank() },
         resultPin = optString("resultPin").takeIf { it.isNotBlank() },
+        resultSource = optString("resultSource").takeIf { it.isNotBlank() },
         evilTwinCredentials = optInt("evilTwinCredentials", 0).coerceAtLeast(0),
+        evilTwinCandidates = runCatching {
+            val array = optJSONArray("evilTwinCandidates") ?: JSONArray()
+            buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val password = item.optString("password")
+                    if (password.isBlank()) continue
+                    add(
+                        WifiAutoAuditPasswordCandidate(
+                            password = password,
+                            validated = item.optBoolean("validated", false),
+                            status = item.optString("status").takeIf { it.isNotBlank() },
+                            capturedAt = item.optString("capturedAt").takeIf { it.isNotBlank() },
+                        ),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList()),
         portalTemplateName = optString("portalTemplateName").takeIf { it.isNotBlank() },
         message = optString("message").takeIf { it.isNotBlank() },
         targetRssi = optInt("targetRssi", -100),
