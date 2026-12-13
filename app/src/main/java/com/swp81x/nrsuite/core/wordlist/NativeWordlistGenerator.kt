@@ -47,19 +47,20 @@ internal object NativeWordlistGenerator {
                 bytesWritten = 0,
             )
         }
+        val normalized = options.normalized()
         val status = generateNative(
-            tokens = options.tokens.toTypedArray(),
-            minLength = options.minLength,
-            maxLength = options.maxLength,
-            caseVariants = options.caseVariants,
-            leetVariants = options.leetVariants,
-            suffixes = if (options.includeSuffixes) {
-                options.suffixes.toTypedArray()
+            tokens = normalized.tokens.toTypedArray(),
+            minLength = normalized.minLength,
+            maxLength = normalized.maxLength,
+            caseVariants = normalized.caseVariants,
+            leetVariants = normalized.leetVariants,
+            suffixes = if (normalized.includeSuffixes) {
+                normalized.suffixes.toTypedArray()
             } else {
                 emptyArray()
             },
-            alphaFirst = options.alphaFirst,
-            maxOutputBytes = options.maxOutputBytes,
+            alphaFirst = normalized.alphaFirst,
+            maxOutputBytes = normalized.maxOutputBytes,
             outputPath = outputPath,
         )
         return WordlistGeneratorResult(

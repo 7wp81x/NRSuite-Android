@@ -14,6 +14,11 @@ data class WordlistGeneratorOptions(
     val alphaFirst: Boolean = true,
     val maxOutputBytes: Long = DEFAULT_MAX_OUTPUT_BYTES,
 ) {
+    fun normalized(): WordlistGeneratorOptions = copy(
+        tokens = tokens.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+        suffixes = suffixes.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+    )
+
     fun validationError(): String? {
         if (tokens.isEmpty()) return "Add at least one token."
         if (tokens.size > MAX_TOKENS) return "Use at most $MAX_TOKENS tokens."
@@ -72,25 +77,56 @@ data class WordlistGeneratorEstimate(
     val exceedsLimit: Boolean,
 )
 
-/** Conservative upper bound used for pre-run warnings, not an exact output count. */
+/**
+ * Conservative raw-traversal estimate. It counts token/variant sequences before
+ * length and alpha-first filtering, and before output-level deduplication.
+ */
 fun estimateWordlistGeneration(options: WordlistGeneratorOptions): WordlistGeneratorEstimate {
-    if (options.tokens.isEmpty()) {
+    val normalized = options.normalized()
+    if (normalized.tokens.isEmpty()) {
         return WordlistGeneratorEstimate(0L, 0L, false)
     }
-    val permutations = factorial(options.tokens.size)
-    var variantProduct = 1L
-    for (token in options.tokens) {
-        variantProduct = safeMultiply(variantProduct, estimatedTokenVariants(token, options))
-        if (variantProduct >= Long.MAX_VALUE / 2L) break
+
+    val variantCounts = normalized.tokens.map { token ->
+        estimatedTokenVariants(token, normalized)
     }
-    val perPath = options.tokens.size.toLong() +
-        if (options.includeSuffixes) options.suffixes.size.toLong() else 0L
-    val upperBound = safeMultiply(safeMultiply(permutations, variantProduct), perPath)
-    val estimatedOutputBytes = safeMultiply(upperBound, options.maxLength.toLong() + 1L)
+    val elementary = LongArray(variantCounts.size + 1).also { it[0] = 1L }
+    for (variantCount in variantCounts) {
+        for (size in variantCounts.size downTo 1) {
+            elementary[size] = safeAdd(
+                elementary[size],
+                safeMultiply(variantCount, elementary[size - 1]),
+            )
+        }
+    }
+
+    // Base candidates include every ordered prefix of every length.
+    var baseCandidates = 0L
+    for (size in 1..variantCounts.size) {
+        baseCandidates = safeAdd(
+            baseCandidates,
+            safeMultiply(factorial(size), elementary[size]),
+        )
+    }
+
+    // Suffix variants are emitted only for complete token sequences.
+    val fullSequences = safeMultiply(
+        factorial(variantCounts.size),
+        elementary[variantCounts.size],
+    )
+    val suffixCount = if (normalized.includeSuffixes) normalized.suffixes.size.toLong() else 0L
+    val upperBound = safeAdd(
+        baseCandidates,
+        safeMultiply(fullSequences, suffixCount),
+    )
+    val estimatedOutputBytes = safeMultiply(
+        upperBound,
+        normalized.maxLength.toLong() + 1L,
+    )
     return WordlistGeneratorEstimate(
         upperBound = upperBound,
         estimatedOutputBytes = estimatedOutputBytes,
-        exceedsLimit = estimatedOutputBytes > options.maxOutputBytes,
+        exceedsLimit = estimatedOutputBytes > normalized.maxOutputBytes,
     )
 }
 
@@ -120,6 +156,12 @@ private fun factorial(value: Int): Long {
     var result = 1L
     for (i in 2..value) result = safeMultiply(result, i.toLong())
     return result
+}
+
+private fun safeAdd(left: Long, right: Long): Long {
+    if (left == Long.MAX_VALUE || right == Long.MAX_VALUE) return Long.MAX_VALUE
+    if (left > Long.MAX_VALUE - right) return Long.MAX_VALUE
+    return left + right
 }
 
 private fun safeMultiply(left: Long, right: Long): Long {

@@ -95,7 +95,8 @@ private fun MainViewModel.startWordlistGenerationInternal(
     destination: WordlistGenerationDestination,
 ) {
     if (_wordlistGeneratorRunning.value) return
-    val validationError = options.validationError()
+    val normalizedOptions = options.normalized()
+    val validationError = normalizedOptions.validationError()
     if (validationError != null) {
         _wordlistGeneratorState.value = _wordlistGeneratorState.value.copy(error = validationError)
         return
@@ -106,7 +107,7 @@ private fun MainViewModel.startWordlistGenerationInternal(
         )
         return
     }
-    val storageError = wordlistStoragePreflightError(options)
+    val storageError = wordlistStoragePreflightError(normalizedOptions)
     if (storageError != null) {
         _wordlistGeneratorState.value = _wordlistGeneratorState.value.copy(error = storageError)
         return
@@ -140,7 +141,7 @@ private fun MainViewModel.startWordlistGenerationInternal(
             }
         }
         try {
-            val result = NativeWordlistGenerator.generate(options, temp.absolutePath)
+            val result = NativeWordlistGenerator.generate(normalizedOptions, temp.absolutePath)
             poll.cancel()
             _wordlistGeneratorState.update {
                 it.copy(
@@ -274,10 +275,18 @@ private fun MainViewModel.wordlistStoragePreflightError(
     return null
 }
 
-private fun formatGeneratorBytes(bytes: Long): String = when {
-    bytes >= 1_048_576L -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1_048_576.0)
-    bytes >= 1_024L -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1_024.0)
-    else -> "$bytes B"
+private fun formatGeneratorBytes(bytes: Long): String {
+    val safe = bytes.coerceAtLeast(0L)
+    return when {
+        safe >= 1_048_576L -> "${formatGeneratorOneDecimal(safe / 1_048_576.0)} MB"
+        safe >= 1_024L -> "${formatGeneratorOneDecimal(safe / 1_024.0)} KB"
+        else -> "$safe B"
+    }
+}
+
+private fun formatGeneratorOneDecimal(value: Double): String {
+    val tenths = kotlin.math.round(value * 10.0).toLong()
+    return "${tenths / 10}.${kotlin.math.abs(tenths % 10)}"
 }
 
 private const val STORAGE_HEADROOM_BYTES = 64L * 1024L * 1024L

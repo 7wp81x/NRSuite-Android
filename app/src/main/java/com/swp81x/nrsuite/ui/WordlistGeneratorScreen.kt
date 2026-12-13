@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -65,7 +66,8 @@ import com.swp81x.nrsuite.ui.theme.NrSurface
 import com.swp81x.nrsuite.ui.theme.StatusAmber
 import com.swp81x.nrsuite.ui.theme.StatusGreen
 import com.swp81x.nrsuite.ui.theme.StatusRed
-import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToLong
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -84,6 +86,7 @@ internal fun WordlistGeneratorScreen(
     modifier: Modifier = Modifier,
 ) {
     val clipboard = LocalClipboardManager.current
+    val focusManager = LocalFocusManager.current
     val tokens = remember {
         mutableStateListOf<String>().apply { addAll(initialConfig.tokens) }
     }
@@ -136,13 +139,13 @@ internal fun WordlistGeneratorScreen(
         }
     }
 
-    fun addToken() {
-        val clean = tokenInput.trim()
-        if (clean.isEmpty()) return
-        if (tokens.none { it == clean }) {
+    fun addToken(value: String = tokenInput) {
+        val clean = value.trim()
+        if (clean.isNotEmpty() && tokens.none { it == clean }) {
             tokens.add(clean)
         }
-        tokenInput = ""
+        if (value == tokenInput) tokenInput = ""
+        focusManager.clearFocus()
     }
 
     fun resetConfiguration() {
@@ -160,10 +163,13 @@ internal fun WordlistGeneratorScreen(
     }
 
     val suffixes = remember(suffixesText) {
-        suffixesText.split(Regex("[,;\n]")).map { it.trim() }.filter { it.isNotEmpty() }
+        suffixesText.split(Regex("[,;\n]"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
     }
     val options = WordlistGeneratorOptions(
-        tokens = tokens.toList(),
+        tokens = tokens.toList().distinct(),
         minLength = minLengthText.toIntOrNull() ?: 0,
         maxLength = maxLengthText.toIntOrNull() ?: 0,
         caseVariants = caseVariants,
@@ -174,18 +180,14 @@ internal fun WordlistGeneratorScreen(
     )
     val validationError = options.validationError()
     val estimate = remember(options) { estimateWordlistGeneration(options) }
-    val estimateText = remember(estimate.upperBound, estimate.estimatedOutputBytes) {
+    val estimateText = remember(estimate.upperBound, estimate.exceedsLimit) {
         val candidates = if (estimate.upperBound == Long.MAX_VALUE) {
             "more than the output cap allows"
         } else {
-            "${String.format(Locale.US, "%,d", estimate.upperBound)} candidate(s)"
+            "${formatCount(estimate.upperBound)} combination(s)"
         }
-        val bytes = if (estimate.estimatedOutputBytes == Long.MAX_VALUE) {
-            "more than 500 MB"
-        } else {
-            formatBytes(estimate.estimatedOutputBytes)
-        }
-        "Upper bound: $candidates · estimated output: $bytes"
+        val suffix = if (estimate.exceedsLimit) " · may exceed 500 MB output cap" else ""
+        "Worst-case combinations: $candidates$suffix"
     }
     LaunchedEffect(
         tokens.toList(),
@@ -256,13 +258,21 @@ internal fun WordlistGeneratorScreen(
                     keyboardActions = KeyboardActions(onDone = { addToken() }),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Text(
-                    text = "Examples: password · 12345 · secret",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                    ),
-                    color = NrOnSurfaceVariant,
-                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf("password", "12345", "secret")
+                        .filterNot { it in tokens }
+                        .forEach { suggestion ->
+                            SuggestedTokenPill(
+                                token = suggestion,
+                                enabled = !state.running,
+                                onClick = { addToken(suggestion) },
+                            )
+                        }
+                }
                 if (tokens.isNotEmpty()) {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -638,6 +648,29 @@ internal fun WordlistGeneratorScreen(
 }
 
 @Composable
+private fun SuggestedTokenPill(
+    token: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Card(
+        onClick = onClick,
+        enabled = enabled,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        ),
+        shape = RoundedCornerShape(50),
+    ) {
+        Text(
+            text = token,
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+        )
+    }
+}
+
+@Composable
 private fun TokenPill(
     token: String,
     enabled: Boolean,
@@ -699,10 +732,29 @@ private fun GeneratorToggle(
     }
 }
 
-private fun formatBytes(bytes: Long): String = when {
-    bytes >= 1_048_576L -> String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
-    bytes >= 1_024L -> String.format(Locale.US, "%.1f KB", bytes / 1_024.0)
-    else -> "$bytes B"
+private fun formatBytes(bytes: Long): String {
+    val safe = bytes.coerceAtLeast(0L)
+    return when {
+        safe >= 1_048_576L -> "${formatOneDecimal(safe / 1_048_576.0)} MB"
+        safe >= 1_024L -> "${formatOneDecimal(safe / 1_024.0)} KB"
+        else -> "$safe B"
+    }
+}
+
+private fun formatOneDecimal(value: Double): String {
+    val tenths = (value * 10.0).roundToLong()
+    return "${tenths / 10}.${abs(tenths % 10)}"
+}
+
+private fun formatCount(value: Long): String {
+    val raw = value.coerceAtLeast(0L).toString()
+    if (raw.length <= 3) return raw
+    return buildString {
+        raw.forEachIndexed { index, character ->
+            if (index > 0 && (raw.length - index) % 3 == 0) append(',')
+            append(character)
+        }
+    }
 }
 
 private data class WordlistGenerateRequest(

@@ -23,13 +23,13 @@ class WordlistGeneratorPreferences(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun load(): SavedWordlistGeneratorConfig = SavedWordlistGeneratorConfig(
-        tokens = readStringList(KEY_TOKENS),
+        tokens = readStringList(KEY_TOKENS).distinct(),
         minLength = preferences.getInt(KEY_MIN_LENGTH, 8).coerceIn(1, 1024),
         maxLength = preferences.getInt(KEY_MAX_LENGTH, 20).coerceIn(1, 1024),
         caseVariants = preferences.getBoolean(KEY_CASE_VARIANTS, true),
         leetVariants = preferences.getBoolean(KEY_LEET_VARIANTS, false),
         includeSuffixes = preferences.getBoolean(KEY_INCLUDE_SUFFIXES, true),
-        suffixes = readStringList(KEY_SUFFIXES)
+        suffixes = readStringList(KEY_SUFFIXES).distinct()
             .ifEmpty { WordlistGeneratorOptions.DEFAULT_SUFFIXES },
         alphaFirst = preferences.getBoolean(KEY_ALPHA_FIRST, true),
         outputFormat = runCatching {

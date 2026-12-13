@@ -100,6 +100,23 @@ class WordlistGeneratorTest {
     }
 
     @Test
+    fun `duplicate tokens and suffixes are normalized before estimation`() {
+        val duplicated = WordlistGeneratorOptions(
+            tokens = listOf("family", "family", "dog", "family"),
+            suffixes = listOf("123", "123", "!"),
+            minLength = 1,
+            maxLength = 32,
+        )
+        val normalized = duplicated.normalized()
+        assertEquals(listOf("family", "dog"), normalized.tokens)
+        assertEquals(listOf("123", "!"), normalized.suffixes)
+        assertEquals(
+            estimateWordlistGeneration(normalized),
+            estimateWordlistGeneration(duplicated),
+        )
+    }
+
+    @Test
     fun `custom suffix count contributes to estimate`() {
         val oneSuffix = estimateWordlistGeneration(
             WordlistGeneratorOptions(
