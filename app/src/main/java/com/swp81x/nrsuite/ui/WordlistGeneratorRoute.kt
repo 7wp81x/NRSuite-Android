@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.swp81x.nrsuite.MainViewModel
+import com.swp81x.nrsuite.core.wordlist.SavedWordlistGeneratorConfig
 import com.swp81x.nrsuite.core.wordlist.WordlistGeneratorOptions
 import com.swp81x.nrsuite.core.wordlist.WordlistOutputFormat
 import com.swp81x.nrsuite.core.wordlist.normalizeWordlistOutputName
@@ -30,6 +31,9 @@ internal fun WordlistGeneratorRoute(
     var pendingFileName by remember { mutableStateOf("nrsuite-wordlist.txt") }
     var pendingFormat by remember {
         mutableStateOf(WordlistOutputFormat.PLAIN_TEXT)
+    }
+    val initialGeneratorConfig = remember {
+        viewModel.wordlistGeneratorPreferences.load()
     }
 
     fun startPendingGeneration(uri: Uri?) {
@@ -70,6 +74,8 @@ internal fun WordlistGeneratorRoute(
 
     WordlistGeneratorScreen(
         state = state,
+        initialConfig = initialGeneratorConfig,
+        onConfigChanged = viewModel.wordlistGeneratorPreferences::save,
         nativeAvailable = viewModel.wordlistGeneratorNativeAvailable,
         managedDestinationAvailable = exportDirectory != null,
         existingManagedWordlistNames = wordlistLibrary.wordlists.mapTo(mutableSetOf()) { it.name },

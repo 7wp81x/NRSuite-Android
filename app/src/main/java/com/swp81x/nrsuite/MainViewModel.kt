@@ -13,6 +13,7 @@ import android.provider.OpenableColumns
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.swp81x.nrsuite.core.settings.WifiToolPreferences
+import com.swp81x.nrsuite.core.wordlist.WordlistGeneratorPreferences
 import com.swp81x.nrsuite.core.terminal.SshTerminalManager
 import com.swp81x.nrsuite.core.terminal.TerminalConfig
 import com.swp81x.nrsuite.core.terminal.TerminalKeyInfo
@@ -263,6 +264,7 @@ class MainViewModel(internal val app: Application) {
         File(app.filesDir, "WifiAutoAudit/sessions.json"),
     )
     internal val wifiToolPreferences = WifiToolPreferences(app)
+    internal val wordlistGeneratorPreferences = WordlistGeneratorPreferences(app)
     internal val _wifiAutoAuditState = MutableStateFlow(WifiAutoAuditUiState())
     val wifiAutoAuditState: StateFlow<WifiAutoAuditUiState> =
         _wifiAutoAuditState.asStateFlow()

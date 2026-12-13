@@ -197,13 +197,10 @@ private fun MainViewModel.startWordlistGenerationInternal(
                             managedOutput = saved.managed,
                             outputFormat = outputFormat,
                             outputSizeBytes = artifact.length(),
-                            status = buildString {
-                                append("Generated ${result.generated} candidates")
-                                if (limitReached) append("; 500 MB output cap reached")
-                                append(". Saved as ${saved.name}")
-                                append(" (${outputFormat.label}, ")
-                                append(formatGeneratedWordlistSize(artifact.length()))
-                                append(").")
+                            status = if (limitReached) {
+                                "Generation completed at the 500 MB output cap."
+                            } else {
+                                "Generation completed."
                             },
                             completed = true,
                             limitReached = limitReached,

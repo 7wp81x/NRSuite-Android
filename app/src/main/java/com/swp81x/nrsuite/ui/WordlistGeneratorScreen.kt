@@ -1,7 +1,8 @@
 package com.swp81x.nrsuite.ui
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,7 +18,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.PlayArrow
@@ -36,6 +36,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.WordlistGeneratorUiState
+import com.swp81x.nrsuite.core.wordlist.SavedWordlistGeneratorConfig
 import com.swp81x.nrsuite.core.wordlist.WordlistGeneratorOptions
 import com.swp81x.nrsuite.core.wordlist.WordlistOutputFormat
 import com.swp81x.nrsuite.core.wordlist.estimateWordlistGeneration
@@ -65,9 +67,12 @@ import com.swp81x.nrsuite.ui.theme.StatusGreen
 import com.swp81x.nrsuite.ui.theme.StatusRed
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun WordlistGeneratorScreen(
     state: WordlistGeneratorUiState,
+    initialConfig: SavedWordlistGeneratorConfig,
+    onConfigChanged: (SavedWordlistGeneratorConfig) -> Unit,
     nativeAvailable: Boolean,
     managedDestinationAvailable: Boolean,
     existingManagedWordlistNames: Set<String> = emptySet(),
@@ -79,23 +84,32 @@ internal fun WordlistGeneratorScreen(
     modifier: Modifier = Modifier,
 ) {
     val clipboard = LocalClipboardManager.current
-    val tokens = remember { mutableStateListOf<String>() }
+    val tokens = remember {
+        mutableStateListOf<String>().apply { addAll(initialConfig.tokens) }
+    }
     var tokenInput by rememberSaveable { mutableStateOf("") }
-    var minLengthText by rememberSaveable { mutableStateOf("8") }
-    var maxLengthText by rememberSaveable { mutableStateOf("20") }
-    var outputFileName by rememberSaveable { mutableStateOf("nrsuite-wordlist.txt") }
+    var minLengthText by rememberSaveable {
+        mutableStateOf(initialConfig.minLength.toString())
+    }
+    var maxLengthText by rememberSaveable {
+        mutableStateOf(initialConfig.maxLength.toString())
+    }
+    var outputFileName by rememberSaveable {
+        mutableStateOf(initialConfig.outputName)
+    }
     var outputFormatName by rememberSaveable {
-        mutableStateOf(WordlistOutputFormat.PLAIN_TEXT.name)
+        mutableStateOf(initialConfig.outputFormat.name)
     }
-    var caseVariants by rememberSaveable { mutableStateOf(false) }
-    var leetVariants by rememberSaveable { mutableStateOf(false) }
-    var includeSuffixes by rememberSaveable { mutableStateOf(true) }
+    var caseVariants by rememberSaveable { mutableStateOf(initialConfig.caseVariants) }
+    var leetVariants by rememberSaveable { mutableStateOf(initialConfig.leetVariants) }
+    var includeSuffixes by rememberSaveable { mutableStateOf(initialConfig.includeSuffixes) }
     var suffixesText by rememberSaveable {
-        mutableStateOf(WordlistGeneratorOptions.DEFAULT_SUFFIXES.joinToString(", "))
+        mutableStateOf(initialConfig.suffixes.joinToString(", "))
     }
-    var alphaFirst by rememberSaveable { mutableStateOf(true) }
+    var alphaFirst by rememberSaveable { mutableStateOf(initialConfig.alphaFirst) }
     var pendingLargeOutput by remember { mutableStateOf<WordlistGenerateRequest?>(null) }
     var pendingOverwriteRequest by remember { mutableStateOf<WordlistGenerateRequest?>(null) }
+    var showResetConfirmation by rememberSaveable { mutableStateOf(false) }
     val outputFormat = runCatching {
         WordlistOutputFormat.valueOf(outputFormatName)
     }.getOrDefault(WordlistOutputFormat.PLAIN_TEXT)
@@ -131,6 +145,20 @@ internal fun WordlistGeneratorScreen(
         tokenInput = ""
     }
 
+    fun resetConfiguration() {
+        tokens.clear()
+        tokenInput = ""
+        minLengthText = "8"
+        maxLengthText = "20"
+        outputFileName = "nrsuite-wordlist.txt"
+        outputFormatName = WordlistOutputFormat.PLAIN_TEXT.name
+        caseVariants = true
+        leetVariants = false
+        includeSuffixes = true
+        suffixesText = WordlistGeneratorOptions.DEFAULT_SUFFIXES.joinToString(", ")
+        alphaFirst = true
+    }
+
     val suffixes = remember(suffixesText) {
         suffixesText.split(Regex("[,;\n]")).map { it.trim() }.filter { it.isNotEmpty() }
     }
@@ -159,6 +187,33 @@ internal fun WordlistGeneratorScreen(
         }
         "Upper bound: $candidates · estimated output: $bytes"
     }
+    LaunchedEffect(
+        tokens.toList(),
+        minLengthText,
+        maxLengthText,
+        outputFileName,
+        outputFormatName,
+        caseVariants,
+        leetVariants,
+        includeSuffixes,
+        suffixesText,
+        alphaFirst,
+    ) {
+        onConfigChanged(
+            SavedWordlistGeneratorConfig(
+                tokens = tokens.toList(),
+                minLength = minLengthText.toIntOrNull() ?: 8,
+                maxLength = maxLengthText.toIntOrNull() ?: 20,
+                caseVariants = caseVariants,
+                leetVariants = leetVariants,
+                includeSuffixes = includeSuffixes,
+                suffixes = suffixes,
+                alphaFirst = alphaFirst,
+                outputFormat = outputFormat,
+                outputName = outputFileName,
+            ),
+        )
+    }
 
     Column(
         modifier = modifier
@@ -182,58 +237,37 @@ internal fun WordlistGeneratorScreen(
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(
-                        onClick = {
-                            minLengthText = "8"
-                            maxLengthText = "20"
-                            caseVariants = false
-                            leetVariants = false
-                            includeSuffixes = true
-                            suffixesText = WordlistGeneratorOptions.DEFAULT_SUFFIXES.joinToString(", ")
-                            alphaFirst = true
-                        },
+                        onClick = { showResetConfirmation = true },
                         enabled = !state.running,
                     ) {
-                        Text("Common preset")
+                        Text("Reset")
                     }
                 }
+                OutlinedTextField(
+                    value = tokenInput,
+                    onValueChange = { value ->
+                        tokenInput = value.replace("\n", "").replace("\r", "")
+                    },
+                    enabled = !state.running,
+                    singleLine = true,
+                    label = { Text("Add a word or character set") },
+                    placeholder = { Text("Type and press Enter") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { addToken() }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Text(
-                    text = "Common preset: 8–20 chars, alpha-first, suffixes, no case/leet expansion.",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "Examples: password · 12345 · secret",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                    ),
                     color = NrOnSurfaceVariant,
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = tokenInput,
-                        onValueChange = { value ->
-                            tokenInput = value.replace("\n", "").replace("\r", "")
-                        },
-                        enabled = !state.running,
-                        singleLine = true,
-                        label = { Text("Word or character set") },
-                        placeholder = { Text("e.g. family, 2026, !") },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { addToken() }),
-                        modifier = Modifier.weight(1f),
-                    )
-                    Button(
-                        onClick = { addToken() },
-                        enabled = !state.running && tokenInput.isNotBlank(),
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Add")
-                    }
-                }
                 if (tokens.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         tokens.forEach { token ->
                             TokenPill(
@@ -449,10 +483,19 @@ internal fun WordlistGeneratorScreen(
                 if (state.running) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
-                if (state.running || state.generated > 0L || state.completed) {
+                if (state.running) {
                     Text(
-                        text = "${state.generated} generated · ${state.duplicates} duplicate(s) · " +
-                            "${state.skipped} filtered · ${formatBytes(state.bytesWritten)}",
+                        text = "${state.generated} candidate(s) · " +
+                            "${formatBytes(state.bytesWritten)} written",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                        ),
+                        color = NrOnSurfaceVariant,
+                    )
+                } else if (state.completed) {
+                    Text(
+                        text = "${state.generated} candidate(s) · " +
+                            formatBytes(state.outputSizeBytes),
                         style = MaterialTheme.typography.bodySmall.copy(
                             fontFamily = FontFamily.Monospace,
                         ),
@@ -490,6 +533,35 @@ internal fun WordlistGeneratorScreen(
         }
 
         Spacer(Modifier.height(80.dp))
+    }
+
+    if (showResetConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirmation = false },
+            title = { Text("Reset generator configuration?") },
+            text = {
+                Text(
+                    "This clears all tokens and restores the default settings, " +
+                        "including case variants, common suffixes, lengths, and output options.",
+                    color = NrOnSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showResetConfirmation = false
+                        resetConfiguration()
+                    },
+                ) {
+                    Text("Reset", color = StatusRed)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirmation = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 
     pendingLargeOutput?.let { request ->
