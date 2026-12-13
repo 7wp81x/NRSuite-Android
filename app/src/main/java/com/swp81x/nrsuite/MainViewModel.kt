@@ -145,9 +145,9 @@ import com.swp81x.nrsuite.core.wpa.CrackerSourceType
 import com.swp81x.nrsuite.core.wpa.CrackerTargetSnapshot
 import com.swp81x.nrsuite.core.wpa.CrackerTargetStatus
 import com.swp81x.nrsuite.core.wpa.WpaCracker
+import com.swp81x.nrsuite.core.wpa.WpaHandshake
 import com.swp81x.nrsuite.core.wpa.WpaHandshakeVerifier
 import com.swp81x.nrsuite.core.wpa.WpaHandshakeParser
-import com.swp81x.nrsuite.core.wpa.WpaHandshake
 import com.swp81x.nrsuite.core.wps.WpsAttemptDetectorUiState
 import com.swp81x.nrsuite.core.wps.WpsLockDetectorUiState
 import com.swp81x.nrsuite.core.wps.WpsLockAccessPoint
@@ -870,6 +870,12 @@ class MainViewModel(internal val app: Application) {
 
     internal val _sniffHandshake = MutableStateFlow(EapolHandshake())
     val sniffHandshake: StateFlow<EapolHandshake> = _sniffHandshake.asStateFlow()
+    internal val _sniffWpaHandshake = MutableStateFlow<WpaHandshake?>(null)
+
+    /** Auto Audit uses the handshake captured by its own handshake stage for
+     * Evil Twin password validation instead of relying on the portal's
+     * independent and sometimes incomplete capture. */
+    internal var wifiAutoAuditValidationHandshake: WpaHandshake? = null
 
     internal val _capturePath = MutableStateFlow<String?>(null)
     val capturePath: StateFlow<String?> = _capturePath.asStateFlow()

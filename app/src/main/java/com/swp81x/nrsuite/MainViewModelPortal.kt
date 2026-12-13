@@ -615,7 +615,7 @@ internal fun MainViewModel.clearEvilTwinPasswordsImpl() {
 }
 
 internal fun MainViewModel.verifyEvilTwinPasswordsImpl(forceReevaluate: Boolean = false) {
-    val handshake = _portalWpaHandshake.value
+    val handshake = wifiAutoAuditValidationHandshake ?: _portalWpaHandshake.value
     val ssid = _evilTwinMetrics.value.ssid.ifBlank { _portalSsid.value }
     val finalStatuses = setOf(
         EvilTwinResult.Status.CORRECT,

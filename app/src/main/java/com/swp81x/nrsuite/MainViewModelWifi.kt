@@ -22,6 +22,7 @@ import com.swp81x.nrsuite.core.wifi.normalizeWifiChannel
 import com.swp81x.nrsuite.core.wifi.shouldKeepPartialScanResults
 import com.swp81x.nrsuite.core.wifi.shouldRetryWifiScan
 import com.swp81x.nrsuite.core.wifi.shouldUseNativeDeauthMulti
+import com.swp81x.nrsuite.core.wpa.WpaHandshakeTracker
 import android.provider.DocumentsContract
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -1027,6 +1028,7 @@ internal fun MainViewModel.startSniffImpl(
     _sniffPacketCount.value = 0
     _sniffCaptureBytes.value = 0
     _sniffHandshake.value = EapolHandshake()
+    _sniffWpaHandshake.value = null
     _usbCaptureMode.value = if (request.eapolOnly) {
         UsbCaptureMode.HANDSHAKE
     } else {
@@ -1038,6 +1040,7 @@ internal fun MainViewModel.startSniffImpl(
     appendLog("Capture file: $captureDisplayPath")
 
     val eapolState = EapolHandshake()
+    val wpaHandshakeTracker = WpaHandshakeTracker()
     var eapolStopRequested = false
     pcapJob = scope.launch(Dispatchers.IO) {
         activeSession.pcap.collect { frame ->
@@ -1056,6 +1059,14 @@ internal fun MainViewModel.startSniffImpl(
             if (request.eapolOnly) {
                 EapolParser.parse(frame, eapolState)
                 _sniffHandshake.value = eapolState.copy()
+                val wpaUpdate = wpaHandshakeTracker.onFrame(frame)
+                val targetBssid = request.targetBssid.trim()
+                if (wpaUpdate.completeHandshake != null &&
+                    (targetBssid.isBlank() ||
+                        wpaUpdate.bssid.equals(targetBssid, ignoreCase = true))
+                ) {
+                    _sniffWpaHandshake.value = wpaUpdate.completeHandshake
+                }
                 val targetMatches = MainViewModel.MAC_PATTERN.matches(request.targetBssid.trim().uppercase())
                 if (!eapolStopRequested && targetMatches && eapolState.isComplete) {
                     eapolStopRequested = true

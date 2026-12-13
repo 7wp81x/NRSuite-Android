@@ -13,6 +13,7 @@ import com.swp81x.nrsuite.core.wifi.NetworkTarget
 import com.swp81x.nrsuite.core.wordlist.ManagedWordlist
 import com.swp81x.nrsuite.core.wordlist.isWordlistFileName
 import com.swp81x.nrsuite.core.wpa.EvilTwinResult
+import com.swp81x.nrsuite.core.wpa.WpaHandshake
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
@@ -346,6 +347,7 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
         var finalMessage: String? = null
         var captureName: String? = null
         var captureUri: String? = null
+        var capturedWpaHandshake: WpaHandshake? = null
         var resultPassword: String? = null
         var resultPin: String? = null
         var resultSource: String? = null
@@ -614,6 +616,7 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                     delay(100)
                     waitedForClose += 100
                 }
+                capturedWpaHandshake = _sniffWpaHandshake.value
                 val captureDocumentUri = _captureDocumentUri.value
                 if (captureDocumentUri == null) {
                     finishStage(
@@ -738,6 +741,21 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                 val passwordsBeforeAudit = _evilTwinPasswords.value
                 val resultsBeforeAudit = _evilTwinResults.value
                 val passwordBaseline = passwordsBeforeAudit.size
+                val firmwareNoticeBeforeAudit = _portalFirmwareNoticeEnabled.value
+                _portalFirmwareNoticeEnabled.value = false
+                wifiAutoAuditValidationHandshake = capturedWpaHandshake
+                if (capturedWpaHandshake == null) {
+                    appendLog(
+                        "WiFi Auto Audit: no completed handshake capture is available; " +
+                            "Evil Twin will fall back to its own portal capture for validation.",
+                        level = LogLevel.INFO,
+                    )
+                } else {
+                    appendLog(
+                        "WiFi Auto Audit: reusing the handshake capture for Evil Twin validation.",
+                        level = LogLevel.INFO,
+                    )
+                }
                 wifiAutoAuditEvilTwinCaptureActive = true
                 try {
                     if (_evilTwinHtmlUri.value == null) {
@@ -891,6 +909,8 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                     wifiAutoAuditEvilTwinCaptureActive = false
                     _evilTwinPasswords.value = passwordsBeforeAudit
                     _evilTwinResults.value = resultsBeforeAudit
+                    wifiAutoAuditValidationHandshake = null
+                    _portalFirmwareNoticeEnabled.value = firmwareNoticeBeforeAudit
                 }
                 return@launch
             }
@@ -1403,6 +1423,7 @@ private suspend fun MainViewModel.waitForPortalStop() {
 }
 
 private suspend fun MainViewModel.cleanupWifiAutoAuditModules() {
+    wifiAutoAuditValidationHandshake = null
     if (_wpsPixieLive.value.running) stopWpsPixieLiveAttemptImpl()
     if (_sniffing.value) stopSniffImpl()
     if (_crackerRunning.value) stopCrackerImpl()
