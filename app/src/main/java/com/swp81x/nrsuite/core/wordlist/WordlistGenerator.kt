@@ -5,7 +5,6 @@ import kotlin.math.min
 
 data class WordlistGeneratorOptions(
     val tokens: List<String>,
-    val separator: String = "",
     val minLength: Int = 8,
     val maxLength: Int = 20,
     val caseVariants: Boolean = false,
@@ -13,8 +12,7 @@ data class WordlistGeneratorOptions(
     val includeSuffixes: Boolean = true,
     val suffixes: List<String> = DEFAULT_SUFFIXES,
     val alphaFirst: Boolean = true,
-    val deduplicate: Boolean = true,
-    val maxCandidates: Int = DEFAULT_MAX_CANDIDATES,
+    val maxOutputBytes: Long = DEFAULT_MAX_OUTPUT_BYTES,
 ) {
     fun validationError(): String? {
         if (tokens.isEmpty()) return "Add at least one token."
@@ -25,12 +23,6 @@ data class WordlistGeneratorOptions(
         }
         if (tokens.any { it.contains('\n') || it.contains('\r') }) {
             return "Tokens cannot contain line breaks."
-        }
-        if (separator.length > MAX_SEPARATOR_LENGTH) {
-            return "Separator must be $MAX_SEPARATOR_LENGTH characters or fewer."
-        }
-        if (separator.contains('\n') || separator.contains('\r')) {
-            return "Separator cannot contain line breaks."
         }
         if (includeSuffixes) {
             if (suffixes.isEmpty()) return "Add at least one suffix or disable common suffixes."
@@ -51,21 +43,20 @@ data class WordlistGeneratorOptions(
         if (maxLength !in minLength..MAX_OUTPUT_LENGTH) {
             return "Maximum length must be between the minimum and $MAX_OUTPUT_LENGTH."
         }
-        if (maxCandidates !in 1..HARD_MAX_CANDIDATES) {
-            return "Candidate limit must be between 1 and $HARD_MAX_CANDIDATES."
+        if (maxOutputBytes !in 1..MAX_OUTPUT_BYTES) {
+            return "Output size must be between 1 byte and ${MAX_OUTPUT_BYTES / (1024 * 1024)} MB."
         }
         return null
     }
 
     companion object {
-        const val MAX_TOKENS = 16
+        const val MAX_TOKENS = 64
         const val MAX_TOKEN_LENGTH = 128
-        const val MAX_SEPARATOR_LENGTH = 32
         const val MAX_SUFFIX_LENGTH = 32
         const val MAX_SUFFIXES = 64
         const val MAX_OUTPUT_LENGTH = 1024
-        const val DEFAULT_MAX_CANDIDATES = 1_000_000
-        const val HARD_MAX_CANDIDATES = 5_000_000
+        const val MAX_OUTPUT_BYTES = 500L * 1024L * 1024L
+        const val DEFAULT_MAX_OUTPUT_BYTES = MAX_OUTPUT_BYTES
 
         val DEFAULT_SUFFIXES = listOf(
             "!", "@", "#", "123", "1234", "12345", "01", "007",
@@ -77,12 +68,15 @@ data class WordlistGeneratorOptions(
 
 data class WordlistGeneratorEstimate(
     val upperBound: Long,
+    val estimatedOutputBytes: Long,
     val exceedsLimit: Boolean,
 )
 
 /** Conservative upper bound used for pre-run warnings, not an exact output count. */
 fun estimateWordlistGeneration(options: WordlistGeneratorOptions): WordlistGeneratorEstimate {
-    if (options.tokens.isEmpty()) return WordlistGeneratorEstimate(0L, false)
+    if (options.tokens.isEmpty()) {
+        return WordlistGeneratorEstimate(0L, 0L, false)
+    }
     val permutations = factorial(options.tokens.size)
     var variantProduct = 1L
     for (token in options.tokens) {
@@ -92,9 +86,11 @@ fun estimateWordlistGeneration(options: WordlistGeneratorOptions): WordlistGener
     val perPath = options.tokens.size.toLong() +
         if (options.includeSuffixes) options.suffixes.size.toLong() else 0L
     val upperBound = safeMultiply(safeMultiply(permutations, variantProduct), perPath)
+    val estimatedOutputBytes = safeMultiply(upperBound, options.maxLength.toLong() + 1L)
     return WordlistGeneratorEstimate(
         upperBound = upperBound,
-        exceedsLimit = upperBound > options.maxCandidates,
+        estimatedOutputBytes = estimatedOutputBytes,
+        exceedsLimit = estimatedOutputBytes > options.maxOutputBytes,
     )
 }
 

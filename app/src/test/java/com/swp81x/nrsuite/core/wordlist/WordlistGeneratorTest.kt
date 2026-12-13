@@ -12,7 +12,6 @@ class WordlistGeneratorTest {
         assertNull(
             WordlistGeneratorOptions(
                 tokens = listOf("family", "dog"),
-                separator = "-",
                 minLength = 8,
                 maxLength = 24,
             ).validationError(),
@@ -35,7 +34,7 @@ class WordlistGeneratorTest {
         assertNotNull(
             WordlistGeneratorOptions(
                 tokens = listOf("family"),
-                maxCandidates = WordlistGeneratorOptions.HARD_MAX_CANDIDATES + 1,
+                maxOutputBytes = WordlistGeneratorOptions.MAX_OUTPUT_BYTES + 1,
             ).validationError(),
         )
     }
@@ -76,11 +75,11 @@ class WordlistGeneratorTest {
     }
 
     @Test
-    fun `supports sixteen tokens and validates custom suffixes`() {
-        val sixteen = (1..WordlistGeneratorOptions.MAX_TOKENS).map { "token$it" }
+    fun `supports the maximum token count and validates custom suffixes`() {
+        val maximumTokens = (1..WordlistGeneratorOptions.MAX_TOKENS).map { "token$it" }
         assertNull(
             WordlistGeneratorOptions(
-                tokens = sixteen,
+                tokens = maximumTokens,
                 minLength = 1,
                 maxLength = WordlistGeneratorOptions.MAX_OUTPUT_LENGTH,
                 suffixes = listOf("123"),

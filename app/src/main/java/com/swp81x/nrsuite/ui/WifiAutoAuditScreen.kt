@@ -1484,7 +1484,7 @@ private fun EvilTwinCandidatesSection(
                 Text(
                     text = candidate.password,
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = NrOnSurface,
+                    color = if (candidate.validated) StatusGreen else NrOnSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

@@ -13,9 +13,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
@@ -34,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,6 +48,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.WordlistGeneratorUiState
@@ -74,11 +79,10 @@ internal fun WordlistGeneratorScreen(
     modifier: Modifier = Modifier,
 ) {
     val clipboard = LocalClipboardManager.current
-    var tokensText by rememberSaveable { mutableStateOf("") }
-    var separator by rememberSaveable { mutableStateOf("") }
+    val tokens = remember { mutableStateListOf<String>() }
+    var tokenInput by rememberSaveable { mutableStateOf("") }
     var minLengthText by rememberSaveable { mutableStateOf("8") }
     var maxLengthText by rememberSaveable { mutableStateOf("20") }
-    var maxCandidatesText by rememberSaveable { mutableStateOf("1000000") }
     var outputFileName by rememberSaveable { mutableStateOf("nrsuite-wordlist.txt") }
     var outputFormatName by rememberSaveable {
         mutableStateOf(WordlistOutputFormat.PLAIN_TEXT.name)
@@ -90,7 +94,6 @@ internal fun WordlistGeneratorScreen(
         mutableStateOf(WordlistGeneratorOptions.DEFAULT_SUFFIXES.joinToString(", "))
     }
     var alphaFirst by rememberSaveable { mutableStateOf(true) }
-    var deduplicate by rememberSaveable { mutableStateOf(true) }
     var pendingLargeOutput by remember { mutableStateOf<WordlistGenerateRequest?>(null) }
     var pendingOverwriteRequest by remember { mutableStateOf<WordlistGenerateRequest?>(null) }
     val outputFormat = runCatching {
@@ -119,15 +122,20 @@ internal fun WordlistGeneratorScreen(
         }
     }
 
-    val tokens = remember(tokensText) {
-        tokensText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+    fun addToken() {
+        val clean = tokenInput.trim()
+        if (clean.isEmpty()) return
+        if (tokens.none { it == clean }) {
+            tokens.add(clean)
+        }
+        tokenInput = ""
     }
+
     val suffixes = remember(suffixesText) {
         suffixesText.split(Regex("[,;\n]")).map { it.trim() }.filter { it.isNotEmpty() }
     }
     val options = WordlistGeneratorOptions(
-        tokens = tokens,
-        separator = separator,
+        tokens = tokens.toList(),
         minLength = minLengthText.toIntOrNull() ?: 0,
         maxLength = maxLengthText.toIntOrNull() ?: 0,
         caseVariants = caseVariants,
@@ -135,19 +143,22 @@ internal fun WordlistGeneratorScreen(
         includeSuffixes = includeSuffixes,
         suffixes = suffixes,
         alphaFirst = alphaFirst,
-        deduplicate = deduplicate,
-        maxCandidates = maxCandidatesText.toIntOrNull() ?: 0,
     )
     val validationError = options.validationError()
     val estimate = remember(options) { estimateWordlistGeneration(options) }
-    val estimateText = remember(estimate.upperBound) {
-        if (estimate.upperBound == Long.MAX_VALUE) {
-            "Upper bound: more than the candidate limit"
+    val estimateText = remember(estimate.upperBound, estimate.estimatedOutputBytes) {
+        val candidates = if (estimate.upperBound == Long.MAX_VALUE) {
+            "more than the output cap allows"
         } else {
-            "Upper bound: ${String.format(Locale.US, "%,d", estimate.upperBound)} candidate(s)"
+            "${String.format(Locale.US, "%,d", estimate.upperBound)} candidate(s)"
         }
+        val bytes = if (estimate.estimatedOutputBytes == Long.MAX_VALUE) {
+            "more than 500 MB"
+        } else {
+            formatBytes(estimate.estimatedOutputBytes)
+        }
+        "Upper bound: $candidates · estimated output: $bytes"
     }
-    val examples = remember(options) { buildGeneratorExamples(options) }
 
     Column(
         modifier = modifier
@@ -174,13 +185,11 @@ internal fun WordlistGeneratorScreen(
                         onClick = {
                             minLengthText = "8"
                             maxLengthText = "20"
-                            maxCandidatesText = "1000000"
                             caseVariants = false
                             leetVariants = false
                             includeSuffixes = true
                             suffixesText = WordlistGeneratorOptions.DEFAULT_SUFFIXES.joinToString(", ")
                             alphaFirst = true
-                            deduplicate = true
                         },
                         enabled = !state.running,
                     ) {
@@ -192,25 +201,54 @@ internal fun WordlistGeneratorScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = NrOnSurfaceVariant,
                 )
-                OutlinedTextField(
-                    value = tokensText,
-                    onValueChange = { tokensText = it },
-                    enabled = !state.running,
-                    minLines = 3,
-                    maxLines = 6,
-                    label = { Text("One token per line") },
-                    supportingText = {
-                        Text("Up to ${WordlistGeneratorOptions.MAX_TOKENS} tokens.")
-                    },
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = separator,
-                    onValueChange = { separator = it.take(WordlistGeneratorOptions.MAX_SEPARATOR_LENGTH) },
-                    enabled = !state.running,
-                    singleLine = true,
-                    label = { Text("Separator") },
-                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = tokenInput,
+                        onValueChange = { value ->
+                            tokenInput = value.replace("\n", "").replace("\r", "")
+                        },
+                        enabled = !state.running,
+                        singleLine = true,
+                        label = { Text("Word or character set") },
+                        placeholder = { Text("e.g. family, 2026, !") },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { addToken() }),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        onClick = { addToken() },
+                        enabled = !state.running && tokenInput.isNotBlank(),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Add")
+                    }
+                }
+                if (tokens.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        tokens.forEach { token ->
+                            TokenPill(
+                                token = token,
+                                enabled = !state.running,
+                                onRemove = { tokens.remove(token) },
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "The generator shuffles these tokens into every possible ordered " +
+                        "combination, applies the selected transforms, and deduplicates the output.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NrOnSurfaceVariant,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -266,36 +304,6 @@ internal fun WordlistGeneratorScreen(
                     )
                 }
                 GeneratorToggle("Alpha first", alphaFirst, !state.running) { alphaFirst = it }
-                GeneratorToggle("Deduplicate", deduplicate, !state.running) { deduplicate = it }
-            }
-        }
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = NrSurface),
-            shape = RoundedCornerShape(12.dp),
-        ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "Example output",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = NrOnSurface,
-                )
-                Text(
-                    text = "Illustrative combinations from the current tokens and options.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = NrOnSurfaceVariant,
-                )
-                examples.forEach { example ->
-                    Text(
-                        text = example,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                        ),
-                        color = if (example.isBlank()) NrOnSurfaceVariant else StatusGreen,
-                    )
-                }
             }
         }
 
@@ -351,17 +359,11 @@ internal fun WordlistGeneratorScreen(
                         label = WordlistOutputFormat.GZIP.label,
                     )
                 }
-                OutlinedTextField(
-                    value = maxCandidatesText,
-                    onValueChange = { maxCandidatesText = it.filter(Char::isDigit).take(7) },
-                    enabled = !state.running,
-                    singleLine = true,
-                    label = { Text("Maximum candidates") },
-                    supportingText = {
-                        Text("Hard maximum ${WordlistGeneratorOptions.HARD_MAX_CANDIDATES}.")
-                    },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
+                Text(
+                    text = "Output cap: 500 MB. Generation stops cleanly at the cap; " +
+                        "free storage is checked before generation.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NrOnSurfaceVariant,
                 )
                 Text(
                     text = estimateText,
@@ -493,11 +495,11 @@ internal fun WordlistGeneratorScreen(
     pendingLargeOutput?.let { request ->
         AlertDialog(
             onDismissRequest = { pendingLargeOutput = null },
-            title = { Text("Large candidate estimate") },
+            title = { Text("Large output estimate") },
             text = {
                 Text(
-                    "$estimateText\n\nGeneration will stop at " +
-                        "${request.options.maxCandidates} candidates. Continue?",
+                    "$estimateText\n\nThe estimate exceeds the 500 MB output cap. " +
+                        "Generation will still run and stop cleanly at 500 MB. Continue?",
                     color = NrOnSurfaceVariant,
                 )
             },
@@ -564,6 +566,43 @@ internal fun WordlistGeneratorScreen(
 }
 
 @Composable
+private fun TokenPill(
+    token: String,
+    enabled: Boolean,
+    onRemove: () -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        ),
+        shape = RoundedCornerShape(50),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = token,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = NrOnSurface,
+            )
+            IconButton(
+                onClick = onRemove,
+                enabled = enabled,
+                modifier = Modifier.size(30.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Remove $token",
+                    modifier = Modifier.size(15.dp),
+                    tint = NrOnSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun GeneratorToggle(
     label: String,
     checked: Boolean,
@@ -586,38 +625,6 @@ private fun GeneratorToggle(
             enabled = enabled,
         )
     }
-}
-
-private fun buildGeneratorExamples(options: WordlistGeneratorOptions): List<String> {
-    val tokens = options.tokens.ifEmpty {
-        listOf("word1", "word2", "2026")
-    }.take(3)
-    val examples = linkedSetOf<String>()
-    examples += tokens.joinToString(options.separator)
-    if (tokens.size > 1) {
-        examples += tokens.reversed().joinToString(options.separator)
-    }
-    if (options.caseVariants && tokens.isNotEmpty()) {
-        examples += tokens.mapIndexed { index, token ->
-            if (index == 0) token.replaceFirstChar { it.uppercase() } else token
-        }.joinToString(options.separator)
-    }
-    if (options.leetVariants && tokens.isNotEmpty()) {
-        val leet = tokens[0]
-            .replace('a', '4')
-            .replace('e', '3')
-            .replace('i', '1')
-            .replace('o', '0')
-            .replace('s', '5')
-        examples += (listOf(leet) + tokens.drop(1)).joinToString(options.separator)
-    }
-    val first = examples.firstOrNull().orEmpty()
-    if (options.includeSuffixes && first.isNotEmpty()) {
-        options.suffixes.take(2).forEach { suffix ->
-            examples += "$first$suffix"
-        }
-    }
-    return examples.take(5).toList()
 }
 
 private fun formatBytes(bytes: Long): String = when {

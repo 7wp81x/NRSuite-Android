@@ -49,7 +49,6 @@ internal object NativeWordlistGenerator {
         }
         val status = generateNative(
             tokens = options.tokens.toTypedArray(),
-            separator = options.separator,
             minLength = options.minLength,
             maxLength = options.maxLength,
             caseVariants = options.caseVariants,
@@ -60,8 +59,7 @@ internal object NativeWordlistGenerator {
                 emptyArray()
             },
             alphaFirst = options.alphaFirst,
-            deduplicate = options.deduplicate,
-            maxCandidates = options.maxCandidates,
+            maxOutputBytes = options.maxOutputBytes,
             outputPath = outputPath,
         )
         return WordlistGeneratorResult(
@@ -102,15 +100,13 @@ internal object NativeWordlistGenerator {
     @Suppress("unused")
     private external fun generateNative(
         tokens: Array<String>,
-        separator: String,
         minLength: Int,
         maxLength: Int,
         caseVariants: Boolean,
         leetVariants: Boolean,
         suffixes: Array<String>,
         alphaFirst: Boolean,
-        deduplicate: Boolean,
-        maxCandidates: Int,
+        maxOutputBytes: Long,
         outputPath: String,
     ): Int
 

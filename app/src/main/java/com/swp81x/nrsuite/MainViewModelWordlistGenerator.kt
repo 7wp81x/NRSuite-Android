@@ -1,11 +1,14 @@
 package com.swp81x.nrsuite
 
 import android.net.Uri
+import android.os.Environment
+import android.os.storage.StorageManager
 import com.swp81x.nrsuite.core.log.LogLevel
 import com.swp81x.nrsuite.core.wordlist.NativeWordlistGenerator
 import com.swp81x.nrsuite.core.wordlist.WordlistGeneratorOptions
 import com.swp81x.nrsuite.core.wordlist.WordlistGeneratorStatus
 import com.swp81x.nrsuite.core.wordlist.WordlistOutputFormat
+import com.swp81x.nrsuite.core.wordlist.estimateWordlistGeneration
 import com.swp81x.nrsuite.core.wordlist.gzipWordlistFile
 import com.swp81x.nrsuite.core.wordlist.normalizeWordlistOutputName
 import java.io.File
@@ -103,6 +106,11 @@ private fun MainViewModel.startWordlistGenerationInternal(
         )
         return
     }
+    val storageError = wordlistStoragePreflightError(options)
+    if (storageError != null) {
+        _wordlistGeneratorState.value = _wordlistGeneratorState.value.copy(error = storageError)
+        return
+    }
 
     val safeOutputName = safeWordlistName(
         normalizeWordlistOutputName(fallbackOutputName, outputFormat),
@@ -191,7 +199,7 @@ private fun MainViewModel.startWordlistGenerationInternal(
                             outputSizeBytes = artifact.length(),
                             status = buildString {
                                 append("Generated ${result.generated} candidates")
-                                if (limitReached) append("; limit reached")
+                                if (limitReached) append("; 500 MB output cap reached")
                                 append(". Saved as ${saved.name}")
                                 append(" (${outputFormat.label}, ")
                                 append(formatGeneratedWordlistSize(artifact.length()))
@@ -241,6 +249,41 @@ private fun MainViewModel.startWordlistGenerationInternal(
         }
     }
 }
+
+private fun MainViewModel.wordlistStoragePreflightError(
+    options: com.swp81x.nrsuite.core.wordlist.WordlistGeneratorOptions,
+): String? {
+    val estimate = estimateWordlistGeneration(options)
+    val estimatedBytes = minOf(
+        options.maxOutputBytes,
+        estimate.estimatedOutputBytes.coerceAtLeast(options.minLength.toLong() + 1L),
+    )
+    val requiredBytes = estimatedBytes + STORAGE_HEADROOM_BYTES
+    val cacheFree = runCatching { app.cacheDir.usableSpace }.getOrNull()
+    if (cacheFree != null && cacheFree < requiredBytes) {
+        return "Not enough cache storage to generate this wordlist. " +
+            "Need ${formatGeneratorBytes(requiredBytes)}, available ${formatGeneratorBytes(cacheFree)}."
+    }
+    val targetFree = runCatching {
+        val storage = app.getSystemService(StorageManager::class.java)
+        storage?.getAllocatableBytes(StorageManager.UUID_DEFAULT)
+    }.getOrNull() ?: runCatching {
+        Environment.getExternalStorageDirectory().usableSpace
+    }.getOrNull()
+    if (targetFree != null && targetFree < requiredBytes) {
+        return "Not enough target storage to generate this wordlist. " +
+            "Need ${formatGeneratorBytes(requiredBytes)}, available ${formatGeneratorBytes(targetFree)}."
+    }
+    return null
+}
+
+private fun formatGeneratorBytes(bytes: Long): String = when {
+    bytes >= 1_048_576L -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1_048_576.0)
+    bytes >= 1_024L -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1_024.0)
+    else -> "$bytes B"
+}
+
+private const val STORAGE_HEADROOM_BYTES = 64L * 1024L * 1024L
 
 internal fun MainViewModel.cancelWordlistGenerationImpl() {
     if (!_wordlistGeneratorRunning.value) return

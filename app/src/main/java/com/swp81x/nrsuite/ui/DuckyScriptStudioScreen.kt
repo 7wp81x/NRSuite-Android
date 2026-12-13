@@ -4,11 +4,13 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -60,7 +62,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.DuckyCatalogUiState
@@ -117,8 +121,11 @@ fun DuckyScriptStudioScreen(
     var selectedTab by rememberSaveable { mutableIntStateOf(DUCKY_LIBRARY_TAB) }
     var query by rememberSaveable { mutableStateOf("") }
     var selectedName by rememberSaveable { mutableStateOf<String?>(null) }
-    var editorText by rememberSaveable { mutableStateOf("") }
+    var editorValue by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(""))
+    }
     var savedText by rememberSaveable { mutableStateOf("") }
+    val editorText = editorValue.text
     var showSaveDialog by remember { mutableStateOf(false) }
     var saveNameInput by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<DuckyScriptEntry?>(null) }
@@ -143,16 +150,27 @@ fun DuckyScriptStudioScreen(
     val selectedEntry = entries.firstOrNull { it.name == selectedName }
     val hasUnsavedChanges = editorText != savedText
 
+    BackHandler(enabled = selectedTab != DUCKY_LIBRARY_TAB) {
+        focusManager.clearFocus()
+        selectedTab = DUCKY_LIBRARY_TAB
+    }
+
     fun openEntry(entry: DuckyScriptEntry) {
         selectedName = entry.name
-        editorText = entry.script
+        editorValue = TextFieldValue(
+            text = entry.script,
+            selection = TextRange(entry.script.length),
+        )
         savedText = entry.script
         selectedTab = DUCKY_EDITOR_TAB
     }
 
     fun newScript() {
         selectedName = null
-        editorText = SAMPLE_DUCKY
+        editorValue = TextFieldValue(
+            text = SAMPLE_DUCKY,
+            selection = TextRange(SAMPLE_DUCKY.length),
+        )
         savedText = ""
         selectedTab = DUCKY_EDITOR_TAB
     }
@@ -172,7 +190,10 @@ fun DuckyScriptStudioScreen(
         )
         onImportScript(importedName, imported.script)
         selectedName = importedName
-        editorText = imported.script
+        editorValue = TextFieldValue(
+            text = imported.script,
+            selection = TextRange(imported.script.length),
+        )
         savedText = imported.script
         selectedTab = DUCKY_EDITOR_TAB
         Toast.makeText(
@@ -295,15 +316,15 @@ fun DuckyScriptStudioScreen(
                 DuckyEditorTab(
                     selectedName = selectedName,
                     selectedEntry = selectedEntry,
-                    script = editorText,
+                    script = editorValue,
                     hasUnsavedChanges = hasUnsavedChanges,
-                    onScriptChange = { editorText = it },
+                    onScriptChange = { editorValue = it },
                     onSave = {
                         saveNameInput = selectedName.orEmpty()
                         showSaveDialog = true
                     },
                     onExport = {
-                        exportScript(selectedName ?: "ducky", editorText)
+                        exportScript(selectedName ?: "ducky", editorValue.text)
                     },
                     onUseInBadUsb = selectedEntry?.let { entry ->
                         { onUseInBadUsb(entry.name) }
@@ -619,9 +640,9 @@ private fun DuckyScriptLibraryCard(
 private fun DuckyEditorTab(
     selectedName: String?,
     selectedEntry: DuckyScriptEntry?,
-    script: String,
+    script: TextFieldValue,
     hasUnsavedChanges: Boolean,
-    onScriptChange: (String) -> Unit,
+    onScriptChange: (TextFieldValue) -> Unit,
     onSave: () -> Unit,
     onExport: () -> Unit,
     onUseInBadUsb: (() -> Unit)?,
@@ -666,7 +687,7 @@ private fun DuckyEditorTab(
                     Spacer(Modifier.width(6.dp))
                     TextButton(
                         onClick = onExport,
-                        enabled = script.isNotBlank(),
+                        enabled = script.text.isNotBlank(),
                     ) {
                         Text("Export")
                     }
@@ -688,17 +709,24 @@ private fun DuckyEditorTab(
             }
         }
 
-        OutlinedTextField(
-            value = script,
-            onValueChange = onScriptChange,
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            label = { Text("DuckyScript") },
-            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-            placeholder = { Text("STRING Hello from NRSuite") },
-            maxLines = Int.MAX_VALUE,
-        )
+        ) {
+            OutlinedTextField(
+                value = script,
+                onValueChange = onScriptChange,
+                modifier = Modifier.fillMaxSize(),
+                label = { Text("DuckyScript") },
+                textStyle = MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                ),
+                placeholder = { Text("STRING Hello from NRSuite") },
+                minLines = 8,
+                maxLines = Int.MAX_VALUE,
+            )
+        }
     }
 }
 

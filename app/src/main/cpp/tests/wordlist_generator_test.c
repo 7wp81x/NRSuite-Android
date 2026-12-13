@@ -20,24 +20,23 @@ static int generate_two_token_case(void) {
     }
 
     hash_set dedup = {0};
-    if (!hash_set_init(&dedup, 16)) return 0;
+    if (!hash_set_init(&dedup)) return 0;
     FILE *output = fopen(path, "wb");
     if (output == NULL) return 0;
     reset_counters();
     generate_context ctx = {
         .output = output,
         .dedup = dedup,
-        .deduplicate = 1,
         .alpha_first = 0,
         .min_length = 4,
         .max_length = 8,
         .suffixes = NULL,
         .suffix_count = 0,
-        .max_candidates = 100,
+        .max_output_bytes = 1024,
     };
     int permutation[MAX_TOKENS] = {0};
     int used[MAX_TOKENS] = {0};
-    int completed = permute_tokens(&ctx, variants, 2, "", permutation, used, 0);
+    int completed = permute_tokens(&ctx, variants, 2, permutation, used, 0);
     fclose(output);
     hash_set_free(&dedup);
     for (int i = 0; i < MAX_TOKENS; i++) vec_free(&variants[i]);
@@ -65,24 +64,23 @@ static int generate_custom_suffix_case(void) {
     if (!write_variants("password", variants, 0)) return 0;
 
     hash_set dedup = {0};
-    if (!hash_set_init(&dedup, 16)) return 0;
+    if (!hash_set_init(&dedup)) return 0;
     FILE *output = fopen(path, "wb");
     if (output == NULL) return 0;
     reset_counters();
     generate_context ctx = {
         .output = output,
         .dedup = dedup,
-        .deduplicate = 1,
         .alpha_first = 0,
         .min_length = 8,
         .max_length = 20,
         .suffixes = suffixes,
         .suffix_count = 2,
-        .max_candidates = 100,
+        .max_output_bytes = 1024,
     };
     int permutation[MAX_TOKENS] = {0};
     int used[MAX_TOKENS] = {0};
-    int completed = permute_tokens(&ctx, variants, 1, "", permutation, used, 0);
+    int completed = permute_tokens(&ctx, variants, 1, permutation, used, 0);
     fclose(output);
     hash_set_free(&dedup);
     for (int i = 0; i < MAX_TOKENS; i++) vec_free(&variants[i]);
