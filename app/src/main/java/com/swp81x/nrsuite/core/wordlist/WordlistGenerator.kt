@@ -78,8 +78,8 @@ data class WordlistGeneratorEstimate(
 )
 
 /**
- * Conservative raw-traversal estimate. It counts token/variant sequences before
- * length and alpha-first filtering, and before output-level deduplication.
+ * Fast combinatorial count of filtered token/variant sequences before
+ * output-level duplicate-string removal.
  */
 fun estimateWordlistGeneration(options: WordlistGeneratorOptions): WordlistGeneratorEstimate {
     val normalized = options.normalized()
@@ -87,76 +87,213 @@ fun estimateWordlistGeneration(options: WordlistGeneratorOptions): WordlistGener
         return WordlistGeneratorEstimate(0L, 0L, false)
     }
 
-    val variantCounts = normalized.tokens.map { token ->
-        estimatedTokenVariants(token, normalized)
+    val maxLength = normalized.maxLength.coerceAtMost(MAX_LENGTH_BOUND)
+    val tokenStats = normalized.tokens
+        .filter { it.length <= maxLength }
+        .map { token ->
+            val stats = tokenVariantStats(token, normalized)
+            Triple(token.length, stats.total, if (normalized.alphaFirst) stats.alphaFirst else stats.total)
+        }
+    if (tokenStats.isEmpty()) {
+        return WordlistGeneratorEstimate(0L, 0L, false)
     }
-    val elementary = LongArray(variantCounts.size + 1).also { it[0] = 1L }
-    for (variantCount in variantCounts) {
-        for (size in variantCounts.size downTo 1) {
-            elementary[size] = safeAdd(
-                elementary[size],
-                safeMultiply(variantCount, elementary[size - 1]),
-            )
+
+    val tokenCount = tokenStats.size
+    val subsetDp = Array(tokenCount + 1) { LongArray(maxLength + 1) }
+    subsetDp[0][0] = 1L
+    var saturated = false
+    tokenStats.forEach { (length, variants, _) ->
+        if (length > maxLength) return@forEach
+        for (size in tokenCount - 1 downTo 0) {
+            for (totalLength in 0..maxLength - length) {
+                val baseCount = subsetDp[size][totalLength]
+                if (baseCount == 0L) continue
+                val updated = safeAdd(
+                    subsetDp[size + 1][totalLength + length],
+                    safeMultiply(baseCount, variants),
+                )
+                if (updated == Long.MAX_VALUE) saturated = true
+                subsetDp[size + 1][totalLength + length] = updated
+            }
         }
     }
 
-    // Base candidates include every ordered prefix of every length.
     var baseCandidates = 0L
-    for (size in 1..variantCounts.size) {
-        baseCandidates = safeAdd(
-            baseCandidates,
-            safeMultiply(factorial(size), elementary[size]),
-        )
+    val factorial = LongArray(tokenCount + 1).also { it[0] = 1L }
+    for (index in 1..tokenCount) {
+        factorial[index] = safeMultiply(factorial[index - 1], index.toLong())
+        if (factorial[index] == Long.MAX_VALUE) saturated = true
     }
 
-    // Suffix variants are emitted only for complete token sequences.
-    val fullSequences = safeMultiply(
-        factorial(variantCounts.size),
-        elementary[variantCounts.size],
-    )
-    val suffixCount = if (normalized.includeSuffixes) normalized.suffixes.size.toLong() else 0L
-    val upperBound = safeAdd(
-        baseCandidates,
-        safeMultiply(fullSequences, suffixCount),
-    )
-    val estimatedOutputBytes = safeMultiply(
-        upperBound,
-        normalized.maxLength.toLong() + 1L,
-    )
-    return WordlistGeneratorEstimate(
-        upperBound = upperBound,
-        estimatedOutputBytes = estimatedOutputBytes,
-        exceedsLimit = estimatedOutputBytes > normalized.maxOutputBytes,
-    )
-}
-
-private fun estimatedTokenVariants(token: String, options: WordlistGeneratorOptions): Long {
-    val caseCount = if (options.caseVariants) {
-        buildSet {
-            add(token)
-            add(token.lowercase())
-            add(token.uppercase())
-            if (token.isNotEmpty()) {
-                add(token.lowercase().replaceFirstChar { it.uppercase() })
-                add(token.uppercase().replaceFirstChar { it.lowercase() })
+    tokenStats.forEachIndexed { firstIndex, first ->
+        val firstLength = first.first
+        val alphaVariants = first.third
+        if (alphaVariants == 0L) return@forEachIndexed
+        val variants = first.second
+        // Excluding the first token from the weighted subset polynomial:
+        // E[k][L] = G[k][L] - variants(first) * E[k-1][L - length(first)]
+        val excluded = Array(tokenCount + 1) { LongArray(maxLength + 1) }
+        excluded[0][0] = 1L
+        for (size in 1..tokenCount) {
+            for (totalLength in 0..maxLength) {
+                val withoutFirst = if (totalLength >= firstLength) {
+                    safeMultiply(variants, excluded[size - 1][totalLength - firstLength])
+                } else {
+                    0L
+                }
+                val coefficient = subsetDp[size][totalLength]
+                excluded[size][totalLength] = if (coefficient >= withoutFirst) {
+                    coefficient - withoutFirst
+                } else {
+                    // This only happens after saturation; keep the estimate
+                    // conservative rather than returning a negative count.
+                    saturated = true
+                    0L
+                }
             }
-        }.size.toLong()
-    } else {
-        1L
+        }
+
+        for (depth in 1..tokenCount) {
+            val restCount = depth - 1
+            val minRest = (normalized.minLength - firstLength).coerceAtLeast(0)
+            val maxRest = (maxLength - firstLength).coerceAtMost(maxLength)
+            if (minRest > maxRest) continue
+            var restSequences = 0L
+            for (length in minRest..maxRest) {
+                restSequences = safeAdd(restSequences, excluded[restCount][length])
+            }
+            if (restSequences == 0L) continue
+            val contribution = safeMultiply(
+                alphaVariants,
+                safeMultiply(factorial[restCount], restSequences),
+            )
+            baseCandidates = safeAdd(baseCandidates, contribution)
+            if (baseCandidates == Long.MAX_VALUE) saturated = true
+        }
     }
-    if (!options.leetVariants) return caseCount
-    val leetPositions = token.takeWhileLeetPositions().coerceAtMost(8)
-    return safeMultiply(caseCount, 1L shl leetPositions)
+
+    val totalTokenLength = tokenStats.sumOf { it.first.toLong() }
+    val suffixCandidates = if (normalized.includeSuffixes) {
+        val validSuffixes = normalized.suffixes.count { suffix ->
+            totalTokenLength + suffix.length in normalized.minLength..maxLength
+        }.toLong()
+        if (validSuffixes == 0L) {
+            0L
+        } else {
+            var fullSequences = 0L
+            tokenStats.forEachIndexed { firstIndex, first ->
+                val alphaVariants = first.third
+                if (alphaVariants == 0L) return@forEachIndexed
+                var otherVariantProduct = 1L
+                tokenStats.forEachIndexed { index, other ->
+                    if (index != firstIndex) {
+                        otherVariantProduct = safeMultiply(otherVariantProduct, other.second)
+                    }
+                }
+                val withoutFirst = safeMultiply(alphaVariants, otherVariantProduct)
+                fullSequences = safeAdd(
+                    fullSequences,
+                    safeMultiply(factorial[tokenCount - 1], withoutFirst),
+                )
+            }
+            safeMultiply(fullSequences, validSuffixes)
+        }
+    } else {
+        0L
+    }
+
+    val upperBound = safeAdd(baseCandidates, suffixCandidates)
+    val estimatedOutputBytes = safeMultiply(upperBound, maxLength.toLong() + 1L)
+    return WordlistGeneratorEstimate(
+        upperBound = if (saturated) Long.MAX_VALUE else upperBound,
+        estimatedOutputBytes = if (saturated) Long.MAX_VALUE else estimatedOutputBytes,
+        exceedsLimit = saturated || estimatedOutputBytes > normalized.maxOutputBytes,
+    )
 }
 
-private fun String.takeWhileLeetPositions(): Int =
-    count { it.lowercaseChar() in setOf('a', 'e', 'i', 'o', 's') }
+private data class TokenVariantStats(
+    val total: Long,
+    val alphaFirst: Long,
+)
+
+private fun tokenVariantStats(
+    token: String,
+    options: WordlistGeneratorOptions,
+): TokenVariantStats {
+    val base = linkedSetOf<String>()
+    base += token
+    if (options.caseVariants) {
+        base += token.map(::asciiLower).joinToString("")
+        base += token.map(::asciiUpper).joinToString("")
+        if (token.isNotEmpty()) {
+            val lower = token.map(::asciiLower).joinToString("")
+            val upper = token.map(::asciiUpper).joinToString("")
+            base += lower.replaceFirstChar { asciiUpper(it) }
+            base += upper.replaceFirstChar { asciiLower(it) }
+        }
+    }
+
+    val variants = linkedSetOf<String>()
+    base.forEach { candidate ->
+        if (!options.leetVariants) {
+            variants += candidate
+        } else {
+            variants += leetVariants(candidate)
+        }
+    }
+    return TokenVariantStats(
+        total = variants.size.toLong(),
+        alphaFirst = variants.count { it.isNotEmpty() && isAsciiAlpha(it[0]) }.toLong(),
+    )
+}
+
+private fun leetVariants(token: String): List<String> {
+    val positions = buildList {
+        token.forEachIndexed { index, character ->
+            if (leetReplacement(character) != null && size < 8) add(index)
+        }
+    }
+    if (positions.isEmpty()) return listOf(token)
+    val variants = linkedSetOf<String>()
+    variants += token
+    val combinationCount = 1 shl positions.size
+    for (mask in 0 until combinationCount) {
+        val chars = token.toCharArray()
+        positions.forEachIndexed { bit, index ->
+            if (mask and (1 shl bit) != 0) {
+                leetReplacement(chars[index])?.let { chars[index] = it }
+            }
+        }
+        variants += String(chars)
+    }
+    return variants.toList()
+}
+
+private fun leetReplacement(character: Char): Char? = when (character) {
+    'a', 'A' -> '4'
+    'e', 'E' -> '3'
+    'i', 'I' -> '1'
+    'o', 'O' -> '0'
+    's', 'S' -> '5'
+    else -> null
+}
+
+private fun asciiLower(character: Char): Char =
+    if (character in 'A'..'Z') character + 32 else character
+
+private fun asciiUpper(character: Char): Char =
+    if (character in 'a'..'z') character - 32 else character
+
+private fun isAsciiAlpha(character: Char): Boolean =
+    character in 'a'..'z' || character in 'A'..'Z'
 
 private fun factorial(value: Int): Long {
     var result = 1L
     for (i in 2..value) result = safeMultiply(result, i.toLong())
     return result
 }
+
+private const val MAX_LENGTH_BOUND = 1024
 
 private fun safeAdd(left: Long, right: Long): Long {
     if (left == Long.MAX_VALUE || right == Long.MAX_VALUE) return Long.MAX_VALUE

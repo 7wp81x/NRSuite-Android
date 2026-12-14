@@ -81,6 +81,9 @@ internal fun WordlistGeneratorScreen(
     onGenerate:
         (WordlistGeneratorOptions, String, WordlistOutputFormat, Boolean) -> Unit,
     onCancel: () -> Unit,
+    onCountExact: (WordlistGeneratorOptions) -> Unit,
+    onCancelExactCount: () -> Unit,
+    onClearExactCount: () -> Unit,
     onUseInCracker: () -> Unit,
     onOpenWordlistManager: () -> Unit,
     modifier: Modifier = Modifier,
@@ -177,18 +180,18 @@ internal fun WordlistGeneratorScreen(
         includeSuffixes = includeSuffixes,
         suffixes = suffixes,
         alphaFirst = alphaFirst,
-    )
+    ).normalized()
     val validationError = options.validationError()
     val estimate = remember(options) { estimateWordlistGeneration(options) }
-    val estimateText = remember(estimate.upperBound, estimate.exceedsLimit) {
+    val estimateText = remember(estimate.upperBound) {
         val candidates = if (estimate.upperBound == Long.MAX_VALUE) {
-            "more than the output cap allows"
+            "more than the supported count"
         } else {
-            "${formatCount(estimate.upperBound)} combination(s)"
+            formatCount(estimate.upperBound)
         }
-        val suffix = if (estimate.exceedsLimit) " · may exceed 500 MB output cap" else ""
-        "Worst-case combinations: $candidates$suffix"
+        "Filtered candidates before dedup: $candidates"
     }
+    val capMayBind = estimate.exceedsLimit
     LaunchedEffect(
         tokens.toList(),
         minLengthText,
@@ -201,6 +204,7 @@ internal fun WordlistGeneratorScreen(
         suffixesText,
         alphaFirst,
     ) {
+        onClearExactCount()
         onConfigChanged(
             SavedWordlistGeneratorConfig(
                 tokens = tokens.toList(),
@@ -414,8 +418,74 @@ internal fun WordlistGeneratorScreen(
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontFamily = FontFamily.Monospace,
                     ),
-                    color = if (estimate.exceedsLimit) StatusAmber else NrOnSurfaceVariant,
+                    color = if (capMayBind) StatusAmber else NrOnSurfaceVariant,
                 )
+                if (capMayBind) {
+                    Text(
+                        text = "The 500 MB cap may bind before all filtered candidates are written. " +
+                            "Final count may also be lower due to duplicate-string removal.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StatusAmber,
+                    )
+                } else {
+                    Text(
+                        text = "Final count may be lower due to duplicate-string removal.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                }
+                if (capMayBind && !state.running) {
+                    if (state.counting) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            LinearProgressIndicator(modifier = Modifier.weight(1f))
+                            OutlinedButton(onClick = onCancelExactCount) {
+                                Text("Cancel count")
+                            }
+                        }
+                        state.exactCountStatus?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                ),
+                                color = NrOnSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { onCountExact(options) },
+                            enabled = validationError == null,
+                        ) {
+                            Text("Compute exact count")
+                        }
+                    }
+                }
+                val exactCountIsCurrent = state.exactCount != null &&
+                    state.exactCountOptions == options
+                if (exactCountIsCurrent) {
+                    Text(
+                        text = "Exact output count: ${formatCount(state.exactCount ?: 0L)}" +
+                            if (state.exactCountLimitReached) " (stopped at 500 MB cap)" else "",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                        ),
+                        color = StatusGreen,
+                    )
+                } else if (!state.counting) {
+                    state.exactCountStatus?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                            ),
+                            color = NrOnSurfaceVariant,
+                        )
+                    }
+                }
                 validationError?.let {
                     Text(
                         text = it,
@@ -577,11 +647,11 @@ internal fun WordlistGeneratorScreen(
     pendingLargeOutput?.let { request ->
         AlertDialog(
             onDismissRequest = { pendingLargeOutput = null },
-            title = { Text("Large output estimate") },
+            title = { Text("Output cap may bind") },
             text = {
                 Text(
-                    "$estimateText\n\nThe estimate exceeds the 500 MB output cap. " +
-                        "Generation will still run and stop cleanly at 500 MB. Continue?",
+                    "$estimateText\n\nThe 500 MB cap may be reached before all candidates " +
+                        "are written. Generation will stop cleanly at the cap. Continue?",
                     color = NrOnSurfaceVariant,
                 )
             },

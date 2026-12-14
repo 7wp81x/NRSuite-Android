@@ -99,6 +99,9 @@ internal fun WordlistGeneratorRoute(
             }
         },
         onCancel = viewModel::cancelWordlistGeneration,
+        onCountExact = viewModel::countWordlistCandidates,
+        onCancelExactCount = viewModel::cancelWordlistCandidateCount,
+        onClearExactCount = viewModel::clearWordlistExactCount,
         onUseInCracker = {
             val uri = state.outputUri?.let(Uri::parse)
             val name = state.outputName

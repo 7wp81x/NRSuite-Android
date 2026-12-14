@@ -1338,6 +1338,7 @@ class MainViewModel(internal val app: Application) {
     val wordlistGeneratorState: StateFlow<WordlistGeneratorUiState> =
         _wordlistGeneratorState.asStateFlow()
     internal var wordlistGeneratorJob: Job? = null
+    internal var wordlistCountJob: Job? = null
     internal val _wordlistDownloadState = MutableStateFlow(WordlistDownloadUiState())
     val wordlistDownloadState: StateFlow<WordlistDownloadUiState> =
         _wordlistDownloadState.asStateFlow()
@@ -2879,6 +2880,13 @@ class MainViewModel(internal val app: Application) {
     )
 
     fun cancelWordlistGeneration() = this.cancelWordlistGenerationImpl()
+
+    fun countWordlistCandidates(options: WordlistGeneratorOptions) =
+        this.countWordlistCandidatesImpl(options)
+
+    fun cancelWordlistCandidateCount() = this.cancelWordlistCandidateCountImpl()
+
+    fun clearWordlistExactCount() = this.clearWordlistExactCountImpl()
 
     fun loadWordlistDownloadState() = this.loadWordlistDownloadStateImpl()
 
