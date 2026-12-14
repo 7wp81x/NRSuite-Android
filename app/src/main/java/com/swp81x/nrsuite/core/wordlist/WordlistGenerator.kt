@@ -68,6 +68,9 @@ data class WordlistGeneratorOptions(
             "2020", "2021", "2022", "2023", "2024", "2025", "2026",
             "!!", "99", "01!",
         )
+
+        /** First-run tokens shown as ordinary removable token pills. */
+        val DEFAULT_STARTER_TOKENS = listOf("password", "12345", "secret")
     }
 }
 
@@ -75,16 +78,29 @@ data class WordlistGeneratorEstimate(
     val upperBound: Long,
     val estimatedOutputBytes: Long,
     val exceedsLimit: Boolean,
-)
+    val saturated: Boolean = false,
+) {
+    /** Average bytes per line including the trailing newline, when available. */
+    val averageLineBytes: Double
+        get() = if (upperBound > 0L && estimatedOutputBytes != Long.MAX_VALUE) {
+            estimatedOutputBytes.toDouble() / upperBound.toDouble()
+        } else {
+            0.0
+        }
+}
 
 /**
- * Fast combinatorial count of filtered token/variant sequences before
- * output-level duplicate-string removal.
+ * Fast combinatorial count and byte estimate for filtered token/variant
+ * sequences before output-level duplicate-string removal. The generated output
+ * contains every ordered non-empty token subset, plus suffix variants for full
+ * token sequences. This mirrors the native generator's traversal and line
+ * format, so it is normally exact except for duplicate strings formed by
+ * different token combinations.
  */
 fun estimateWordlistGeneration(options: WordlistGeneratorOptions): WordlistGeneratorEstimate {
     val normalized = options.normalized()
     if (normalized.tokens.isEmpty()) {
-        return WordlistGeneratorEstimate(0L, 0L, false)
+        return WordlistGeneratorEstimate(0L, 0L, false, saturated = false)
     }
 
     val maxLength = normalized.maxLength.coerceAtMost(MAX_LENGTH_BOUND)
@@ -95,7 +111,7 @@ fun estimateWordlistGeneration(options: WordlistGeneratorOptions): WordlistGener
             Triple(token.length, stats.total, if (normalized.alphaFirst) stats.alphaFirst else stats.total)
         }
     if (tokenStats.isEmpty()) {
-        return WordlistGeneratorEstimate(0L, 0L, false)
+        return WordlistGeneratorEstimate(0L, 0L, false, saturated = false)
     }
 
     val tokenCount = tokenStats.size
@@ -119,6 +135,7 @@ fun estimateWordlistGeneration(options: WordlistGeneratorOptions): WordlistGener
     }
 
     var baseCandidates = 0L
+    var baseBytes = 0L
     val factorial = LongArray(tokenCount + 1).also { it[0] = 1L }
     for (index in 1..tokenCount) {
         factorial[index] = safeMultiply(factorial[index - 1], index.toLong())
@@ -159,8 +176,14 @@ fun estimateWordlistGeneration(options: WordlistGeneratorOptions): WordlistGener
             val maxRest = (maxLength - firstLength).coerceAtMost(maxLength)
             if (minRest > maxRest) continue
             var restSequences = 0L
+            var restLineBytes = 0L
             for (length in minRest..maxRest) {
-                restSequences = safeAdd(restSequences, excluded[restCount][length])
+                val count = excluded[restCount][length]
+                restSequences = safeAdd(restSequences, count)
+                restLineBytes = safeAdd(
+                    restLineBytes,
+                    safeMultiply(count, (firstLength + length + 1).toLong()),
+                )
             }
             if (restSequences == 0L) continue
             val contribution = safeMultiply(
@@ -168,18 +191,34 @@ fun estimateWordlistGeneration(options: WordlistGeneratorOptions): WordlistGener
                 safeMultiply(factorial[restCount], restSequences),
             )
             baseCandidates = safeAdd(baseCandidates, contribution)
-            if (baseCandidates == Long.MAX_VALUE) saturated = true
+            baseBytes = safeAdd(
+                baseBytes,
+                safeMultiply(
+                    alphaVariants,
+                    safeMultiply(factorial[restCount], restLineBytes),
+                ),
+            )
+            if (baseCandidates == Long.MAX_VALUE || baseBytes == Long.MAX_VALUE) {
+                saturated = true
+            }
         }
     }
 
+    val allTokensFit = tokenStats.size == normalized.tokens.size
     val totalTokenLength = tokenStats.sumOf { it.first.toLong() }
-    val suffixCandidates = if (normalized.includeSuffixes) {
-        val validSuffixes = normalized.suffixes.count { suffix ->
-            totalTokenLength + suffix.length in normalized.minLength..maxLength
-        }.toLong()
-        if (validSuffixes == 0L) {
-            0L
-        } else {
+    var suffixCandidates = 0L
+    var suffixBytes = 0L
+    if (allTokensFit && normalized.includeSuffixes) {
+        var validSuffixCount = 0L
+        var validSuffixBytes = 0L
+        normalized.suffixes.forEach { suffix ->
+            val lineLength = totalTokenLength + suffix.length.toLong()
+            if (lineLength in normalized.minLength.toLong()..maxLength.toLong()) {
+                validSuffixCount = safeAdd(validSuffixCount, 1L)
+                validSuffixBytes = safeAdd(validSuffixBytes, lineLength + 1L)
+            }
+        }
+        if (validSuffixCount > 0L) {
             var fullSequences = 0L
             tokenStats.forEachIndexed { firstIndex, first ->
                 val alphaVariants = first.third
@@ -196,18 +235,21 @@ fun estimateWordlistGeneration(options: WordlistGeneratorOptions): WordlistGener
                     safeMultiply(factorial[tokenCount - 1], withoutFirst),
                 )
             }
-            safeMultiply(fullSequences, validSuffixes)
+            suffixCandidates = safeMultiply(fullSequences, validSuffixCount)
+            suffixBytes = safeMultiply(fullSequences, validSuffixBytes)
         }
-    } else {
-        0L
     }
 
     val upperBound = safeAdd(baseCandidates, suffixCandidates)
-    val estimatedOutputBytes = safeMultiply(upperBound, maxLength.toLong() + 1L)
+    val estimatedOutputBytes = safeAdd(baseBytes, suffixBytes)
+    val isSaturated = saturated ||
+        upperBound == Long.MAX_VALUE ||
+        estimatedOutputBytes == Long.MAX_VALUE
     return WordlistGeneratorEstimate(
-        upperBound = if (saturated) Long.MAX_VALUE else upperBound,
-        estimatedOutputBytes = if (saturated) Long.MAX_VALUE else estimatedOutputBytes,
-        exceedsLimit = saturated || estimatedOutputBytes > normalized.maxOutputBytes,
+        upperBound = if (isSaturated) Long.MAX_VALUE else upperBound,
+        estimatedOutputBytes = if (isSaturated) Long.MAX_VALUE else estimatedOutputBytes,
+        exceedsLimit = isSaturated || estimatedOutputBytes > normalized.maxOutputBytes,
+        saturated = isSaturated,
     )
 }
 

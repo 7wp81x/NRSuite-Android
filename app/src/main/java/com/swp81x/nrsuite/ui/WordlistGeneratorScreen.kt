@@ -41,12 +41,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +68,7 @@ import com.swp81x.nrsuite.ui.theme.StatusGreen
 import com.swp81x.nrsuite.ui.theme.StatusRed
 import kotlin.math.abs
 import kotlin.math.roundToLong
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -89,7 +90,6 @@ internal fun WordlistGeneratorScreen(
     modifier: Modifier = Modifier,
 ) {
     val clipboard = LocalClipboardManager.current
-    val focusManager = LocalFocusManager.current
     val tokens = remember {
         mutableStateListOf<String>().apply { addAll(initialConfig.tokens) }
     }
@@ -125,6 +125,17 @@ internal fun WordlistGeneratorScreen(
         outputFileName = normalizeWordlistOutputName(outputFileName, format)
     }
 
+    fun startGeneration(request: WordlistGenerateRequest, overwriteExisting: Boolean) {
+        // Generation supersedes an optional exact-output preview.
+        onCancelExactCount()
+        onGenerate(
+            request.options,
+            request.outputName,
+            request.outputFormat,
+            overwriteExisting,
+        )
+    }
+
     fun submitGenerate(request: WordlistGenerateRequest) {
         val normalizedName = normalizeWordlistOutputName(
             request.outputName,
@@ -133,12 +144,7 @@ internal fun WordlistGeneratorScreen(
         if (managedDestinationAvailable && normalizedName in existingManagedWordlistNames) {
             pendingOverwriteRequest = request.copy(outputName = normalizedName)
         } else {
-            onGenerate(
-                request.options,
-                normalizedName,
-                request.outputFormat,
-                false,
-            )
+            startGeneration(request.copy(outputName = normalizedName), overwriteExisting = false)
         }
     }
 
@@ -148,11 +154,11 @@ internal fun WordlistGeneratorScreen(
             tokens.add(clean)
         }
         if (value == tokenInput) tokenInput = ""
-        focusManager.clearFocus()
     }
 
     fun resetConfiguration() {
         tokens.clear()
+        tokens.addAll(WordlistGeneratorOptions.DEFAULT_STARTER_TOKENS)
         tokenInput = ""
         minLengthText = "8"
         maxLengthText = "20"
@@ -183,15 +189,73 @@ internal fun WordlistGeneratorScreen(
     ).normalized()
     val validationError = options.validationError()
     val estimate = remember(options) { estimateWordlistGeneration(options) }
-    val estimateText = remember(estimate.upperBound) {
-        val candidates = if (estimate.upperBound == Long.MAX_VALUE) {
-            "more than the supported count"
+    val estimateText = remember(
+        estimate.upperBound,
+        estimate.estimatedOutputBytes,
+        estimate.saturated,
+    ) {
+        if (estimate.saturated) {
+            "Estimated output: exceeds the supported count/size"
         } else {
-            formatCount(estimate.upperBound)
+            "Estimated output: ~${formatCount(estimate.upperBound)} lines · " +
+                "~${formatBytes(estimate.estimatedOutputBytes)}"
         }
-        "Filtered candidates before dedup: $candidates"
+    }
+    val estimateDetailText = remember(estimate.upperBound, estimate.estimatedOutputBytes) {
+        if (estimate.saturated || estimate.upperBound <= 0L) {
+            null
+        } else {
+            "Average line: ~${formatOneDecimal(estimate.averageLineBytes)} bytes " +
+                "(including newline)"
+        }
     }
     val capMayBind = estimate.exceedsLimit
+    val generationProgress = if (
+        state.running &&
+        estimate.upperBound > 0L &&
+        estimate.upperBound != Long.MAX_VALUE
+    ) {
+        (state.processed.toDouble() / estimate.upperBound.toDouble())
+            .coerceIn(0.0, 1.0)
+            .toFloat()
+    } else {
+        null
+    }
+    val exactCountProgress = if (
+        state.counting &&
+        estimate.upperBound > 0L &&
+        estimate.upperBound != Long.MAX_VALUE
+    ) {
+        (state.processed.toDouble() / estimate.upperBound.toDouble())
+            .coerceIn(0.0, 1.0)
+            .toFloat()
+    } else {
+        null
+    }
+    val latestState by rememberUpdatedState(state)
+    LaunchedEffect(options) {
+        onCancelExactCount()
+        onClearExactCount()
+    }
+    LaunchedEffect(options, nativeAvailable, validationError) {
+        if (!nativeAvailable || validationError != null) return@LaunchedEffect
+        val estimatedLines = estimate.upperBound
+        if (estimatedLines <= 0L ||
+            estimatedLines == Long.MAX_VALUE ||
+            estimatedLines > AUTO_EXACT_COUNT_MAX_LINES
+        ) {
+            return@LaunchedEffect
+        }
+        delay(AUTO_EXACT_COUNT_DEBOUNCE_MS)
+        val current = latestState
+        if (current.running ||
+            current.counting ||
+            (current.exactCount != null && current.exactCountOptions == options)
+        ) {
+            return@LaunchedEffect
+        }
+        onCountExact(options)
+    }
     LaunchedEffect(
         tokens.toList(),
         minLengthText,
@@ -204,7 +268,6 @@ internal fun WordlistGeneratorScreen(
         suffixesText,
         alphaFirst,
     ) {
-        onClearExactCount()
         onConfigChanged(
             SavedWordlistGeneratorConfig(
                 tokens = tokens.toList(),
@@ -262,21 +325,6 @@ internal fun WordlistGeneratorScreen(
                     keyboardActions = KeyboardActions(onDone = { addToken() }),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf("password", "12345", "secret")
-                        .filterNot { it in tokens }
-                        .forEach { suggestion ->
-                            SuggestedTokenPill(
-                                token = suggestion,
-                                enabled = !state.running,
-                                onClick = { addToken(suggestion) },
-                            )
-                        }
-                }
                 if (tokens.isNotEmpty()) {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -293,8 +341,9 @@ internal fun WordlistGeneratorScreen(
                     }
                 }
                 Text(
-                    text = "The generator shuffles these tokens into every possible ordered " +
-                        "combination, applies the selected transforms, and deduplicates the output.",
+                    text = "Starter tokens are loaded by default. Remove any you do not need; " +
+                        "Reset restores them. The generator combines the rest into every ordered " +
+                        "subset, applies the selected transforms, and deduplicates the output.",
                     style = MaterialTheme.typography.labelSmall,
                     color = NrOnSurfaceVariant,
                 )
@@ -420,28 +469,43 @@ internal fun WordlistGeneratorScreen(
                     ),
                     color = if (capMayBind) StatusAmber else NrOnSurfaceVariant,
                 )
+                estimateDetailText?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                }
                 if (capMayBind) {
                     Text(
-                        text = "The 500 MB cap may bind before all filtered candidates are written. " +
-                            "Final count may also be lower due to duplicate-string removal.",
+                        text = "The 500 MB cap may bind before all estimated candidates are written. " +
+                            "Actual lines can be lower when different token combinations form the " +
+                            "same string.",
                         style = MaterialTheme.typography.labelSmall,
                         color = StatusAmber,
                     )
                 } else {
                     Text(
-                        text = "Final count may be lower due to duplicate-string removal.",
+                        text = "Estimate is before duplicate-string removal; actual output can be smaller.",
                         style = MaterialTheme.typography.labelSmall,
                         color = NrOnSurfaceVariant,
                     )
                 }
-                if (capMayBind && !state.running) {
+                if (!state.running) {
                     if (state.counting) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            LinearProgressIndicator(modifier = Modifier.weight(1f))
+                            if (exactCountProgress != null) {
+                                LinearProgressIndicator(
+                                    progress = { exactCountProgress },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            } else {
+                                LinearProgressIndicator(modifier = Modifier.weight(1f))
+                            }
                             OutlinedButton(onClick = onCancelExactCount) {
                                 Text("Cancel count")
                             }
@@ -458,24 +522,33 @@ internal fun WordlistGeneratorScreen(
                     } else {
                         OutlinedButton(
                             onClick = { onCountExact(options) },
-                            enabled = validationError == null,
+                            enabled = validationError == null && nativeAvailable,
                         ) {
-                            Text("Compute exact count")
+                            Text("Calculate exact output")
                         }
+                        Text(
+                            text = "Auto-checks exact output for estimates up to " +
+                                "${formatCount(AUTO_EXACT_COUNT_MAX_LINES)} lines; tap to verify " +
+                                "larger outputs. No wordlist file is written.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NrOnSurfaceVariant,
+                        )
                     }
                 }
-                val exactCountIsCurrent = state.exactCount != null &&
+                val exactCountIsCurrent = !state.running &&
+                    state.exactCount != null &&
                     state.exactCountOptions == options
                 if (exactCountIsCurrent) {
                     Text(
-                        text = "Exact output count: ${formatCount(state.exactCount ?: 0L)}" +
+                        text = "Exact output: ${formatCount(state.exactCount ?: 0L)} lines · " +
+                            formatBytes(state.exactBytes ?: 0L) +
                             if (state.exactCountLimitReached) " (stopped at 500 MB cap)" else "",
                         style = MaterialTheme.typography.bodySmall.copy(
                             fontFamily = FontFamily.Monospace,
                         ),
                         color = StatusGreen,
                     )
-                } else if (!state.counting) {
+                } else if (!state.counting && !state.running) {
                     state.exactCountStatus?.let {
                         Text(
                             text = it,
@@ -561,11 +634,26 @@ internal fun WordlistGeneratorScreen(
                     )
                 }
                 if (state.running) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-                if (state.running) {
+                    if (generationProgress != null) {
+                        LinearProgressIndicator(
+                            progress = { generationProgress },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    if (estimate.upperBound > 0L && estimate.upperBound != Long.MAX_VALUE) {
+                        Text(
+                            text = "${formatCount(state.processed)} / " +
+                                "${formatCount(estimate.upperBound)} candidates checked",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                            ),
+                            color = NrOnSurfaceVariant,
+                        )
+                    }
                     Text(
-                        text = "${state.generated} candidate(s) · " +
+                        text = "${formatCount(state.generated)} lines · " +
                             "${formatBytes(state.bytesWritten)} written",
                         style = MaterialTheme.typography.bodySmall.copy(
                             fontFamily = FontFamily.Monospace,
@@ -574,7 +662,7 @@ internal fun WordlistGeneratorScreen(
                     )
                 } else if (state.completed) {
                     Text(
-                        text = "${state.generated} candidate(s) · " +
+                        text = "${formatCount(state.generated)} lines · " +
                             formatBytes(state.outputSizeBytes),
                         style = MaterialTheme.typography.bodySmall.copy(
                             fontFamily = FontFamily.Monospace,
@@ -621,7 +709,7 @@ internal fun WordlistGeneratorScreen(
             title = { Text("Reset generator configuration?") },
             text = {
                 Text(
-                    "This clears all tokens and restores the default settings, " +
+                    "This restores the starter tokens and default settings, " +
                         "including case variants, common suffixes, lengths, and output options.",
                     color = NrOnSurfaceVariant,
                 )
@@ -686,23 +774,13 @@ internal fun WordlistGeneratorScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TextButton(onClick = {
                         pendingOverwriteRequest = null
-                        onGenerate(
-                            request.options,
-                            request.outputName,
-                            request.outputFormat,
-                            false,
-                        )
+                        startGeneration(request, overwriteExisting = false)
                     }) {
                         Text("Keep both")
                     }
                     TextButton(onClick = {
                         pendingOverwriteRequest = null
-                        onGenerate(
-                            request.options,
-                            request.outputName,
-                            request.outputFormat,
-                            true,
-                        )
+                        startGeneration(request, overwriteExisting = true)
                     }) {
                         Text("Overwrite", color = StatusRed)
                     }
@@ -713,29 +791,6 @@ internal fun WordlistGeneratorScreen(
                     Text("Cancel")
                 }
             },
-        )
-    }
-}
-
-@Composable
-private fun SuggestedTokenPill(
-    token: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    Card(
-        onClick = onClick,
-        enabled = enabled,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-        ),
-        shape = RoundedCornerShape(50),
-    ) {
-        Text(
-            text = token,
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
         )
     }
 }
@@ -826,6 +881,9 @@ private fun formatCount(value: Long): String {
         }
     }
 }
+
+private const val AUTO_EXACT_COUNT_MAX_LINES = 250_000L
+private const val AUTO_EXACT_COUNT_DEBOUNCE_MS = 700L
 
 private data class WordlistGenerateRequest(
     val options: WordlistGeneratorOptions,

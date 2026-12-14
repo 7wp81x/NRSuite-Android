@@ -13,6 +13,7 @@ internal enum class WordlistGeneratorStatus {
 
 internal data class WordlistGeneratorProgress(
     val generated: Long,
+    val processed: Long,
     val duplicates: Long,
     val skipped: Long,
     val bytesWritten: Long,
@@ -21,6 +22,7 @@ internal data class WordlistGeneratorProgress(
 internal data class WordlistGeneratorResult(
     val status: WordlistGeneratorStatus,
     val generated: Long,
+    val processed: Long,
     val duplicates: Long,
     val skipped: Long,
     val bytesWritten: Long,
@@ -37,11 +39,13 @@ internal object NativeWordlistGenerator {
     fun generate(
         options: WordlistGeneratorOptions,
         outputPath: String,
+        countOnly: Boolean = false,
     ): WordlistGeneratorResult {
         if (!nativeReady) {
             return WordlistGeneratorResult(
                 status = WordlistGeneratorStatus.UNAVAILABLE,
                 generated = 0,
+                processed = 0,
                 duplicates = 0,
                 skipped = 0,
                 bytesWritten = 0,
@@ -62,10 +66,12 @@ internal object NativeWordlistGenerator {
             alphaFirst = normalized.alphaFirst,
             maxOutputBytes = normalized.maxOutputBytes,
             outputPath = outputPath,
+            countOnly = countOnly,
         )
         return WordlistGeneratorResult(
             status = statusFromNative(status),
             generated = generatedCountNative(),
+            processed = processedCountNative(),
             duplicates = duplicateCountNative(),
             skipped = skippedCountNative(),
             bytesWritten = bytesWrittenNative(),
@@ -78,10 +84,11 @@ internal object NativeWordlistGenerator {
 
     fun progress(): WordlistGeneratorProgress =
         if (!nativeReady) {
-            WordlistGeneratorProgress(0, 0, 0, 0)
+            WordlistGeneratorProgress(0, 0, 0, 0, 0)
         } else {
             WordlistGeneratorProgress(
                 generated = generatedCountNative(),
+                processed = processedCountNative(),
                 duplicates = duplicateCountNative(),
                 skipped = skippedCountNative(),
                 bytesWritten = bytesWrittenNative(),
@@ -109,6 +116,7 @@ internal object NativeWordlistGenerator {
         alphaFirst: Boolean,
         maxOutputBytes: Long,
         outputPath: String,
+        countOnly: Boolean,
     ): Int
 
     @Suppress("unused")
@@ -116,6 +124,9 @@ internal object NativeWordlistGenerator {
 
     @Suppress("unused")
     private external fun generatedCountNative(): Long
+
+    @Suppress("unused")
+    private external fun processedCountNative(): Long
 
     @Suppress("unused")
     private external fun duplicateCountNative(): Long

@@ -40,6 +40,14 @@ class WordlistGeneratorTest {
     }
 
     @Test
+    fun `saved generator defaults include removable starter tokens`() {
+        assertEquals(
+            listOf("password", "12345", "secret"),
+            SavedWordlistGeneratorConfig().tokens,
+        )
+    }
+
+    @Test
     fun `common defaults target short alpha first candidates`() {
         val defaults = WordlistGeneratorOptions(tokens = listOf("family", "dog"))
         assertEquals(8, defaults.minLength)
@@ -63,6 +71,8 @@ class WordlistGeneratorTest {
             ),
         )
         assertEquals(4L, plain.upperBound)
+        // "ab\n", "cd\n", "abcd\n", "cdab\n"
+        assertEquals(16L, plain.estimatedOutputBytes)
 
         val transformed = estimateWordlistGeneration(
             WordlistGeneratorOptions(
@@ -117,7 +127,7 @@ class WordlistGeneratorTest {
     }
 
     @Test
-    fun `custom suffix count contributes to estimate`() {
+    fun `custom suffix count and bytes contribute to estimate`() {
         val oneSuffix = estimateWordlistGeneration(
             WordlistGeneratorOptions(
                 tokens = listOf("abcd"),
@@ -125,7 +135,7 @@ class WordlistGeneratorTest {
                 maxLength = 32,
                 suffixes = listOf("123"),
             ),
-        ).upperBound
+        )
         val twoSuffixes = estimateWordlistGeneration(
             WordlistGeneratorOptions(
                 tokens = listOf("abcd"),
@@ -133,7 +143,29 @@ class WordlistGeneratorTest {
                 maxLength = 32,
                 suffixes = listOf("123", "!"),
             ),
-        ).upperBound
-        assertTrue(twoSuffixes > oneSuffix)
+        )
+        assertTrue(twoSuffixes.upperBound > oneSuffix.upperBound)
+        // Base "abcd\n" plus suffix lines "abcd123\n" and "abcd!\n".
+        assertEquals(2L, oneSuffix.upperBound)
+        assertEquals(13L, oneSuffix.estimatedOutputBytes)
+        assertEquals(3L, twoSuffixes.upperBound)
+        assertEquals(19L, twoSuffixes.estimatedOutputBytes)
+    }
+
+    @Test
+    fun `estimate is capped by length filters and excludes impossible full suffix sequences`() {
+        val estimate = estimateWordlistGeneration(
+            WordlistGeneratorOptions(
+                tokens = listOf("abcd", "toolongfortheconfiguredmax"),
+                minLength = 1,
+                maxLength = 8,
+                includeSuffixes = true,
+                suffixes = listOf("123"),
+            ),
+        )
+        // Only ordered subsets containing "abcd" can fit; no full sequence can
+        // exist because the second token is longer than maxLength.
+        assertEquals(1L, estimate.upperBound)
+        assertEquals(5L, estimate.estimatedOutputBytes)
     }
 }

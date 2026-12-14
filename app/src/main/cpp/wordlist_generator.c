@@ -46,6 +46,7 @@ static atomic_int g_cancel_requested = 0;
 static atomic_llong g_generated = 0;
 static atomic_llong g_duplicates = 0;
 static atomic_llong g_skipped = 0;
+static atomic_llong g_processed = 0;
 static atomic_llong g_bytes_written = 0;
 static atomic_int g_limit_reached = 0;
 static atomic_int g_memory_error = 0;
@@ -229,13 +230,14 @@ static int build_variants(const char *token, int case_variants, int leet_variant
 
 typedef struct {
     FILE *output;
-    hash_set dedup;
+    hash_set *dedup;
     int alpha_first;
     int min_length;
     int max_length;
     const char **suffixes;
     int suffix_count;
     long long max_output_bytes;
+    int count_only;
 } generate_context;
 
 static int emit_candidate(generate_context *ctx, const char *candidate) {
@@ -247,8 +249,11 @@ static int emit_candidate(generate_context *ctx, const char *candidate) {
         atomic_fetch_add_explicit(&g_skipped, 1, memory_order_relaxed);
         return 1;
     }
+    // Progress denominator: candidates that passed the same length/alpha
+    // filters as the Kotlin pre-generation estimate, before deduplication.
+    atomic_fetch_add_explicit(&g_processed, 1, memory_order_relaxed);
     uint64_t hash = hash64(candidate);
-    int inserted = hash_set_insert(&ctx->dedup, hash);
+    int inserted = hash_set_insert(ctx->dedup, hash);
     if (inserted < 0) {
         atomic_store_explicit(&g_memory_error, 1, memory_order_relaxed);
         return 0;
@@ -263,8 +268,11 @@ static int emit_candidate(generate_context *ctx, const char *candidate) {
         atomic_store_explicit(&g_limit_reached, 1, memory_order_relaxed);
         return 0;
     }
-    if (fputs(candidate, ctx->output) == EOF || fputc('\n', ctx->output) == EOF) {
-        return 0;
+    if (!ctx->count_only) {
+        if (ctx->output == NULL) return 0;
+        if (fputs(candidate, ctx->output) == EOF || fputc('\n', ctx->output) == EOF) {
+            return 0;
+        }
     }
     atomic_fetch_add_explicit(&g_generated, 1, memory_order_relaxed);
     atomic_fetch_add_explicit(&g_bytes_written, (long long)length + 1, memory_order_relaxed);
@@ -272,14 +280,14 @@ static int emit_candidate(generate_context *ctx, const char *candidate) {
 }
 
 static int build_sequence(generate_context *ctx, const string_vec *variants,
-                          const int *permutation, int depth, int token_count,
+                          int *used, int depth, int token_count,
                           char *built, int built_length) {
     if (atomic_load_explicit(&g_cancel_requested, memory_order_relaxed)) return 0;
+
+    // Each recursion level is an already-emitted ordered subset. Emit suffix
+    // variants only once all tokens are present, preserving the old output
+    // semantics without re-walking every prefix for every continuation.
     if (depth == token_count) {
-        // The unsuffixed complete sequence is emitted by the parent depth when
-        // it meets min_length. Emit suffix variants for every complete sequence
-        // here, including bases that are already long enough; suffixes must not
-        // be limited to padding short candidates.
         for (int i = 0; i < ctx->suffix_count; i++) {
             char suffixed[MAX_BUILT_LEN];
             int written = snprintf(suffixed, sizeof(suffixed), "%s%s", built, ctx->suffixes[i]);
@@ -289,45 +297,38 @@ static int build_sequence(generate_context *ctx, const string_vec *variants,
         return 1;
     }
 
-    int token_index = permutation[depth];
-    const string_vec *token_variants = &variants[token_index];
-    for (int i = 0; i < token_variants->count; i++) {
-        char next[MAX_BUILT_LEN];
-        int written;
-        if (built_length == 0) {
-            written = snprintf(next, sizeof(next), "%s", token_variants->items[i]);
-        } else {
-            written = snprintf(next, sizeof(next), "%s%s",
-                               built, token_variants->items[i]);
+    for (int token_index = 0; token_index < token_count; token_index++) {
+        if (used[token_index]) continue;
+        used[token_index] = 1;
+        const string_vec *token_variants = &variants[token_index];
+        for (int i = 0; i < token_variants->count; i++) {
+            char next[MAX_BUILT_LEN];
+            int written;
+            if (built_length == 0) {
+                written = snprintf(next, sizeof(next), "%s", token_variants->items[i]);
+            } else {
+                written = snprintf(next, sizeof(next), "%s%s",
+                                   built, token_variants->items[i]);
+            }
+            if (written < 0 || written >= (int)sizeof(next)) continue;
+            if (written > ctx->max_length) continue;
+            if (written >= ctx->min_length && !emit_candidate(ctx, next)) {
+                used[token_index] = 0;
+                return 0;
+            }
+            // Any longer candidate keeps this first character, so an
+            // alpha-first rejection here also prunes the entire subtree.
+            if (ctx->alpha_first && next[0] != '\0' &&
+                !isalpha((unsigned char)next[0])) {
+                continue;
+            }
+            if (!build_sequence(ctx, variants, used, depth + 1, token_count,
+                                next, written)) {
+                used[token_index] = 0;
+                return 0;
+            }
         }
-        if (written < 0 || written >= (int)sizeof(next)) continue;
-        if (written > ctx->max_length) continue;
-        if (written >= ctx->min_length && !emit_candidate(ctx, next)) return 0;
-        if (!build_sequence(ctx, variants, permutation, depth + 1, token_count,
-                            next, written)) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
-static int permute_tokens(generate_context *ctx, const string_vec *variants,
-                          int token_count, int *permutation, int *used, int depth) {
-    if (atomic_load_explicit(&g_cancel_requested, memory_order_relaxed)) return 0;
-    if (depth == token_count) {
-        char built[MAX_BUILT_LEN];
-        return build_sequence(ctx, variants, permutation, 0, token_count,
-                              built, 0);
-    }
-    for (int i = 0; i < token_count; i++) {
-        if (used[i]) continue;
-        used[i] = 1;
-        permutation[depth] = i;
-        if (!permute_tokens(ctx, variants, token_count,
-                            permutation, used, depth + 1)) {
-            return 0;
-        }
-        used[i] = 0;
+        used[token_index] = 0;
     }
     return 1;
 }
@@ -337,6 +338,7 @@ static void reset_counters(void) {
     atomic_store(&g_generated, 0);
     atomic_store(&g_duplicates, 0);
     atomic_store(&g_skipped, 0);
+    atomic_store(&g_processed, 0);
     atomic_store(&g_bytes_written, 0);
     atomic_store(&g_limit_reached, 0);
     atomic_store(&g_memory_error, 0);
@@ -353,7 +355,8 @@ Java_com_swp81x_nrsuite_core_wordlist_NativeWordlistGenerator_generateNative(
         jobjectArray j_suffixes,
         jboolean j_alpha_first,
         jlong j_max_output_bytes,
-        jstring j_output_path) {
+        jstring j_output_path,
+        jboolean j_count_only) {
     (void)thiz;
     if (pthread_mutex_trylock(&g_lock) != 0) return GEN_BUSY;
     reset_counters();
@@ -466,10 +469,11 @@ Java_com_swp81x_nrsuite_core_wordlist_NativeWordlistGenerator_generateNative(
 
     FILE *output = NULL;
     hash_set dedup = {0};
+    int count_only = j_count_only != JNI_FALSE;
     if (result == GEN_OK) {
         if (!hash_set_init(&dedup)) {
             result = GEN_MEMORY_ERROR;
-        } else {
+        } else if (!count_only) {
             output = fopen(output_path, "wb");
             if (output == NULL) result = GEN_IO_ERROR;
         }
@@ -477,21 +481,21 @@ Java_com_swp81x_nrsuite_core_wordlist_NativeWordlistGenerator_generateNative(
 
     if (result == GEN_OK) {
         static char output_buffer[1 << 20];
-        setvbuf(output, output_buffer, _IOFBF, sizeof(output_buffer));
+        if (output != NULL) setvbuf(output, output_buffer, _IOFBF, sizeof(output_buffer));
         generate_context ctx = {
             .output = output,
-            .dedup = dedup,
+            .dedup = &dedup,
             .alpha_first = j_alpha_first != JNI_FALSE,
             .min_length = j_min_length,
             .max_length = j_max_length,
             .suffixes = (const char **)suffix_values,
             .suffix_count = (int)suffix_count,
             .max_output_bytes = (long long)j_max_output_bytes,
+            .count_only = count_only,
         };
-        int permutation[MAX_TOKENS] = {0};
         int used[MAX_TOKENS] = {0};
-        if (!permute_tokens(&ctx, variants, token_count,
-                            permutation, used, 0)) {
+        char built[MAX_BUILT_LEN];
+        if (!build_sequence(&ctx, variants, used, 0, token_count, built, 0)) {
             if (atomic_load(&g_cancel_requested)) {
                 result = GEN_CANCELLED;
             } else if (atomic_load(&g_limit_reached)) {
@@ -502,8 +506,10 @@ Java_com_swp81x_nrsuite_core_wordlist_NativeWordlistGenerator_generateNative(
                 result = GEN_IO_ERROR;
             }
         }
-        if (fflush(output) != 0 && result == GEN_OK) result = GEN_IO_ERROR;
-        fclose(output);
+        if (output != NULL) {
+            if (fflush(output) != 0 && result == GEN_OK) result = GEN_IO_ERROR;
+            fclose(output);
+        }
         hash_set_free(&dedup);
     } else {
         hash_set_free(&dedup);
@@ -532,6 +538,14 @@ Java_com_swp81x_nrsuite_core_wordlist_NativeWordlistGenerator_generatedCountNati
     (void)env;
     (void)thiz;
     return (jlong)atomic_load(&g_generated);
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_swp81x_nrsuite_core_wordlist_NativeWordlistGenerator_processedCountNative(
+        JNIEnv *env, jobject thiz) {
+    (void)env;
+    (void)thiz;
+    return (jlong)atomic_load(&g_processed);
 }
 
 JNIEXPORT jlong JNICALL

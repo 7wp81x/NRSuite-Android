@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
 data class WordlistGeneratorUiState(
     val running: Boolean = false,
     val generated: Long = 0L,
+    val processed: Long = 0L,
     val duplicates: Long = 0L,
     val skipped: Long = 0L,
     val bytesWritten: Long = 0L,
@@ -38,6 +39,7 @@ data class WordlistGeneratorUiState(
     val limitReached: Boolean = false,
     val counting: Boolean = false,
     val exactCount: Long? = null,
+    val exactBytes: Long? = null,
     val exactCountStatus: String? = null,
     val exactCountLimitReached: Boolean = false,
     val exactCountOptions: WordlistGeneratorOptions? = null,
@@ -131,12 +133,26 @@ private fun MainViewModel.startWordlistGenerationInternal(
         status = "Generating…",
     )
     wordlistGeneratorJob = scope.launch(Dispatchers.IO) {
+        // Exact-output previews are optional. If the user starts generation
+        // while one is running, cancel it and wait for the native generator to
+        // release its lock before entering the real generation pass.
+        val activeCountJob = wordlistCountJob
+        if (activeCountJob != null) {
+            NativeWordlistGenerator.cancel()
+            activeCountJob.join()
+        }
+        if (!_wordlistGeneratorRunning.value) {
+            runCatching { temp.delete() }
+            return@launch
+        }
+        _wordlistGeneratorState.update { it.copy(counting = false) }
         val poll = launch {
             while (isActive && _wordlistGeneratorRunning.value) {
                 val progress = NativeWordlistGenerator.progress()
                 _wordlistGeneratorState.update { state ->
                     state.copy(
                         generated = progress.generated,
+                        processed = progress.processed,
                         duplicates = progress.duplicates,
                         skipped = progress.skipped,
                         bytesWritten = progress.bytesWritten,
@@ -151,6 +167,7 @@ private fun MainViewModel.startWordlistGenerationInternal(
             _wordlistGeneratorState.update {
                 it.copy(
                     generated = result.generated,
+                    processed = result.processed,
                     duplicates = result.duplicates,
                     skipped = result.skipped,
                     bytesWritten = result.bytesWritten,
@@ -259,7 +276,7 @@ internal fun MainViewModel.countWordlistCandidatesImpl(options: WordlistGenerato
     val validationError = normalized.validationError()
     if (validationError != null) {
         _wordlistGeneratorState.update {
-            it.copy(exactCountStatus = validationError, exactCount = null)
+            it.copy(exactCountStatus = validationError, exactCount = null, exactBytes = null)
         }
         return
     }
@@ -267,9 +284,11 @@ internal fun MainViewModel.countWordlistCandidatesImpl(options: WordlistGenerato
         it.copy(
             counting = true,
             exactCount = null,
+            exactBytes = null,
             exactCountStatus = "Counting…",
             exactCountLimitReached = false,
             exactCountOptions = normalized,
+            processed = 0L,
         )
     }
     wordlistCountJob = scope.launch(Dispatchers.IO) {
@@ -278,14 +297,20 @@ internal fun MainViewModel.countWordlistCandidatesImpl(options: WordlistGenerato
                 val progress = NativeWordlistGenerator.progress()
                 _wordlistGeneratorState.update {
                     it.copy(
-                        exactCountStatus = "Counting… ${progress.generated} candidate(s)",
+                        processed = progress.processed,
+                        bytesWritten = progress.bytesWritten,
+                        exactCountStatus = "Counting… ${progress.processed} candidate(s) checked",
                     )
                 }
                 delay(200L)
             }
         }
         try {
-            val result = NativeWordlistGenerator.generate(normalized, COUNT_ONLY_SINK_PATH)
+            val result = NativeWordlistGenerator.generate(
+                options = normalized,
+                outputPath = COUNT_ONLY_SINK_PATH,
+                countOnly = true,
+            )
             poll.cancel()
             when (result.status) {
                 WordlistGeneratorStatus.SUCCESS,
@@ -295,6 +320,7 @@ internal fun MainViewModel.countWordlistCandidatesImpl(options: WordlistGenerato
                     _wordlistGeneratorState.update {
                         it.copy(
                             exactCount = result.generated,
+                            exactBytes = result.bytesWritten,
                             exactCountLimitReached = limitReached,
                             exactCountStatus = if (limitReached) {
                                 "Exact count reached the 500 MB output cap."
@@ -304,7 +330,8 @@ internal fun MainViewModel.countWordlistCandidatesImpl(options: WordlistGenerato
                         )
                     }
                     appendLog(
-                        "Wordlist exact count: ${result.generated} candidate(s)" +
+                        "Wordlist exact count: ${result.generated} candidate(s), " +
+                            "${result.bytesWritten} output bytes" +
                             if (limitReached) " at the 500 MB cap." else ".",
                     )
                 }
@@ -344,6 +371,7 @@ internal fun MainViewModel.clearWordlistExactCountImpl() {
     _wordlistGeneratorState.update {
         it.copy(
             exactCount = null,
+            exactBytes = null,
             exactCountStatus = null,
             exactCountLimitReached = false,
             exactCountOptions = null,
