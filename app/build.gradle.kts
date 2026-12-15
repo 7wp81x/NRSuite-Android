@@ -49,7 +49,7 @@ android {
             "com.swp81x.nrsuite"
         }
         manifestPlaceholders["appLabel"] = if (mockReleaseData) "NRSuite Mock" else "NRSuite"
-        minSdk = 26
+        minSdk = 24
         targetSdk = 36
         versionCode = 18
         versionName = "1.1.0-beta.1"

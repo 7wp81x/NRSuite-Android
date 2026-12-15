@@ -1,6 +1,7 @@
 package com.swp81x.nrsuite
 
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.os.storage.StorageManager
 import com.swp81x.nrsuite.core.log.LogLevel
@@ -396,10 +397,12 @@ private fun MainViewModel.wordlistStoragePreflightError(
             "Need ${formatGeneratorBytes(requiredBytes)}, available ${formatGeneratorBytes(cacheFree)}."
     }
     val targetFree = runCatching {
-        val storage = app.getSystemService(StorageManager::class.java)
-        storage?.getAllocatableBytes(StorageManager.UUID_DEFAULT)
-    }.getOrNull() ?: runCatching {
-        Environment.getExternalStorageDirectory().usableSpace
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val storage = app.getSystemService(StorageManager::class.java)
+            storage?.getAllocatableBytes(StorageManager.UUID_DEFAULT)
+        } else {
+            Environment.getExternalStorageDirectory().usableSpace
+        }
     }.getOrNull()
     if (targetFree != null && targetFree < requiredBytes) {
         return "Not enough target storage to generate this wordlist. " +
