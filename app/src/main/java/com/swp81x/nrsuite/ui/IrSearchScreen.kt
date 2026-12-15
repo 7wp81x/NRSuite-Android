@@ -1,6 +1,5 @@
 package com.swp81x.nrsuite.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -8,7 +7,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,7 +79,6 @@ import com.swp81x.nrsuite.ui.components.NrSecondaryButton
 import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.components.NrStatusButton
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
-import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrSurface
 import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.categoryColor
@@ -649,7 +646,6 @@ private fun FoundCandidatesCard(
                     color = NrOnSurfaceVariant,
                     modifier = Modifier
                         .background(NrSurface, RoundedCornerShape(50))
-                        .border(0.5.dp, NrOutline, RoundedCornerShape(50))
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
@@ -668,7 +664,6 @@ private fun FoundCandidatesCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(NrSurface, RoundedCornerShape(8.dp))
-                            .border(0.5.dp, NrOutline, RoundedCornerShape(8.dp))
                             .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

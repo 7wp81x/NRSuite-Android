@@ -1,6 +1,5 @@
 package com.swp81x.nrsuite.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,7 +49,6 @@ import com.swp81x.nrsuite.ui.components.NrPrimaryButton
 import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.components.NrStatusButton
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
-import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrSurface
 import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.StatusAmber
@@ -182,7 +180,6 @@ fun IrJammerScreen(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = StatusRed.copy(alpha = 0.14f)),
-                border = BorderStroke(1.dp, StatusRed),
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Column(
@@ -226,8 +223,7 @@ fun IrJammerScreen(
         state.errorMessage?.let { error ->
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant),
-                border = BorderStroke(0.5.dp, StatusRed),
+                colors = CardDefaults.cardColors(containerColor = StatusRed.copy(alpha = 0.10f)),
                 shape = RoundedCornerShape(10.dp),
             ) {
                 Text(

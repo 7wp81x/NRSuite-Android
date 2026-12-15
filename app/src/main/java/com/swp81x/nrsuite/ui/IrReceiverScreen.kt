@@ -1,6 +1,5 @@
 package com.swp81x.nrsuite.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,7 +51,6 @@ import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.components.NrStatusButton
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
-import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrSurface
 import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.StatusAmber
@@ -190,8 +188,7 @@ fun IrReceiverScreen(
         if (errorMessage != null) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant),
-                border = BorderStroke(0.5.dp, StatusRed),
+                colors = CardDefaults.cardColors(containerColor = StatusRed.copy(alpha = 0.10f)),
                 shape = RoundedCornerShape(10.dp),
             ) {
                 Text(
@@ -208,14 +205,10 @@ fun IrReceiverScreen(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
                     containerColor = if (pendingCapture.overflow) {
-                        NrSurface
+                        StatusAmber.copy(alpha = 0.12f)
                     } else {
-                        StatusGreen.copy(alpha = 0.10f)
+                        StatusGreen.copy(alpha = 0.12f)
                     },
-                ),
-                border = BorderStroke(
-                    1.dp,
-                    if (pendingCapture.overflow) StatusAmber else StatusGreen,
                 ),
                 shape = RoundedCornerShape(12.dp),
             ) {

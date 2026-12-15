@@ -8,6 +8,7 @@ import com.swp81x.nrsuite.core.audit.WifiAutoAuditStage
 import com.swp81x.nrsuite.core.audit.WifiAutoAuditStageRecord
 import com.swp81x.nrsuite.core.audit.WifiAutoAuditStageStatus
 import com.swp81x.nrsuite.core.log.LogLevel
+import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.core.sniff.SniffRequest
 import com.swp81x.nrsuite.core.wifi.NetworkTarget
 import com.swp81x.nrsuite.core.wordlist.ManagedWordlist
@@ -77,6 +78,17 @@ internal fun MainViewModel.loadWifiAutoAuditSessionsImpl() {
 
 internal fun MainViewModel.scanWifiAutoAuditNetworksImpl() {
     if (_wifiAutoAuditState.value.running) return
+    val connection = _connectionState.value as? ConnectionState.Connected
+    if (connection == null) {
+        _wifiAutoAuditState.update { it.copy(error = "Connect to a device first.") }
+        return
+    }
+    if (connection.networkRunning) {
+        _wifiAutoAuditState.update {
+            it.copy(error = "Stop Web Mode before scanning for WiFi targets.")
+        }
+        return
+    }
     _wifiAutoAuditState.update { it.copy(scanning = true, error = null) }
     scanWifiForTargets()
     scope.launch {
@@ -233,6 +245,17 @@ internal fun MainViewModel.setWifiAutoAuditDeauthCountImpl(count: Int) {
 internal fun MainViewModel.startWifiAutoAuditImpl() {
     val state = _wifiAutoAuditState.value
     if (state.running) return
+    val connection = _connectionState.value as? ConnectionState.Connected
+    if (connection == null) {
+        _wifiAutoAuditState.update { it.copy(error = "Connect to a device first.") }
+        return
+    }
+    if (connection.networkRunning) {
+        _wifiAutoAuditState.update {
+            it.copy(error = "Stop Web Mode before starting WiFi Auto Audit.")
+        }
+        return
+    }
     val target = state.target ?: run {
         _wifiAutoAuditState.update { it.copy(error = "Select a target first.") }
         return

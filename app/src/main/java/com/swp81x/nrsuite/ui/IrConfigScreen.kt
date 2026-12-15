@@ -4,7 +4,6 @@ import android.widget.Toast
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,7 +56,6 @@ import com.swp81x.nrsuite.core.ir.IrScanProgress
 import com.swp81x.nrsuite.core.ir.IrTransmitBackend
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
-import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrSurface
 import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.StatusAmber
@@ -169,7 +167,7 @@ fun IrConfigScreen(
                                         )
                                         if (item == IrTransmitBackend.ESP32) {
                                             Text(
-                                                text = "Firmware IR TX pending",
+                                                text = "Uses the connected ESP32 IR TX GPIO",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = StatusAmber,
                                             )
@@ -190,8 +188,7 @@ fun IrConfigScreen(
         if (errorMessage != null) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant),
-                border = BorderStroke(0.5.dp, StatusRed),
+                colors = CardDefaults.cardColors(containerColor = StatusRed.copy(alpha = 0.10f)),
                 shape = RoundedCornerShape(10.dp),
             ) {
                 Text(
@@ -206,8 +203,7 @@ fun IrConfigScreen(
         if (statusMessage != null) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant),
-                border = BorderStroke(0.5.dp, StatusGreen),
+                colors = CardDefaults.cardColors(containerColor = StatusGreen.copy(alpha = 0.10f)),
                 shape = RoundedCornerShape(10.dp),
             ) {
                 Text(

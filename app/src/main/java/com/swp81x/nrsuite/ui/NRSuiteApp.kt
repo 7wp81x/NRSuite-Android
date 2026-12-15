@@ -232,7 +232,7 @@ internal fun moduleAccentCategory(moduleId: String?, fallback: String?): String?
 /** Radio-dependent modules that cannot run while the management AP/STA owns the radio. */
 internal val RADIO_CONFLICT_MODULE_IDS = setOf(
     "wifi", "sniff", "handshake_capture_usb", "hidden_ap", "probe_monitor", "channel_analyzer",
-    "beacon", "deauth", "portal", "evil_twin", "nrugochi",
+    "beacon", "deauth", "portal", "evil_twin", "nrugochi", "wifi_auto_audit",
     "deauth_detector", "rogue_ap", "client_presence",
     "wps_lock_detector", "wps_attempt_detector", "wps_pixie_live",
     "ble", "ble_scanner", "ble_profile", "tracker_detector",

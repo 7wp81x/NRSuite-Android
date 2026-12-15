@@ -3,7 +3,6 @@ package com.swp81x.nrsuite.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -75,7 +74,6 @@ import com.swp81x.nrsuite.core.ir.IrSignal
 import com.swp81x.nrsuite.core.ir.IrTransmitBackend
 import com.swp81x.nrsuite.ui.components.RoundedTabRow
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
-import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrSurface
 import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.StatusAmber
@@ -93,7 +91,7 @@ fun IrScreen(
     txAvailable: Boolean,
     backend: IrTransmitBackend,
     loopMode: Boolean,
-    activeLoopSignalId: String?,
+    activeLoopSignalIds: List<String>,
     loopIntervalMs: Int,
     scanProgress: IrScanProgress?,
     errorMessage: String?,
@@ -125,7 +123,7 @@ fun IrScreen(
             capabilities = capabilities,
             txAvailable = txAvailable,
             loopMode = loopMode,
-            activeLoopSignalId = activeLoopSignalId,
+            activeLoopSignalIds = activeLoopSignalIds,
             loopIntervalMs = loopIntervalMs,
             errorMessage = errorMessage,
             openedFromFinder = openedFromFinder,
@@ -423,10 +421,6 @@ private fun IrRemoteCard(
             .fillMaxWidth()
             .clickable(onClick = onOpen),
         colors = CardDefaults.cardColors(containerColor = NrSurface),
-        border = BorderStroke(
-            0.5.dp,
-            if (remote.favorite) StatusGreen.copy(alpha = 0.65f) else NrOutline,
-        ),
         shape = RoundedCornerShape(10.dp),
     ) {
         Row(
@@ -470,7 +464,7 @@ private fun IrRemoteDetail(
     capabilities: IrPhoneCapabilities,
     txAvailable: Boolean,
     loopMode: Boolean,
-    activeLoopSignalId: String?,
+    activeLoopSignalIds: List<String>,
     loopIntervalMs: Int,
     errorMessage: String?,
     openedFromFinder: Boolean,
@@ -514,12 +508,16 @@ private fun IrRemoteDetail(
             Switch(checked = loopMode, onCheckedChange = onSetLoopMode)
         }
 
-        val activeLoopName = remote.signals.firstOrNull { it.id == activeLoopSignalId }
-            ?.let { displayIrButtonName(it.name) }
+        val activeLoopIds = remember(activeLoopSignalIds) { activeLoopSignalIds.toSet() }
+        val activeLoopNames = remember(remote.signals, activeLoopSignalIds) {
+            activeLoopSignalIds.mapNotNull { id ->
+                remote.signals.firstOrNull { it.id == id }?.let { displayIrButtonName(it.name) }
+            }
+        }
         IrRemoteStaticStatus(
             errorMessage = errorMessage,
             transmitting = transmitting,
-            activeLoopName = activeLoopName,
+            activeLoopNames = activeLoopNames,
             loopMode = loopMode,
             onStopTransmission = onStopTransmission,
         )
@@ -545,7 +543,7 @@ private fun IrRemoteDetail(
                         IrButtonTile(
                             signal = signal,
                             enabled = txAvailable,
-                            activeLoop = activeLoopSignalId == signal.id,
+                            activeLoop = signal.id in activeLoopIds,
                             loopMode = loopMode,
                             onClick = {
                                 if (loopMode) onToggleSignal(signal) else onSendSignal(signal)
@@ -561,7 +559,7 @@ private fun IrRemoteDetail(
                         IrButtonTile(
                             signal = signal,
                             enabled = txAvailable,
-                            activeLoop = activeLoopSignalId == signal.id,
+                            activeLoop = signal.id in activeLoopIds,
                             loopMode = loopMode,
                             onClick = {
                                 if (loopMode) onToggleSignal(signal) else onSendSignal(signal)
@@ -591,13 +589,9 @@ private fun IrButtonTile(
             .clickable(enabled = enabled && encodable, onClick = onClick),
         colors = CardDefaults.cardColors(
             containerColor = when {
-                activeLoop -> MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)
+                activeLoop -> StatusGreen.copy(alpha = 0.14f)
                 else -> NrSurfaceVariant
             },
-        ),
-        border = BorderStroke(
-            if (activeLoop) 1.5.dp else 0.5.dp,
-            if (activeLoop) StatusGreen else NrOutline,
         ),
         shape = RoundedCornerShape(10.dp),
     ) {
@@ -613,7 +607,7 @@ private fun IrButtonTile(
             Text(
                 text = when {
                     !encodable -> "Unsupported"
-                    activeLoop -> if (loopMode) "Looping · tap to stop" else "Active"
+                    activeLoop -> if (loopMode) "In loop · tap to remove" else "Active"
                     loopMode -> "Tap to loop"
                     else -> signal.protocol ?: "Raw"
                 },
@@ -648,10 +642,8 @@ private fun IrMessages(
     if (errorMessage == null) return
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant),
-        border = BorderStroke(
-            0.5.dp,
-            MaterialTheme.colorScheme.error,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.10f),
         ),
         shape = RoundedCornerShape(10.dp),
     ) {
@@ -718,29 +710,33 @@ private fun isCommonIrButton(name: String): Boolean {
 private fun IrRemoteStaticStatus(
     errorMessage: String?,
     transmitting: Boolean,
-    activeLoopName: String?,
+    activeLoopNames: List<String>,
     loopMode: Boolean,
     onStopTransmission: () -> Unit,
 ) {
+    val loopSummary = when {
+        activeLoopNames.isEmpty() -> null
+        activeLoopNames.size <= 3 -> activeLoopNames.joinToString(", ")
+        else -> activeLoopNames.take(3).joinToString(", ") +
+            " +${activeLoopNames.size - 3} more"
+    }
     val text = when {
         errorMessage != null -> errorMessage
-        activeLoopName != null -> "Looping: $activeLoopName"
+        loopSummary != null -> "Looping: $loopSummary"
         transmitting -> "Transmitting..."
         else -> if (loopMode) {
-            "Loop mode on · tap a button to start or stop looping"
+            "Loop mode on · tap one or more buttons to loop"
         } else {
             "Ready · loop mode off"
         }
     }
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant),
-        border = BorderStroke(
-            0.5.dp,
-            when {
-                errorMessage != null -> MaterialTheme.colorScheme.error
-                activeLoopName != null -> StatusGreen
-                else -> NrOutline
+        colors = CardDefaults.cardColors(
+            containerColor = when {
+                errorMessage != null -> MaterialTheme.colorScheme.error.copy(alpha = 0.10f)
+                loopSummary != null -> StatusGreen.copy(alpha = 0.12f)
+                else -> NrSurfaceVariant
             },
         ),
         shape = RoundedCornerShape(10.dp),
@@ -752,10 +748,14 @@ private fun IrRemoteStaticStatus(
             Text(
                 text = text,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (errorMessage != null) MaterialTheme.colorScheme.error else NrOnSurfaceVariant,
+                color = when {
+                    errorMessage != null -> MaterialTheme.colorScheme.error
+                    loopSummary != null -> StatusGreen
+                    else -> NrOnSurfaceVariant
+                },
                 modifier = Modifier.weight(1f),
             )
-            if (activeLoopName != null) {
+            if (activeLoopNames.isNotEmpty()) {
                 TextButton(onClick = onStopTransmission) {
                     Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))

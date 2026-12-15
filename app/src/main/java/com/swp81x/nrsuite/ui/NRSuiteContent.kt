@@ -267,7 +267,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     val irCapabilities by viewModel.irCapabilities.collectAsState()
     val irTransmitBackend by viewModel.irTransmitBackend.collectAsState()
     val irLoopMode by viewModel.irLoopMode.collectAsState()
-    val irActiveLoopSignalId by viewModel.irActiveLoopSignalId.collectAsState()
+    val irActiveLoopSignalIds by viewModel.irActiveLoopSignalIds.collectAsState()
     val irLoopIntervalMs by viewModel.irLoopIntervalMs.collectAsState()
     val irStatusMessage by viewModel.irStatusMessage.collectAsState()
     val irErrorMessage by viewModel.irErrorMessage.collectAsState()
@@ -617,7 +617,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             else -> true
         }
         val blockedByWebMode = connected?.networkRunning == true &&
-            module.id in RADIO_CONFLICT_MODULE_IDS
+            (requiresDevice || module.id in RADIO_CONFLICT_MODULE_IDS)
         val featureSupported = when {
             // Connectivity configuration remains reachable when a separate
             // paired remote target exists, even if the attached USB firmware
@@ -1161,7 +1161,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             "Device needed" ->
                 "Connect your NRSuite ESP32 over USB-OTG to use ${module.title}."
             "Web mode active" ->
-                "Web Mode owns the radio. Stop Web Mode to use ${module.title}."
+                "Web Mode is active on this USB device. Stop Web Mode to use ${module.title}."
             "Not supported" ->
                 "This board doesn't support ${module.title}."
             "Firmware required" ->
@@ -1969,7 +1969,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     txAvailable = irReplayBackendAvailable,
                     backend = irTransmitBackend,
                     loopMode = irLoopMode,
-                    activeLoopSignalId = irActiveLoopSignalId,
+                    activeLoopSignalIds = irActiveLoopSignalIds,
                     loopIntervalMs = irLoopIntervalMs,
                     scanProgress = irScanProgress,
                     errorMessage = irErrorMessage,

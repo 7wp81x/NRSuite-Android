@@ -640,8 +640,9 @@ internal fun HomeScreen(
                     statusLabel = "Unavailable",
                 ),
             ).filterNot { category ->
-                !EXTERNAL_RADIO_MODULES_ENABLED &&
-                    category.name in setOf("NRF24", "CC1101")
+                category.name == "Networking" ||
+                    (!EXTERNAL_RADIO_MODULES_ENABLED &&
+                        category.name in setOf("NRF24", "CC1101"))
             }
             val remoteStatus = LocalRemoteStatus.current
             val categoriesWithActivity = categories.map { category ->
@@ -961,7 +962,7 @@ internal fun CategoryModulesScreen(
                 ) {
                     Text(
                         text = "Web Mode is active on the selected USB device. " +
-                            "Radio-dependent modules are unavailable until Web Mode is stopped.",
+                            "USB device features are unavailable until Web Mode is stopped.",
                         style = MaterialTheme.typography.bodySmall,
                         color = StatusAmber,
                         modifier = Modifier.padding(12.dp),

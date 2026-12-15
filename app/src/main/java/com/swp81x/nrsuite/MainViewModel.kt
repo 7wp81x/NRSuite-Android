@@ -257,6 +257,7 @@ class MainViewModel(internal val app: Application) {
 
     internal val usbOperationMutex = Mutex()
     internal val remoteHandshakeSyncMutex = Mutex()
+    internal val irTransmitMutex = Mutex()
 
     internal val autoHandshake = AutoHandshakeRuntime()
     val pwnModeQueueState get() = autoHandshake.pwnQueueState
@@ -718,8 +719,8 @@ class MainViewModel(internal val app: Application) {
     val irTransmitBackend: StateFlow<IrTransmitBackend> = _irTransmitBackend.asStateFlow()
     internal val _irLoopMode = MutableStateFlow(false)
     val irLoopMode: StateFlow<Boolean> = _irLoopMode.asStateFlow()
-    internal val _irActiveLoopSignalId = MutableStateFlow<String?>(null)
-    val irActiveLoopSignalId: StateFlow<String?> = _irActiveLoopSignalId.asStateFlow()
+    internal val _irActiveLoopSignalIds = MutableStateFlow<List<String>>(emptyList())
+    val irActiveLoopSignalIds: StateFlow<List<String>> = _irActiveLoopSignalIds.asStateFlow()
     internal val _irLoopIntervalMs = MutableStateFlow(250)
     val irLoopIntervalMs: StateFlow<Int> = _irLoopIntervalMs.asStateFlow()
     internal val _irPendingCapture = MutableStateFlow<IrReceivedSignal?>(null)

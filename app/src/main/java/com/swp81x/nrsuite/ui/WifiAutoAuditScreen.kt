@@ -234,6 +234,7 @@ internal fun WifiAutoAuditScreen(
                 ) {
                     AuditSetupCard(
                         state = state,
+                        connected = connected,
                         networks = networks,
                         managedWordlists = managedWordlists,
                         htmlTemplates = htmlTemplates,
@@ -490,6 +491,7 @@ internal fun WifiAutoAuditScreen(
 @Composable
 private fun AuditSetupCard(
     state: WifiAutoAuditUiState,
+    connected: Boolean,
     networks: List<NetworkTarget>,
     managedWordlists: List<ManagedWordlist>,
     htmlTemplates: List<HtmlTemplate>,
@@ -591,11 +593,18 @@ private fun AuditSetupCard(
                     )
                     OutlinedButton(
                         onClick = onScan,
-                        enabled = !state.scanning,
+                        enabled = connected && !state.scanning,
                     ) {
                         ScanButtonContent(
                             scanning = state.scanning,
                             idleLabel = "Scan WiFi for targets",
+                        )
+                    }
+                    if (!connected) {
+                        Text(
+                            text = "Connect a device before scanning for targets.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StatusAmber,
                         )
                     }
                     if (state.scanning) {
@@ -620,7 +629,7 @@ private fun AuditSetupCard(
                                     vendor = target.vendor,
                                     ouiWhitelisted = target.ouiWhitelisted,
                                     ouiBlacklisted = target.ouiBlacklisted,
-                                    enabled = !state.scanning,
+                                    enabled = connected && !state.scanning,
                                     onClick = { onSelectTarget(target) },
                                 )
                             }

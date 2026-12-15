@@ -36,6 +36,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -50,6 +51,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 
 private const val MAX_IR_FILE_BYTES = 8L * 1024L * 1024L
@@ -464,18 +466,29 @@ internal fun MainViewModel.sendIrSignalImpl(signal: IrSignal) {
         "Sending ${signal.name}: protocol=${signal.protocol ?: "raw"} " +
             "frequency=${encoded.frequencyHz} pattern=${encoded.timingsUs.size} backend=${_irTransmitBackend.value}",
     )
-    irTransmitJob = scope.launch(Dispatchers.IO) {
+    val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
         try {
             transmitIrEncoded(encoded)
-            _irStatusMessage.value = "Sent ${displayIrName(signal.name)}."
+            if (irTransmitJob == coroutineContext[Job]) {
+                _irStatusMessage.value = "Sent ${displayIrName(signal.name)}."
+            }
         } catch (t: Throwable) {
-            _irErrorMessage.value = t.message ?: "IR transmission failed."
+            if (t is CancellationException || !isActive) {
+                throw CancellationException("IR transmission cancelled.")
+            }
+            if (irTransmitJob == coroutineContext[Job]) {
+                _irErrorMessage.value = t.message ?: "IR transmission failed."
+            }
             Log.e("IrRemote", "IR transmission failed", t)
         } finally {
-            _irTransmitting.value = false
-            irTransmitJob = null
+            if (irTransmitJob == coroutineContext[Job]) {
+                _irTransmitting.value = false
+                irTransmitJob = null
+            }
         }
     }
+    irTransmitJob = job
+    job.start()
 }
 
 internal fun MainViewModel.toggleIrSignalImpl(signal: IrSignal) {
@@ -483,16 +496,46 @@ internal fun MainViewModel.toggleIrSignalImpl(signal: IrSignal) {
         sendIrSignalImpl(signal)
         return
     }
-    if (_irActiveLoopSignalId.value == signal.id) {
-        stopIrTransmissionImpl()
+    val current = _irActiveLoopSignalIds.value
+    val updated = if (signal.id in current) {
+        current.filterNot { it == signal.id }
+    } else {
+        current + signal.id
+    }
+    _irActiveLoopSignalIds.value = updated
+    if (updated.isEmpty()) {
+        stopIrTransmissionInternal(showStatus = false)
+        _irStatusMessage.value = "Loop stopped."
         return
     }
-    startIrLoopImpl(signal)
+    _irErrorMessage.value = null
+    _irTransmitting.value = true
+    _irStatusMessage.value = if (updated.size == 1) {
+        val selectedRemote = _irSelectedRemote.value
+        val name = selectedRemote?.signals
+            ?.firstOrNull { it.id == updated.first() }
+            ?.let { displayIrName(it.name) }
+            ?: "1 button"
+        "Looping $name."
+    } else {
+        "Looping ${updated.size} buttons."
+    }
+    if (signal.id in updated) markSelectedIrRemoteUsed()
+    if (irTransmitJob?.isActive != true) {
+        startIrLoopJob()
+    }
 }
 
 internal fun MainViewModel.setIrLoopModeImpl(enabled: Boolean) {
     _irLoopMode.value = enabled
-    if (!enabled) stopIrTransmissionInternal(showStatus = false)
+    // Switching loop mode always stops the current single-shot/loop job so a
+    // stale one-shot finally block cannot clear the next loop session.
+    stopIrTransmissionInternal(showStatus = false)
+    _irStatusMessage.value = if (enabled) {
+        "Loop mode on · tap one or more buttons to loop."
+    } else {
+        "Loop mode off."
+    }
 }
 
 internal fun MainViewModel.setIrTransmitBackendImpl(backend: IrTransmitBackend) {
@@ -515,7 +558,7 @@ private fun MainViewModel.stopIrTransmissionInternal(showStatus: Boolean) {
     irTransmitJob?.cancel()
     irTransmitJob = null
     _irTransmitting.value = false
-    _irActiveLoopSignalId.value = null
+    _irActiveLoopSignalIds.value = emptyList()
     if (showStatus) _irStatusMessage.value = "IR transmission stopped."
 }
 
@@ -524,49 +567,53 @@ internal fun MainViewModel.clearIrMessagesImpl() {
     _irErrorMessage.value = null
 }
 
-private fun MainViewModel.startIrLoopImpl(signal: IrSignal) {
-    val encoded = when (val result = IrProtocolEncoder.encode(signal)) {
-        is IrEncodeResult.Success -> result
-        is IrEncodeResult.Failure -> {
-            _irErrorMessage.value = result.message
-            return
-        }
-    }
-    val backendError = irBackendError()
-    if (backendError != null) {
-        _irErrorMessage.value = backendError
-        return
-    }
-
+private fun MainViewModel.startIrLoopJob() {
     irTransmitJob?.cancel()
-    _irErrorMessage.value = null
-    _irTransmitting.value = true
-    _irActiveLoopSignalId.value = signal.id
-    _irStatusMessage.value = "Looping ${displayIrName(signal.name)}."
-    markSelectedIrRemoteUsed()
-    Log.d(
-        "IrRemote",
-        "Looping ${signal.name}: protocol=${signal.protocol ?: "raw"} " +
-            "frequency=${encoded.frequencyHz} pattern=${encoded.timingsUs.size}",
-    )
-    irTransmitJob = scope.launch(Dispatchers.IO) {
+    irTransmitJob = null
+    val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+        var nextIndex = 0
         try {
-            while (isActive && _irActiveLoopSignalId.value == signal.id) {
+            while (isActive) {
+                val ids = _irActiveLoopSignalIds.value
+                if (ids.isEmpty() || !_irLoopMode.value) break
+                val targetId = ids[nextIndex % ids.size]
+                val selectedRemote = _irSelectedRemote.value
+                val signal = selectedRemote?.signals?.firstOrNull { it.id == targetId }
+                if (signal == null) {
+                    _irActiveLoopSignalIds.value = ids.filterNot { it == targetId }
+                    if (_irActiveLoopSignalIds.value.isEmpty()) break
+                    continue
+                }
+                val encoded = when (val result = IrProtocolEncoder.encode(signal)) {
+                    is IrEncodeResult.Success -> result
+                    is IrEncodeResult.Failure -> throw IllegalArgumentException(result.message)
+                }
                 transmitIrEncoded(encoded)
+                markSelectedIrRemoteUsed()
+                val updatedSize = _irActiveLoopSignalIds.value.size.coerceAtLeast(1)
+                nextIndex = (nextIndex + 1) % updatedSize
                 delay(_irLoopIntervalMs.value.toLong())
             }
         } catch (t: Throwable) {
-            if (t is kotlinx.coroutines.CancellationException) throw t
-            _irErrorMessage.value = t.message ?: "IR loop failed."
+            if (t is CancellationException || !isActive) {
+                throw CancellationException("IR loop cancelled.")
+            }
+            if (irTransmitJob == coroutineContext[Job]) {
+                _irErrorMessage.value = t.message ?: "IR loop failed."
+                _irActiveLoopSignalIds.value = emptyList()
+                _irTransmitting.value = false
+            }
             Log.e("IrRemote", "IR loop failed", t)
         } finally {
-            if (_irActiveLoopSignalId.value == signal.id) {
-                _irActiveLoopSignalId.value = null
+            if (irTransmitJob == coroutineContext[Job]) {
+                _irActiveLoopSignalIds.value = emptyList()
                 _irTransmitting.value = false
                 irTransmitJob = null
             }
         }
     }
+    irTransmitJob = job
+    job.start()
 }
 
 private fun MainViewModel.connectedEsp32(): ConnectionState.Connected? =
@@ -616,39 +663,43 @@ private fun MainViewModel.irBackendError(): String? {
 }
 
 private suspend fun MainViewModel.transmitIrEncoded(encoded: IrEncodeResult.Success) {
-    when (resolveIrBackend()) {
-        IrTransmitBackend.PHONE -> {
-            val result = irPhoneTransmitter.transmit(encoded.frequencyHz, encoded.timingsUs)
-            result.exceptionOrNull()?.let { throw it }
-        }
-        IrTransmitBackend.ESP32 -> {
-            val activeSession = session
-                ?: throw IOException("No ESP32 session is connected.")
-            val args = JSONObject().apply {
-                put("frequency_hz", encoded.frequencyHz)
-                put("repeat", 1)
-                put(
-                    "timings_us",
-                    JSONArray().apply {
-                        encoded.timingsUs.forEach { put(it) }
-                    },
-                )
+    // Serialize all IR backends. Cancelled loops/one-shots can otherwise
+    // overlap IR_TX_RAW commands and wedge the ESP32 RMT transmitter.
+    irTransmitMutex.withLock {
+        when (resolveIrBackend()) {
+            IrTransmitBackend.PHONE -> {
+                val result = irPhoneTransmitter.transmit(encoded.frequencyHz, encoded.timingsUs)
+                result.exceptionOrNull()?.let { throw it }
             }
-            val response = activeSession.sendCommand(
-                cmd = "IR_TX_RAW",
-                args = args,
-                timeoutMs = 8_000,
-            ) ?: throw IOException("ESP32 IR TX timed out.")
-            if (!response.optBoolean("ok")) {
-                throw IOException(
-                    response.optString("msg").takeIf { it.isNotBlank() }
-                        ?: "ESP32 IR TX failed.",
-                )
+            IrTransmitBackend.ESP32 -> {
+                val activeSession = session
+                    ?: throw IOException("No ESP32 session is connected.")
+                val args = JSONObject().apply {
+                    put("frequency_hz", encoded.frequencyHz)
+                    put("repeat", 1)
+                    put(
+                        "timings_us",
+                        JSONArray().apply {
+                            encoded.timingsUs.forEach { put(it) }
+                        },
+                    )
+                }
+                val response = activeSession.sendCommand(
+                    cmd = "IR_TX_RAW",
+                    args = args,
+                    timeoutMs = 8_000,
+                ) ?: throw IOException("ESP32 IR TX timed out.")
+                if (!response.optBoolean("ok")) {
+                    throw IOException(
+                        response.optString("msg").takeIf { it.isNotBlank() }
+                            ?: "ESP32 IR TX failed.",
+                    )
+                }
+                activeSession.updateIrStatus(response)
             }
-            activeSession.updateIrStatus(response)
+            null -> throw IOException("No IR transmitter is configured.")
+            IrTransmitBackend.AUTO -> throw IOException("IR backend resolution failed.")
         }
-        null -> throw IOException("No IR transmitter is configured.")
-        IrTransmitBackend.AUTO -> throw IOException("IR backend resolution failed.")
     }
 }
 
@@ -2250,6 +2301,8 @@ internal fun MainViewModel.startIrSearchImpl(
 ) {
     irSearchJob?.cancel()
     irSearchJob = null
+    stopIrTransmissionInternal(showStatus = false)
+    stopIrJammerImpl()
     if (category.isBlank() || category == "All categories") {
         _irSearchState.value = IrSearchUiState(
             runState = IrSearchRunState.ERROR,
@@ -2338,7 +2391,8 @@ internal fun MainViewModel.startIrSearchImpl(
 
 private fun MainViewModel.startIrSearchAutoJob() {
     irSearchJob?.cancel()
-    val job = scope.launch(Dispatchers.IO) {
+    irSearchJob = null
+    val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
         try {
             while (isActive) {
                 val state = _irSearchState.value
@@ -2357,8 +2411,8 @@ private fun MainViewModel.startIrSearchAutoJob() {
                     break
                 }
                 val candidate = state.currentCandidate ?: break
-                sendIrSearchCandidate(candidate)
                 val sentIndex = state.currentIndex
+                sendIrSearchCandidate(candidate)
                 var elapsed = 0
                 while (elapsed < state.intervalMs && isActive) {
                     delay(100)
@@ -2372,7 +2426,8 @@ private fun MainViewModel.startIrSearchAutoJob() {
                     }
                 }
                 val latest = _irSearchState.value
-                if (latest.autoStepping &&
+                if (isActive &&
+                    latest.autoStepping &&
                     latest.runState == IrSearchRunState.RUNNING &&
                     latest.currentIndex == sentIndex
                 ) {
@@ -2388,19 +2443,24 @@ private fun MainViewModel.startIrSearchAutoJob() {
                 }
             }
         } catch (t: Throwable) {
-            if (t is kotlinx.coroutines.CancellationException) throw t
-            _irSearchState.value = _irSearchState.value.copy(
-                runState = IrSearchRunState.ERROR,
-                autoStepping = false,
-                loopingCurrent = false,
-                errorMessage = t.message ?: "IR search failed.",
-            )
+            if (t is CancellationException || !isActive) {
+                throw CancellationException("IR search cancelled.")
+            }
+            if (irSearchJob == coroutineContext[Job]) {
+                _irSearchState.value = _irSearchState.value.copy(
+                    runState = IrSearchRunState.ERROR,
+                    autoStepping = false,
+                    loopingCurrent = false,
+                    errorMessage = t.message ?: "IR search failed.",
+                )
+            }
             Log.e("IrRemote", "IR search failed", t)
         } finally {
             if (irSearchJob == coroutineContext[Job]) irSearchJob = null
         }
     }
     irSearchJob = job
+    job.start()
 }
 
 internal fun MainViewModel.pauseIrSearchImpl() {
@@ -2445,10 +2505,11 @@ internal fun MainViewModel.nextIrSearchImpl() {
 private fun MainViewModel.moveIrSearchCandidate(delta: Int) {
     val state = _irSearchState.value
     if (state.candidates.isEmpty()) return
-    irSearchJob?.cancel()
-    irSearchJob = null
     val target = (state.currentIndex + delta).coerceIn(0, state.candidates.size - 1)
     if (state.loopingCurrent) {
+        // Keep the existing loop job alive. It observes currentIndex changes
+        // and sends the new candidate immediately instead of racing a second
+        // transmitter job against the cancelled one.
         _irSearchState.value = state.copy(
             currentIndex = target,
             runState = IrSearchRunState.RUNNING,
@@ -2456,17 +2517,21 @@ private fun MainViewModel.moveIrSearchCandidate(delta: Int) {
             loopingCurrent = true,
             message = "Looping candidate ${target + 1} of ${state.candidates.size}.",
         )
-        startIrSearchLoopJob()
-    } else {
-        _irSearchState.value = state.copy(
-            currentIndex = target,
-            runState = IrSearchRunState.PAUSED,
-            autoStepping = false,
-            loopingCurrent = false,
-            message = "Manual candidate ${target + 1} of ${state.candidates.size}.",
-        )
-        sendCurrentIrSearchCandidate()
+        if (irSearchJob?.isActive != true) {
+            startIrSearchLoopJob()
+        }
+        return
     }
+    irSearchJob?.cancel()
+    irSearchJob = null
+    _irSearchState.value = state.copy(
+        currentIndex = target,
+        runState = IrSearchRunState.PAUSED,
+        autoStepping = false,
+        loopingCurrent = false,
+        message = "Manual candidate ${target + 1} of ${state.candidates.size}.",
+    )
+    sendCurrentIrSearchCandidate()
 }
 
 internal fun MainViewModel.manualSendIrSearchImpl() {
@@ -2510,53 +2575,74 @@ internal fun MainViewModel.toggleIrSearchLoopImpl() {
 
 private fun MainViewModel.startIrSearchLoopJob() {
     irSearchJob?.cancel()
-    val job = scope.launch(Dispatchers.IO) {
+    irSearchJob = null
+    val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
         try {
             while (isActive) {
                 val latest = _irSearchState.value
                 if (!latest.loopingCurrent) break
                 val candidate = latest.currentCandidate ?: break
+                val sentIndex = latest.currentIndex
                 sendIrSearchCandidate(candidate)
                 var elapsed = 0
                 while (elapsed < latest.intervalMs && isActive) {
                     delay(100)
                     elapsed += 100
-                    if (!_irSearchState.value.loopingCurrent) break
+                    val current = _irSearchState.value
+                    if (!current.loopingCurrent || current.currentIndex != sentIndex) break
                 }
             }
         } catch (t: Throwable) {
-            if (t is kotlinx.coroutines.CancellationException) throw t
-            _irSearchState.value = _irSearchState.value.copy(
-                runState = IrSearchRunState.ERROR,
-                autoStepping = false,
-                loopingCurrent = false,
-                errorMessage = t.message ?: "IR search loop failed.",
-            )
+            if (t is CancellationException || !isActive) {
+                throw CancellationException("IR search loop cancelled.")
+            }
+            if (irSearchJob == coroutineContext[Job]) {
+                _irSearchState.value = _irSearchState.value.copy(
+                    runState = IrSearchRunState.ERROR,
+                    autoStepping = false,
+                    loopingCurrent = false,
+                    errorMessage = t.message ?: "IR search loop failed.",
+                )
+            }
+            Log.e("IrRemote", "IR search loop failed", t)
         } finally {
             if (irSearchJob == coroutineContext[Job]) irSearchJob = null
         }
     }
     irSearchJob = job
+    job.start()
 }
 
 private fun MainViewModel.sendCurrentIrSearchCandidate() {
     val candidate = _irSearchState.value.currentCandidate ?: return
-    scope.launch(Dispatchers.IO) {
+    irSearchJob?.cancel()
+    irSearchJob = null
+    val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
         try {
             sendIrSearchCandidate(candidate)
-            _irSearchState.value = _irSearchState.value.copy(
-                message = "Sent ${candidate.remoteName} · ${displayIrName(candidate.buttonName)}.",
-            )
+            if (irSearchJob == coroutineContext[Job]) {
+                _irSearchState.value = _irSearchState.value.copy(
+                    message = "Sent ${candidate.remoteName} · ${displayIrName(candidate.buttonName)}.",
+                )
+            }
         } catch (t: Throwable) {
-            if (t is kotlinx.coroutines.CancellationException) throw t
-            _irSearchState.value = _irSearchState.value.copy(
-                runState = IrSearchRunState.ERROR,
-                autoStepping = false,
-                loopingCurrent = false,
-                errorMessage = t.message ?: "IR search send failed.",
-            )
+            if (t is CancellationException || !isActive) {
+                throw CancellationException("IR search send cancelled.")
+            }
+            if (irSearchJob == coroutineContext[Job]) {
+                _irSearchState.value = _irSearchState.value.copy(
+                    runState = IrSearchRunState.ERROR,
+                    autoStepping = false,
+                    loopingCurrent = false,
+                    errorMessage = t.message ?: "IR search send failed.",
+                )
+            }
+        } finally {
+            if (irSearchJob == coroutineContext[Job]) irSearchJob = null
         }
     }
+    irSearchJob = job
+    job.start()
 }
 
 private suspend fun MainViewModel.sendIrSearchCandidate(candidate: IrSearchCandidate) {
@@ -2571,9 +2657,7 @@ private suspend fun MainViewModel.sendIrSearchCandidate(candidate: IrSearchCandi
         is IrEncodeResult.Success -> result
         is IrEncodeResult.Failure -> throw IllegalArgumentException(result.message)
     }
-    irPhoneTransmitter.transmit(encoded.frequencyHz, encoded.timingsUs)
-        .exceptionOrNull()
-        ?.let { throw it }
+    transmitIrEncoded(encoded)
     markIrRemoteUsed(remote.id)
 }
 
