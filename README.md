@@ -15,6 +15,8 @@ Install the Android app, flash an ESP32 over USB-OTG with NRSuite firmware, and 
 
 > **Authorized use only.** NRSuite is for security research and testing on networks and devices you own or are explicitly authorized to test. See [LEGAL.md](./LEGAL.md).
 
+**Current beta candidate:** Android `1.1.0-beta.1` / firmware `1.1.0-beta.1` — protocol `1.0 / proto_minor 4`, minimum Android 7.0 (API 24). Beta features remain subject to change before the 1.1.0 stable release.
+
 ---
 
 ## Quick Start
@@ -92,15 +94,16 @@ Not every ESP32 variant supports every capability. Check your board before relyi
 | ESP32-S3 | ✅ | ✅ | ✅ | ❌ |
 | ESP32-C5 | ✅ | ✅ | ❌ | ✅ |
 
-See [nrsuite-firmware](https://github.com/7wp81x/nrsuite-firmware) for the authoritative per-board build matrix - this table covers core transport capabilities, not every individual module.
+See [nrsuite-firmware](https://github.com/7wp81x/nrsuite-firmware) for the authoritative per-board build matrix - this table covers core transport capabilities, not every individual module. Remote Mode and the HTTP API are only available on firmware advertising `network_mode`/`http_api`; ESP32-S2 builds disable Remote Mode and Remote Capture.
 
 <details>
 <summary><strong>WiFi Recon</strong></summary>
 
 - [x] **Wi-Fi Scan** - AP/channel discovery with SSID, BSSID, RSSI, security, and WPS flags; AUTO 2.4/5 GHz and regulatory-country channel filtering on C5-capable firmware; serialized/reliable scans with retry, previous-result preservation, and response-vs-event transport diagnostics
-- [x] **Packet Sniffer** - monitor-mode capture with PCAP export; per-module Auto/2.4/5 GHz hopping, target-channel-aware fixed capture, and retrying deauth assist that starts after the sniffer
+- [x] **Packet Capture** - monitor-mode capture with PCAP export; per-module Auto/2.4/5 GHz hopping, target-channel-aware fixed capture, and retrying deauth assist; explicit session ownership keeps live results scoped to the owning capture module
+- [x] **Handshake Capture** - dedicated USB EAPOL capture with target scan/selection, passive or active/deauth mode, configurable deauth count/interval/retry, capture-overwrite confirmation, and M1–M4 milestone/metric display
 - [x] **Probe Request Monitor** - probe requests by MAC/SSID/channel/RSSI with vendor and randomized-MAC indication
-- [x] **Channel Analyzer** - FAB-driven scan with overlapping per-AP signal curves, 2.4/5 GHz colors, selected-channel detail, 0.75x–4x zoom, and a scrollable nearby-AP list sorted by RSSI with band filters and WPS/security metadata
+- [x] **WiFi Signal Graph** - viewport canvas with 2.4 GHz channels 1–14, observed-only 5 GHz channels, All/Selected AP filters, stable per-AP colors, tap channel/AP selection and selected-AP details, one-finger pan, pinch zoom, and 0.5×–4× manual zoom (no Fit/auto-fit)
 - [x] **Hidden AP Revealer** - passive hidden AP detection, probe-request SSID candidates, and association-based SSID resolution
 
 </details>
@@ -108,15 +111,16 @@ See [nrsuite-firmware](https://github.com/7wp81x/nrsuite-firmware) for the autho
 <details>
 <summary><strong>WiFi Attacks</strong></summary>
 
-- [x] **WPS Pixie Dust** - live registrar flow with module-isolated target scans, AP-lock preflight, M3-only capture, on-phone Pixiewps recovery, same-session recovered-PIN continuation, and PIN/PSK persistence on all supported ESP32 targets
-- [x] **Evil Twin** - rogue AP with captive-portal HTML, captured-password verification, persistent results after auto-stop, FAB start/stop progress, and dedicated visitor/metric logs
-- [x] **Captive Portal** - file-backed custom HTML, GET and POST form capture, persistent HTTP/DNS listeners across restarts, hidden helper-AP restore, bounded visitor logging, and separate Portal/Evil Twin metrics
-- [x] **NRuGochi** - Pwnagotchi-style channel-density RECON/INTERACT loop, multi-AP authorized deauth with frame telemetry, all-EAPOL/all-beacon capture, per-BSSID `HS_<BSSID>.pcap` output, mood UI, and today/total stats
-- [x] **Deauth** - finite burst or unlimited loop until stopped, with elapsed time, frames/sec, sent/failed telemetry, multi-target selection, and app-side per-target channel hopping
-- [x] **Beacon** - broadcast custom or hidden SSIDs; Overview / SSID Lists tabs, saved-list CRUD, and a built-in short-form Rickroll preset
-- [x] **HTML Template Manager** - shared Portal/Evil Twin template tab with template dropdown, custom-file picker, import, rename, delete, SHA-256 duplicate rejection, 16 KB warning, 24 KB hard limit, and start-time firmware heap preflight
+- [x] **WiFi Auto Audit** - single-target workflow with WPS Pixie, PMKID stage (firmware support required/unavailable), USB handshake capture, Evil Twin fallback, and WPA/WPA2 Cracker stages; target scanning, plan/timeout/deauth settings, persisted WiFi tool defaults, pause/resume/skip/stop, session history/timeline/resume, and JSON report export
+- [x] **WPS Pixie Dust** - live registrar flow with module-isolated target scans, AP-lock preflight, M3-only capture, on-phone Pixiewps recovery, same-session recovered-PIN continuation, and PIN/PSK persistence; Auto Pixie processes the current scan snapshot strongest-first, one target at a time, stopping after the first PSK, and uses -75 dBm as a recommended threshold with weak-target warnings/confirmation (`Try anyway`; `Recommended only`/`Try all`) rather than a hard cap
+- [x] **Evil Twin** - rogue AP with captive-portal HTML, captured-password verification, consolidated source-scoped credential card with verification status, persistent results after auto-stop, FAB start/stop progress, visitor Kick controls, and dedicated visitor/metric logs
+- [x] **Captive Portal** - file-backed custom HTML, GET and POST form capture, persistent HTTP/DNS listeners across restarts, hidden helper-AP restore, bounded visitor records with active/idle/submitted/kicked state and manual Kick, collapsible advanced portal options, and separate Portal/Evil Twin metrics
+- [x] **NRuGochi** - Pwnagotchi-style channel-density RECON/INTERACT loop, multi-AP authorized deauth with frame telemetry, all-EAPOL/all-beacon capture, per-BSSID `HS_<BSSID>.pcap` output, device-scaled candidate limits (1,000/5,000/10,000), compressed wordlist input, external/SAF captures, managed `NRuGochi/` export, unread Captured badge, compact recon summary, and today/total stats
+- [x] **Deauth** - finite burst or unlimited loop until stopped, with elapsed time, frames/sec, sent/failed telemetry, multi-target selection, and target-derived channel scheduling
+- [x] **Beacon** - broadcast custom or hidden SSIDs; Overview / SSID Lists tabs with saved-list picker, saved-list CRUD, and a built-in short-form Rickroll preset
+- [x] **HTML Template Manager** - shared SAF-backed `NRSuite/Portals/` library with original filename preservation, import, rename, delete, refresh, UTF-8/size validation, SHA-256 duplicate rejection, 16 KB warning, 24 KB hard limit, and start-time firmware heap preflight
 - [x] **Portal authoring guide** - [Captive Portal / Evil Twin HTML authoring](https://7wp81x.github.io/NRSuite-Docs/resources/portal-templates/)
-- [ ] **PMKID Capture**
+- [ ] **PMKID Capture** - the Auto Audit PMKID stage is visible but reports firmware support required; capture/verification is not yet implemented
 
 </details>
 
@@ -140,17 +144,30 @@ See [`../WIFI-AUTOMATION-ROADMAP.md`](../WIFI-AUTOMATION-ROADMAP.md) for the ful
 
 - [x] Credential Manager QR sharing
 - [x] resumable WPA cracker jobs, multiple/compressed wordlists, direct handshake linkage, and `.22000` export
-- [ ] single-target Wifite-style Auto Capture + Crack; Evil Twin remains explicitly confirmed
+- [x] single-target WiFi Auto Audit (WPS Pixie, handshake capture, WPA/WPA2 Cracker, and explicitly confirmed Evil Twin fallback; PMKID remains unavailable)
 - [ ] custom STA/AP MAC configuration and a separate experimental repeater prototype
 
 </details>
 
 <details>
-<summary><strong>Credentials</strong></summary>
+<summary><strong>Remote Mode / Remote API / Remote Capture v2</strong></summary>
 
-- [x] **Credential Manager** - local storage and management of captured credentials, with compact Evil Twin/WPA Cracker/WPS Pixie rows and a separate WPS PIN row; per-credential standard Wi-Fi QR generated locally with ZXing, QR image sharing/payload copy, and WPS PIN kept separate
-- [x] **WPA/WPA2 Cracker** - offline dictionary cracking with WPA*02 `.22000` import, multi-target/select-all and manual single-target modes, best M1/M2 selection, pause/resume, foreground progress, and checkpointed sessions
-- [x] **PCAP to .hs22000** - multi-select classic PCAP merge into a Hashcat `.22000` file; automatic best-handshake-per-BSSID+station dedupe; automatic SSID extraction; dropdown-based BSSID→ESSID overrides; preview, successful-export display, and malformed/missing-SSID reporting
+- [x] **Remote Mode Config** - Access Point or Station mode, SSID/password/channel/hidden-SSID controls, API pairing-key creation/rotation/clearing, encrypted phone-side key storage, device-side hashed key storage, READY/ERROR API state checks, heap/uptime/reset-reason telemetry, remote stop, and remote reboot
+- [x] **Client Mode Config** - Station and AP+STA client workflows with client connection status on Home; the Networking category is hidden from the Home grid but remains available through the module catalog
+- [x] **Remote Handshake Capture** - remote target scan, passive or active/deauth modes, timeout and capture-window handling, M1–M4 milestones, frames/dropped/file metrics, automatic/manual PCAP download, overwrite handling, sharing, and loading into WPA/WPA2 Cracker or Evil Twin
+- [x] **Remote Captive Portal / Remote Evil Twin** - chunked remote template upload with progress/status/reset, live events and submission polling with cursors/dedupe, visitor listing/kicking, captured-credential routing through the shared pipeline, and Remote Evil Twin EAPOL/handshake download and analysis
+- [x] **Remote Evil Twin Sessions** - separate pending-candidate session history with late handshake attachment from saved captures, custom PCAP, or `.22000`, candidate re-verification, verified-password promotion to Credential Manager, and confirmed deletion
+- [x] **Remote API client** - expected-device/API-version/key validation, read-only endpoint handling, per-device network profiles, automatic API checks, and handoff to Wi-Fi settings when the phone must reconnect to the management AP
+
+</details>
+
+<details>
+<summary><strong>Data</strong></summary>
+
+- [x] **Credential Manager** - local storage and management of captured credentials with source-scoped filters, duplicate-session cleanup across Evil Twin/WPA Cracker/WPS Pixie, consolidated Evil Twin verification card, compact rows, and a separate WPS PIN row; per-credential standard Wi-Fi QR generated locally with ZXing
+- [x] **PCAP Manager** - app-local and selected-SAF-root capture inventory with size/date, SHA-256, handshake counts, SSID/BSSID metadata, content-hash duplicate detection, reference protection, search/filters, open-in-cracker, sharing, confirmed single/multi-delete, and explicit external-SAF deletion warnings
+- [x] **Wordlist Manager** - managed `NRSuite/Wordlists/` import, validation, rename, delete, refresh, size/date metadata, duplicate handling, and a pinned SecLists downloader with expected size/SHA-256 verification, license/about details, and cancellable downloads
+- [x] **Mass Storage** - list/delete files on ESP32 flash and enter USB MSC mode
 
 </details>
 
@@ -179,8 +196,12 @@ Provision, monitor, and control the ESP-NOW mesh from its own module. The underl
 </details>
 
 <details>
-<summary><strong>Tools</strong></summary>
+<summary><strong>Utilities</strong></summary>
 
+- [x] **WPA/WPA2 Cracker** - offline dictionary cracking with native ARM C batch backend, Auto/Kotlin/Native engine switch, Kotlin fallback, configurable 1–30 second benchmarks, selectable worker counts, native candidate counting, 500 ms rolling progress/ETA, throttled automatic PCAP scan, saved/custom/`.22000` sources, multi-target select-all, pause/resume, checkpointed resume sessions, and compressed/managed/custom wordlists
+- [x] **PCAP to .hs22000** - multi-select classic PCAP merge into a Hashcat `.22000` file; automatic best-handshake-per-BSSID+station dedupe; automatic SSID extraction; dropdown-based BSSID→ESSID overrides; preview, successful-export display, and malformed/missing-SSID reporting
+- [x] **Wordlist Generator** - native C generator/counter with ordered token subsets, up to 64 tokens, case/leet transforms, common/custom suffixes, min/max length, alpha-first filtering, deduplication, 500 MB output cap, estimates, automatic exact counting, GZIP output, managed `NRSuite/Wordlists/` or SAF output, and starter-token controls
+- [x] **DuckyScript Studio** - Library / Editor / Download tabs, search/import/save/save-as/export/delete, BadUSB and BLE HID handoff, SAF-backed `DuckyLibrary/Local` with exports and legacy migration, and a remote payload catalog with platform/category filters, search, refresh, and installation
 - [x] **MAC Lookup** - offline OUI/vendor lookup using the bundled local OUI snapshot, with locally-administered/multicast indicators and copy/share actions; no map or network request
 - [x] **BSSID Geolocation** - offline OUI/vendor lookup plus approximate Wi-Fi access-point location, persistent lookup history, and an embedded Leaflet map with external Google Maps fallback
 
@@ -189,7 +210,6 @@ Provision, monitor, and control the ESP-NOW mesh from its own module. The underl
 <details>
 <summary><strong>HID / BadUSB</strong></summary>
 
-- [x] **Ducky Editor** - create, import, and export DuckyScript payloads
 - [x] **BLE HID** - BadBLE payloads and realtime keyboard input, Bluetooth LE keyboard/mouse HID and DuckyScript payloads
 - [x] **BadUSB** - native USB HID payload injection
 - [x] **PIN Bruteforce** - supervised native-HID range/wordlist tester; one-shot boot-arm like BadUSB; max-attempt cap, progress/ETA, configurable typing/start delays, saved sessions, compact attempt feed
@@ -212,32 +232,11 @@ Provision, monitor, and control the ESP-NOW mesh from its own module. The underl
 
 </details>
 
-<details>
-<summary><strong>Terminal / Termux SSH</strong></summary>
-
-- [x] **Native SSH terminal** - local Termux OpenSSH connection at `127.0.0.1:8022`, forced `nrsuite` username for local connections, native terminal emulator, multiple shell tabs, PTY resize, scrollback, selection, and clipboard support
-- [x] **Ed25519 / RSA public-key authentication** - encrypted key import, JSch BouncyCastle Ed25519 support, key fingerprint display, public-key-only auth, and pinned host-key validation
-- [x] **Autoconnect and recovery** - one connection attempt per Terminal visit, setup/connecting status, manual disconnect behavior, and explicit force reconnect
-- [x] **Terminal settings** - 34 dp default font size, block cursor, 500 ms blink, pinch-to-zoom, keyboard toggle, and IME-aware extra-key rows
-- [x] **Terminal Shortcuts** - quick bottom sheet, search, category filters, run modes, Home pinning, confirmation, `{{parameter}}` forms with command previews, and built-in editable examples
-- [x] **Tab/session safety** - closing the last tab is disabled; Disconnect SSH is the explicit transport-close action
-- [x] **Terminal guide** - [Termux SSH setup, auth, shortcuts, and troubleshooting](https://7wp81x.github.io/NRSuite-Docs/android/terminal-guide/)
-- [ ] **Termux tools** - planned Nmap topology visualization, PCAP workflows, and optional Wireshark through Termux:X11
-
-</details>
-
-
-<details>
-<summary><strong>Storage</strong></summary>
-
-- [x] **Mass Storage** - list/delete files on ESP32 flash and enter USB MSC mode
-
-</details>
 
 <details>
 <summary><strong>Firmware</strong></summary>
 
-- [x] **Firmware Flasher** - flash merged NRSuite firmware directly from the app over USB; supports ESP32, S2, S3, C3, and C5 images with target-chip validation, esptool-aligned reset timing, C5 SYNC/SPI-attach handling, TinyUSB-to-ROM bootloader restart, automatic manual-recovery fallback, and background foreground-service progress notification
+- [x] **Firmware Flasher** - flash merged NRSuite firmware directly from the app over USB; supports ESP32, S2, S3, C3, and C5 images with target-chip validation, esptool-aligned reset timing, C5 SYNC/SPI-attach handling, TinyUSB-to-ROM bootloader restart, manual bootloader recovery gated to handshake/write failures, firmware checksum sidecars, custom hex flash offsets with alignment/range validation, NVS re-pair guidance, and background foreground-service progress notification
 - [x] **Serial Monitor** - generalized raw USB serial monitor for any ESP32 or USB-UART firmware, with optional timestamps, text/hex modes, wrap/follow controls, smooth pinch and button zoom, compact send bar, TX echo, chunk/UTF-8-safe line assembly, clipboard copy, bounded retention, and visible export feedback
 - [x] **Persistent firmware device ID** - `NRxxxxxxx` NVS ID shown in the app so devices remain identifiable across reconnects
 - [x] **Dual USB/UART transport reporting** - Native-USB-capable firmware reports `usb_cdc` or `uart0`; device specs and logs show which path is active
@@ -247,23 +246,25 @@ Provision, monitor, and control the ESP-NOW mesh from its own module. The underl
 <details>
 <summary><strong>IR</strong></summary>
 
-- [x] **IR Remotes** - Flipper `.ir` import, Flipper-IRDB download/update, local library, favorites, search, categories, brands, and loop mode
+- [x] **IR Remotes** - Flipper `.ir` import, Flipper-IRDB download/update, local library, favorites, search, categories, brands, and ordered multi-button loop switching (A → A,B → B-only; Stop/last-button ends loop)
 - [x] **IR Receiver** - ESP32 RMT raw capture, pending capture naming, replay, learned-button storage, and `.ir` export
-- [x] **IR Finder** - category/brand targeting, common-button selection, auto-step, loop, pause/resume, previous/next, manual send, and saved results
+- [x] **IR Finder** - category/brand targeting, common-button selection, auto-step, loop, pause/resume, previous/next, manual send, and saved results; uses the selected Phone/ESP32/Auto backend, serializes IR TX, and guards stale jobs with cancellation checks
 - [x] **IR Jammer** - supervised timed/unlimited modes, authorization confirmation, wake-lock, and automatic stop
 - [x] **IR Configuration** - category-level Phone/ESP32/Auto backend, ESP32 TX/RX GPIO selection, loop interval, and IRDB management
-- [x] **Phone and ESP32 IR TX** - shared encoded signal path with dynamic backend selection
+- [x] **Phone and ESP32 IR TX** - shared encoded signal path with dynamic backend selection, serialized TX mutex, rapid-send RMT recovery, and borderless tonal IR UI
 
 </details>
 
 <details>
-<summary><strong>NRF24</strong></summary>
+<summary><strong>NRF24 / CC1101 (feature-gated)</strong></summary>
 
-- [x] **Spectrum Analyzer** - feature-gated NRF24L01+ 2.4 GHz spectrum screen inside the NRF24 category
-- [x] **NRF24 Config** - C3 pin/header profile, radio status, and diagnostics entry point
-- [ ] **Jammer Detection** - upcoming continuous 2.4 GHz interference detector with C3 pin profile, detection/status, diagnostics, channel/data-rate/address/payload configuration, listener, channel scan, single-channel monitor, heap telemetry, and a bounded recent-packet feed
+> Implemented but hidden in the 1.1.0-beta.1 release UI while `EXTERNAL_RADIO_MODULES_ENABLED = false`.
+
+- [~] **NRF24 Spectrum Analyzer** - feature-gated NRF24L01+ 2.4 GHz live spectrum, scan, listener, monitor, and packet observation
+- [~] **NRF24 Config** - GPIO/header profile, radio status, heap telemetry, and diagnostics
+- [ ] **Jammer Detection** - upcoming continuous 2.4 GHz interference detector
+- [~] **CC1101 Config and Sub-GHz Spectrum** - feature-gated shared-SPI configuration, status, and 425–450 MHz RSSI sweep
 - [x] **Exclusive module slot** - app surfaces firmware `module_slot_busy` errors and does not expose a generic GPIO/SPI bridge
-- [ ] **CC1101** - planned shared-header module
 - [ ] **PN532** - planned RFID module
 - [ ] **NRF24 S3/classic/C5 profiles** - C3 is the first validation target; S2 is intentionally not enabled
 
@@ -363,7 +364,7 @@ See [docs/TERMINAL-GUIDE.md](docs/TERMINAL-GUIDE.md) for the dedicated terminal 
 
 ### Option A - Prebuilt APK (recommended)
 
-1. Download the latest `NRSuite-Android-1.0.1-stable.apk` from [Releases](../../releases).
+1. Download the latest `NRSuite-Android-1.1.0-beta.1-beta.apk` from [Releases](../../releases).
 2. Enable **Install from unknown sources** on your device if needed - Settings → Security.
 3. Install the APK. Android's package installer checks the APK signature against the previous install on update, so a tampered or mismatched build will simply fail to install.
 
@@ -374,10 +375,10 @@ Each release lists a SHA256 checksum in its notes. To confirm the file you downl
 
 ```sh
 # Linux / macOS
-sha256sum NRSuite-Android-1.0.1-stable.apk
+sha256sum NRSuite-Android-1.1.0-beta.1-beta.apk
 
 # Windows (PowerShell)
-certutil -hashfile NRSuite-Android-1.0.1-stable.apk SHA256
+certutil -hashfile NRSuite-Android-1.1.0-beta.1-beta.apk SHA256
 ```
 
 </details>
@@ -426,7 +427,7 @@ This does **not** reach out anywhere except GitHub's API to check release metada
 
 ### Android device
 
-- Android 8.0 (API 26) or higher
+- Android 7.0 (API 24) or higher
 - USB-OTG support (required - the app uses USB host mode to communicate with the ESP32)
 - USB-OTG cable or adapter
 
@@ -443,7 +444,7 @@ This does **not** reach out anywhere except GitHub's API to check release metada
 
 - Android Studio Ladybug or newer (latest stable recommended)
 - JDK 11 (bundled with Android Studio)
-- Android SDK with API 36 (`compileSdk`) and API 26 (`minSdk`) installed
+- Android SDK with API 36 (`compileSdk`) and API 24 (`minSdk`) installed
 
 ### Steps
 
@@ -551,7 +552,7 @@ NRSuite uses a custom framing protocol (`FrameCodec` / `NrJson`) over USB serial
 
 | Home | Devices | Logs |
 |---|---|---|
-| ![Home](screenshots/home.jpg) | ![Devices](screenshots/device-manager.jpg) | ![Logs](screenshots/logs-screen.jpg) |
+| ![Home](screenshots/1.1.0-beta.1/12-home-dashboard.jpg) | ![Devices](screenshots/device-manager.jpg) | ![Logs](screenshots/logs-screen.jpg) |
 
 | Terminal | Terminal Shortcuts | Terminal Settings |
 |---|---|---|
@@ -559,25 +560,39 @@ NRSuite uses a custom framing protocol (`FrameCodec` / `NrJson`) over USB serial
 
 | WiFi Recon | WiFi Attack | WiFi Defense |
 |---|---|---|
-| ![WiFi recon](screenshots/wifi-recon.jpg) | ![WiFi attack](screenshots/wifi-attack.jpg) | ![WiFi defense](screenshots/wifi-defense.jpg) |
+| ![WiFi recon](screenshots/1.1.0-beta.1/09-wifi-signal-graph-modules.jpg) | ![WiFi attack](screenshots/1.1.0-beta.1/10-wifi-attack-modules.jpg) | ![WiFi defense](screenshots/wifi-defense.jpg) |
 
-| BLE | Sensors | Tools |
+| BLE | Sensors | Utilities |
 |---|---|---|
-| ![BLE modules](screenshots/ble-category.jpg) | ![Sensors](screenshots/sensors-category.jpg) | ![Tools](screenshots/tools-category.jpg) |
+| ![BLE modules](screenshots/ble-category.jpg) | ![Sensors](screenshots/sensors-category.jpg) | ![Utilities](screenshots/1.1.0-beta.1/13-utilities-module-catalog.jpg) |
 
-| Credentials | HID | IR |
+| Data | HID | IR |
 |---|---|---|
-| ![Credentials](screenshots/credentials-category.jpg) | ![HID](screenshots/hid-category.jpg) | ![IR](screenshots/ir-category.jpg) |
+| ![Data](screenshots/1.1.0-beta.1/14-data-module-catalog.jpg) | ![HID](screenshots/hid-category.jpg) | ![IR](screenshots/ir-category.jpg) |
 
-| Firmware | Storage | Settings |
+| Firmware | Remote API | Settings |
 |---|---|---|
-| ![Firmware modules](screenshots/firmware-category.jpg) | ![Storage](screenshots/storage.jpg) | ![Settings](screenshots/settings.jpg) |
+| ![Firmware modules](screenshots/firmware-category.jpg) | ![Remote API](screenshots/1.1.0-beta.1/11-remote-api-mode-status.jpg) | ![Settings](screenshots/settings.jpg) |
 
 | Themes | Firmware Flasher | Multi-device |
 |---|---|---|
 | ![Themes](screenshots/settings-appearance.jpg) | ![Firmware flasher](screenshots/firmware-flasher.jpg) | ![Multi-device](screenshots/home-multi-device.jpg) |
 
-More screenshots in [./screenshots/](./screenshots/).
+### 1.1.0-beta.1 feature screens
+
+| WiFi Auto Audit | Auto Audit Stages | Wordlist Generator |
+|---|---|---|
+| ![WiFi Auto Audit setup](screenshots/1.1.0-beta.1/01-wifi-auto-audit-setup.jpg) | ![WiFi Auto Audit stages](screenshots/1.1.0-beta.1/02-wifi-auto-audit-attack-stages.jpg) | ![Wordlist Generator](screenshots/1.1.0-beta.1/03-wordlist-generator-starter-tokens.jpg) |
+
+| Wordlist Manager | WPA/WPA2 Cracker | PCAP Manager |
+|---|---|---|
+| ![Wordlist Manager](screenshots/1.1.0-beta.1/04-wordlist-manager-pinned-downloads.jpg) | ![WPA/WPA2 Cracker](screenshots/1.1.0-beta.1/05-wpa-cracker-session-controls.jpg) | ![PCAP Manager](screenshots/1.1.0-beta.1/06-pcap-manager.jpg) |
+
+| Credential Manager | DuckyScript Studio |
+|---|---|
+| ![Credential Manager](screenshots/1.1.0-beta.1/07-credential-manager-dedupe.jpg) | ![DuckyScript Studio](screenshots/1.1.0-beta.1/08-duckyscript-studio.jpg) |
+
+More screenshots in [./screenshots/](./screenshots/) and the cleaned 1.1.0-beta.1 release set in [./screenshots/1.1.0-beta.1/](./screenshots/1.1.0-beta.1/).
 
 ---
 
@@ -617,6 +632,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for the full guide: branching model, PR
 
 | App version | Firmware version | Protocol spec |
 |---|---|---|
+| v1.1.0-beta.1 | v1.1.0-beta.1 | v1.0 / proto_minor 4 (non-mesh); mesh protocol 1.1 is experimental |
 | v1.0.0-rc.3.1 | v1.0.0-rc.2.1 | v1.0 / proto_minor 2 (non-mesh); mesh protocol 1.1 is experimental |
 | v1.0.0-rc.3 | v1.0.0-rc.2 | v1.0 / proto_minor 2 (non-mesh); mesh protocol 1.1 is experimental |
 | v1.0.0-beta.3.2.0 | v1.0.0-beta.3.2.0 | v1.0 / proto_minor 2 (non-mesh); mesh protocol 1.1 is experimental |
