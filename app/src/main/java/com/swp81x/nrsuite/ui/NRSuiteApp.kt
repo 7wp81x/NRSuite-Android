@@ -98,6 +98,7 @@ import androidx.compose.material.icons.filled.Handshake
 import androidx.compose.material.icons.automirrored.filled.Input
 import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.filled.LocationSearching
+import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.automirrored.filled.ManageSearch
 import androidx.compose.material.icons.filled.NotificationImportant
 import androidx.compose.material.icons.filled.Pin
@@ -670,7 +671,7 @@ internal val modules = listOf(
         title = "Firmware Flasher",
         description = "Flash a complete merged firmware image over the USB ROM bootloader.",
         icon = Icons.Default.Memory,
-        category = "Firmware",
+        category = "Hardware",
         radio = "USB",
         available = true,
     ),
@@ -680,8 +681,17 @@ internal val modules = listOf(
         title = "Serial Monitor",
         description = "Raw USB serial monitor for any ESP32 or USB-UART firmware.",
         icon = Icons.Default.Terminal,
-        category = "Firmware",
+        category = "Hardware",
         radio = "USB",
+        available = true,
+    ),
+
+    ModuleCardSpec(
+        id = "led_control",
+        title = "LED Control",
+        description = "Configure GPIO or WS2812 LEDs and run non-blocking lighting effects.",
+        icon = Icons.Default.Lightbulb,
+        category = "Hardware",
         available = true,
     ),
 

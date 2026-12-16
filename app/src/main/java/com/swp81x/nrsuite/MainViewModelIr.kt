@@ -26,6 +26,7 @@ import com.swp81x.nrsuite.core.ir.IrSearchUiState
 import com.swp81x.nrsuite.core.ir.IrSignal
 import com.swp81x.nrsuite.core.ir.IrTransmitBackend
 import com.swp81x.nrsuite.core.ir.IrZipExtractionResult
+import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
 import com.swp81x.nrsuite.core.notifications.NrSuiteNotifications
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.service.IrDatabaseForegroundService
@@ -543,6 +544,9 @@ internal fun MainViewModel.setIrTransmitBackendImpl(backend: IrTransmitBackend) 
     stopIrJammerImpl()
     _irTransmitBackend.value = backend
     preferences.edit().putString(PREF_IR_TRANSMIT_BACKEND, backend.name).apply()
+    if (backend == IrTransmitBackend.REMOTE) {
+        checkNetworkApiImpl()
+    }
 }
 
 internal fun MainViewModel.setIrLoopIntervalMsImpl(intervalMs: Int) {
@@ -619,6 +623,12 @@ private fun MainViewModel.startIrLoopJob() {
 private fun MainViewModel.connectedEsp32(): ConnectionState.Connected? =
     session?.state?.value as? ConnectionState.Connected
 
+private fun MainViewModel.remoteIrReady(): Boolean {
+    if (_networkApiCheck.value.kind != NetworkApiCheckKind.READY) return false
+    if ("remote_ir_tx" !in _networkApiCheck.value.features) return false
+    return remotePortalConnection() != null
+}
+
 private fun MainViewModel.resolveIrBackend(): IrTransmitBackend? {
     val phoneReady = _irCapabilities.value.hasEmitter
     val esp32 = connectedEsp32()
@@ -628,6 +638,7 @@ private fun MainViewModel.resolveIrBackend(): IrTransmitBackend? {
     return when (_irTransmitBackend.value) {
         IrTransmitBackend.PHONE -> IrTransmitBackend.PHONE.takeIf { phoneReady }
         IrTransmitBackend.ESP32 -> IrTransmitBackend.ESP32.takeIf { esp32Ready }
+        IrTransmitBackend.REMOTE -> IrTransmitBackend.REMOTE.takeIf { remoteIrReady() }
         IrTransmitBackend.AUTO -> when {
             esp32Ready -> IrTransmitBackend.ESP32
             phoneReady -> IrTransmitBackend.PHONE
@@ -650,6 +661,15 @@ private fun MainViewModel.irBackendError(): String? {
             connected.irTxGpio == null ->
                 "Configure the ESP32 IR TX GPIO in IR Configuration."
             else -> "ESP32 IR is not available."
+        }
+        IrTransmitBackend.REMOTE -> when {
+            remotePortalConnection() == null ->
+                "Remote API is selected, but no paired Remote Mode target is available."
+            _networkApiCheck.value.kind != NetworkApiCheckKind.READY ->
+                "Remote API is not ready. Check the paired target in WiFi \u2192 Remote Mode."
+            "remote_ir_tx" !in _networkApiCheck.value.features ->
+                "The remote firmware does not advertise Remote IR TX support."
+            else -> "Remote IR is not available."
         }
         IrTransmitBackend.AUTO -> when {
             connected == null ->
@@ -696,6 +716,35 @@ private suspend fun MainViewModel.transmitIrEncoded(encoded: IrEncodeResult.Succ
                     )
                 }
                 activeSession.updateIrStatus(response)
+            }
+            IrTransmitBackend.REMOTE -> {
+                val connection = remotePortalConnection()
+                    ?: throw IOException("No paired Remote API target is configured.")
+                if (_networkApiCheck.value.kind != NetworkApiCheckKind.READY) {
+                    throw IOException("Remote API is not ready. Check the paired Remote Mode target.")
+                }
+                if ("remote_ir_tx" !in _networkApiCheck.value.features) {
+                    throw IOException("The remote firmware does not advertise Remote IR TX support.")
+                }
+                val body = JSONObject().apply {
+                    put("frequency_hz", encoded.frequencyHz)
+                    put("repeat", 1)
+                    put("timings_us", JSONArray().apply {
+                        encoded.timingsUs.forEach { put(it) }
+                    })
+                }
+                val response = remoteApiPostJson(
+                    connection = connection,
+                    path = "/api/v1/ir/transmit",
+                    body = body,
+                    timeoutMs = 8_000,
+                ) ?: throw IOException("Remote IR request timed out.")
+                if (response.code !in 200..299) {
+                    val error = runCatching { JSONObject(response.body).optString("error") }
+                        .getOrNull()
+                        ?.takeIf { it.isNotBlank() }
+                    throw IOException(error ?: "Remote IR failed with HTTP ${response.code}.")
+                }
             }
             null -> throw IOException("No IR transmitter is configured.")
             IrTransmitBackend.AUTO -> throw IOException("IR backend resolution failed.")
@@ -829,6 +878,7 @@ internal fun MainViewModel.startIrJammerImpl(durationMs: Int) {
     val backendLabel = when (backend) {
         IrTransmitBackend.PHONE -> "Phone IR"
         IrTransmitBackend.ESP32 -> "ESP32 IR · GPIO ${connected?.irTxGpio ?: "?"}"
+        IrTransmitBackend.REMOTE -> "Remote API"
         IrTransmitBackend.AUTO -> "Auto"
     }
 

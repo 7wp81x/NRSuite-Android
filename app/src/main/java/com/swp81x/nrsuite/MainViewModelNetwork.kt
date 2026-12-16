@@ -941,6 +941,14 @@ private suspend fun networkApiCheckRequest(
             heapBytes = json.optInt("heap", 0),
             heapMinFreeBytes = json.optInt("heap_min_free", 0),
             heapMaxAllocBytes = json.optInt("heap_max_alloc", 0),
+            features = buildSet {
+                json.optJSONArray("features")?.let { array ->
+                    for (index in 0 until array.length()) {
+                        val feature = array.optString(index, "").trim()
+                        if (feature.isNotBlank()) add(feature)
+                    }
+                }
+            },
         )
     } catch (_: IOException) {
         NetworkApiCheckResult(

@@ -207,7 +207,7 @@ val CategoryStorageTeal: Color
 val CategoryFirmwareGreen: Color
     @Composable
     @ReadOnlyComposable
-    get() = categoryColor("Firmware")
+    get() = categoryColor("Hardware")
 
 val CategoryBleBlue: Color
     @Composable
@@ -256,7 +256,7 @@ internal fun categoryColor(category: String, isLight: Boolean): Color = if (isLi
         "Utilities" -> Color(0xFF4F6B8A)
         "HID" -> Color(0xFF7C3AED)
         "Data" -> Color(0xFF0F766E)
-        "Firmware" -> Color(0xFF15803D)
+        "Hardware" -> Color(0xFF15803D)
         "BLE" -> Color(0xFF0891B2)
         "Sensors" -> Color(0xFF0284C7)
         "Mesh" -> Color(0xFF4F46E5)
@@ -277,7 +277,7 @@ internal fun categoryColor(category: String, isLight: Boolean): Color = if (isLi
         "Utilities" -> Color(0xFF93B4D0)
         "HID" -> Color(0xFFA78BFA)
         "Data" -> Color(0xFF14B8A6)
-        "Firmware" -> Color(0xFF22C55E)
+        "Hardware" -> Color(0xFF22C55E)
         "BLE" -> Color(0xFF22D3EE)
         "Sensors" -> Color(0xFF38BDF8)
         "Mesh" -> Color(0xFF7C6FF0)

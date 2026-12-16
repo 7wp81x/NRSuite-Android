@@ -157,7 +157,8 @@ See [`../WIFI-AUTOMATION-ROADMAP.md`](../WIFI-AUTOMATION-ROADMAP.md) for the ful
 - [x] **Remote Handshake Capture** - remote target scan, passive or active/deauth modes, timeout and capture-window handling, M1–M4 milestones, frames/dropped/file metrics, automatic/manual PCAP download, overwrite handling, sharing, and loading into WPA/WPA2 Cracker or Evil Twin
 - [x] **Remote Captive Portal / Remote Evil Twin** - chunked remote template upload with progress/status/reset, live events and submission polling with cursors/dedupe, visitor listing/kicking, captured-credential routing through the shared pipeline, and Remote Evil Twin EAPOL/handshake download and analysis
 - [x] **Remote Evil Twin Sessions** - separate pending-candidate session history with late handshake attachment from saved captures, custom PCAP, or `.22000`, candidate re-verification, verified-password promotion to Credential Manager, and confirmed deletion
-- [x] **Remote API client** - expected-device/API-version/key validation, read-only endpoint handling, per-device network profiles, automatic API checks, and handoff to Wi-Fi settings when the phone must reconnect to the management AP
+- [x] **Remote API client** - expected-device/API-version/key validation, endpoint handling, per-device network profiles, automatic API checks, and handoff to Wi-Fi settings when the phone must reconnect to the management AP
+- [x] **Remote IR transmit** - authenticated `POST /api/v1/ir/transmit`, `remote_ir_tx` capability gating, and explicit `Remote API (ESP32)` IR backend option (1.1.0-beta.2 development)
 
 </details>
 
@@ -234,8 +235,9 @@ Provision, monitor, and control the ESP-NOW mesh from its own module. The underl
 
 
 <details>
-<summary><strong>Firmware</strong></summary>
+<summary><strong>Hardware</strong></summary>
 
+- [x] **LED Control** - persistent GPIO or WS2812 configuration; color-order selection, safe-GPIO picker, pixel-count limits, brightness/current caps, preset RGB swatches plus custom hex input, non-blocking Off/Solid/Breathing/Blink/Chase/Rainbow/Color-Cycle effects, and opt-in restore-on-boot (1.1.0-beta.2 development)
 - [x] **Firmware Flasher** - flash merged NRSuite firmware directly from the app over USB; supports ESP32, S2, S3, C3, and C5 images with target-chip validation, esptool-aligned reset timing, C5 SYNC/SPI-attach handling, TinyUSB-to-ROM bootloader restart, manual bootloader recovery gated to handshake/write failures, firmware checksum sidecars, custom hex flash offsets with alignment/range validation, NVS re-pair guidance, and background foreground-service progress notification
 - [x] **Serial Monitor** - generalized raw USB serial monitor for any ESP32 or USB-UART firmware, with optional timestamps, text/hex modes, wrap/follow controls, smooth pinch and button zoom, compact send bar, TX echo, chunk/UTF-8-safe line assembly, clipboard copy, bounded retention, and visible export feedback
 - [x] **Persistent firmware device ID** - `NRxxxxxxx` NVS ID shown in the app so devices remain identifiable across reconnects

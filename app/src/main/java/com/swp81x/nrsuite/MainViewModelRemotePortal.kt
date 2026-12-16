@@ -67,17 +67,17 @@ internal fun MainViewModel.clearRemotePortalEventsImpl() {
 }
 private const val REMOTE_PORTAL_POLL_INTERVAL_MS = 4_000L
 
-private data class RemotePortalConnection(
+internal data class RemotePortalConnection(
     val baseUrl: String,
     val token: String,
 )
 
-private data class RemoteHttpResult(
+internal data class RemoteHttpResult(
     val code: Int,
     val body: String,
 )
 
-private fun MainViewModel.localWifiNetwork(): Network? {
+internal fun MainViewModel.localWifiNetwork(): Network? {
     val connectivity = app.getSystemService(ConnectivityManager::class.java) ?: return null
     return connectivity.allNetworks.firstOrNull { network ->
         connectivity.getNetworkCapabilities(network)
@@ -85,14 +85,14 @@ private fun MainViewModel.localWifiNetwork(): Network? {
     }
 }
 
-private fun MainViewModel.openRemoteApiConnection(url: URL): URLConnection {
+internal fun MainViewModel.openRemoteApiConnection(url: URL): URLConnection {
     // The portal/management AP has no internet access. Android may otherwise
     // route the request through cellular after the SoftAP transition. Bind the
     // request to the Wi-Fi network that actually owns 192.168.4.1.
     return localWifiNetwork()?.openConnection(url) ?: url.openConnection()
 }
 
-private fun MainViewModel.remotePortalConnection(): RemotePortalConnection? {
+internal fun MainViewModel.remotePortalConnection(): RemotePortalConnection? {
     val profile = _networkModeProfile.value
     val deviceId = profile.expectedDeviceId
         .ifBlank { _activeNetworkDeviceId.value.orEmpty() }
@@ -162,6 +162,43 @@ private suspend fun MainViewModel.remotePortalHttpRequestWithRetry(
         if (attempt < attempts) delay(400L * attempt)
     }
     return last
+}
+
+internal suspend fun MainViewModel.remoteApiPostJson(
+    connection: RemotePortalConnection,
+    path: String,
+    body: JSONObject,
+    timeoutMs: Int = REMOTE_PORTAL_TIMEOUT_MS,
+): RemoteHttpResult? = withContext(Dispatchers.IO) {
+    val url = runCatching { URL(connection.baseUrl + path) }.getOrNull()
+        ?: return@withContext null
+    var http: HttpURLConnection? = null
+    try {
+        val payload = body.toString().toByteArray(Charsets.UTF_8)
+        http = (openRemoteApiConnection(url) as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            instanceFollowRedirects = false
+            doOutput = true
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Connection", "close")
+            setRequestProperty("Authorization", "Bearer ${connection.token}")
+            setRequestProperty("Content-Length", payload.size.toString())
+        }
+        http.outputStream.use { output -> output.write(payload) }
+        val code = http.responseCode
+        val stream = if (code in 200..299) http.inputStream else http.errorStream
+        val responseBody = stream?.bufferedReader()?.use { it.readText().take(32 * 1024) }.orEmpty()
+        RemoteHttpResult(code, responseBody)
+    } catch (_: IOException) {
+        null
+    } catch (_: Throwable) {
+        null
+    } finally {
+        http?.disconnect()
+    }
 }
 
 private suspend fun MainViewModel.waitForRemoteApiReady(connection: RemotePortalConnection): Boolean {

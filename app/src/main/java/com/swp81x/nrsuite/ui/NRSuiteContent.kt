@@ -144,6 +144,7 @@ import com.swp81x.nrsuite.NrSuiteApplication
 import com.swp81x.nrsuite.core.oui.OuiDatabaseStatus
 import com.swp81x.nrsuite.core.ir.IrRemoteSource
 import com.swp81x.nrsuite.core.ir.IrTransmitBackend
+import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
 import com.swp81x.nrsuite.core.log.NrSuiteMemoryLogger
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.core.terminal.TerminalConnectionState
@@ -334,6 +335,8 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     val portalRunning by viewModel.portalRunning.collectAsState()
     val portalMode by viewModel.portalMode.collectAsState()
     val remotePortalStatus by viewModel.remotePortalStatus.collectAsState()
+    val networkApiCheck by viewModel.networkApiCheck.collectAsState()
+    val networkModeProfile by viewModel.networkModeProfile.collectAsState()
     val remotePortalActiveFeature by viewModel.remotePortalActiveFeature.collectAsState()
     val remoteHandshakeCapture by viewModel.remoteHandshakeCapture.collectAsState()
     val remoteHandshakeCaptureBusy by viewModel.remoteHandshakeCaptureBusy.collectAsState()
@@ -589,6 +592,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             "wps_lock_detector" -> "wps_lock_detect"
             "wps_attempt_detector" -> "wps_attempt_detect"
             "ble_scanner" -> "ble_scan"
+            "led_control" -> "led"
             "tracker_detector" -> "ble_scan"
             "ble_profile" -> "ble_profile"
             "mesh" -> "mesh_provision"
@@ -1084,6 +1088,8 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
 
     val activeModule = liveModules.firstOrNull { it.id == activeModuleId }
         ?: modules.firstOrNull { it.id == activeModuleId }
+    val remoteIrReady = networkApiCheck.kind == NetworkApiCheckKind.READY &&
+        "remote_ir_tx" in networkApiCheck.features
     val irTxChipLabel = when (irTransmitBackend) {
         IrTransmitBackend.PHONE -> if (irCapabilities.hasEmitter) "TX: Phone" else "TX: Unavailable"
         IrTransmitBackend.ESP32 -> if (connected != null &&
@@ -1093,6 +1099,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
         } else {
             "TX: Unavailable"
         }
+        IrTransmitBackend.REMOTE -> if (remoteIrReady) "TX: Remote API" else "TX: Unavailable"
         IrTransmitBackend.AUTO -> when {
             connected != null && "ir_tx" in deviceFeatures && connected.irTxGpio != null ->
                 "TX: GPIO ${connected.irTxGpio}"
@@ -1114,6 +1121,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             connected.irTxGpio == null -> "ESP32 TX GPIO not configured"
             else -> "ESP32 IR · GPIO ${connected.irTxGpio}"
         }
+        IrTransmitBackend.REMOTE -> if (remoteIrReady) "Remote API · ESP32" else "Remote API unavailable"
         IrTransmitBackend.AUTO -> when {
             connected != null && "ir_tx" in deviceFeatures && connected.irTxGpio != null ->
                 "Auto → ESP32 IR · GPIO ${connected.irTxGpio}"
@@ -1125,6 +1133,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
         IrTransmitBackend.PHONE -> irCapabilities.hasEmitter
         IrTransmitBackend.ESP32 -> connected != null &&
             "ir_tx" in deviceFeatures && connected.irTxGpio != null
+        IrTransmitBackend.REMOTE -> remoteIrReady
         IrTransmitBackend.AUTO -> irCapabilities.hasEmitter ||
             (connected != null && "ir_tx" in deviceFeatures && connected.irTxGpio != null)
     }
@@ -1145,6 +1154,11 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     "Configure the ESP32 IR TX GPIO in IR Configuration."
                 !esp32IrTxReady -> "ESP32 IR TX is not ready."
                 else -> null
+            }
+            IrTransmitBackend.REMOTE -> if (!remoteIrReady) {
+                "Remote IR is unavailable. Pair a Remote Mode target and make sure its firmware advertises remote_ir_tx."
+            } else {
+                null
             }
             IrTransmitBackend.AUTO -> when {
                 esp32IrTxReady -> null
@@ -1550,7 +1564,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = "To use the ESP32 modules, the board needs NRSuite firmware. " +
-                                "You can flash it now or find the flasher later in Settings → Firmware.",
+                                "You can flash it now or find the flasher later in Settings → Hardware.",
                             color = NrOnSurfaceVariant,
                         )
                         Row(
@@ -1660,6 +1674,10 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                         activeModuleId = "remote_handshake_capture"
                     },
                 )
+            }
+
+            activeModuleId == "led_control" -> {
+                LedControlRoute(viewModel = viewModel, modifier = Modifier)
             }
 
             activeModuleId == "wifi_config" -> {
@@ -2079,6 +2097,8 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     errorMessage = irErrorMessage,
                     statusMessage = irStatusMessage,
                     savingPins = irSavingEsp32Pins,
+                    remoteIrReady = remoteIrReady,
+                    remoteTargetLabel = networkModeProfile.expectedDeviceId,
                     rootConfigured = exportDirectoryName != "Not configured",
                     onChooseRootDirectory = {
                         showRootDirectoryDialog = false

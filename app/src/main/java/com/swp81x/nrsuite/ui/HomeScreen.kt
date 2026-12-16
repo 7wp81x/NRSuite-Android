@@ -596,10 +596,10 @@ internal fun HomeScreen(
                     available = true,
                 ),
                 CategorySpec(
-                    name = "Firmware",
-                    icon = Icons.Default.Memory,
-                    iconTint = categoryColor("Firmware"),
-                    moduleIds = listOf("firmware", "serial_monitor"),
+                    name = "Hardware",
+                    icon = Icons.Default.DeveloperBoard,
+                    iconTint = categoryColor("Hardware"),
+                    moduleIds = listOf("firmware", "serial_monitor", "led_control"),
                     available = true,
                 ),
                 CategorySpec(

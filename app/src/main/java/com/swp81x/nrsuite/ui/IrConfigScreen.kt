@@ -81,6 +81,8 @@ fun IrConfigScreen(
     errorMessage: String?,
     statusMessage: String? = null,
     savingPins: Boolean = false,
+    remoteIrReady: Boolean = false,
+    remoteTargetLabel: String = "",
     rootConfigured: Boolean = true,
     onChooseRootDirectory: () -> Unit = {},
     onSetBackend: (IrTransmitBackend) -> Unit,
@@ -142,9 +144,10 @@ fun IrConfigScreen(
                     ) {
                         Text(
                             text = when (backend) {
-                                IrTransmitBackend.AUTO -> "Auto"
+                                IrTransmitBackend.AUTO -> "Auto (local)"
                                 IrTransmitBackend.PHONE -> "Phone IR"
-                                IrTransmitBackend.ESP32 -> "ESP32 IR"
+                                IrTransmitBackend.ESP32 -> "ESP32 IR (USB)"
+                                IrTransmitBackend.REMOTE -> "Remote API (ESP32)"
                             },
                             modifier = Modifier.weight(1f),
                         )
@@ -155,22 +158,35 @@ fun IrConfigScreen(
                         onDismissRequest = { backendMenu = false },
                     ) {
                         IrTransmitBackend.entries.forEach { item ->
+                            val itemEnabled = item != IrTransmitBackend.REMOTE || remoteIrReady
                             DropdownMenuItem(
+                                enabled = itemEnabled,
                                 text = {
                                     Column {
                                         Text(
                                             when (item) {
-                                                IrTransmitBackend.AUTO -> "Auto"
+                                                IrTransmitBackend.AUTO -> "Auto (local)"
                                                 IrTransmitBackend.PHONE -> "Phone IR"
-                                                IrTransmitBackend.ESP32 -> "ESP32 IR"
+                                                IrTransmitBackend.ESP32 -> "ESP32 IR (USB)"
+                                                IrTransmitBackend.REMOTE -> "Remote API (ESP32)"
                                             },
                                         )
-                                        if (item == IrTransmitBackend.ESP32) {
-                                            Text(
+                                        when (item) {
+                                            IrTransmitBackend.ESP32 -> Text(
                                                 text = "Uses the connected ESP32 IR TX GPIO",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = StatusAmber,
                                             )
+                                            IrTransmitBackend.REMOTE -> Text(
+                                                text = if (remoteIrReady) {
+                                                    "Uses the paired Remote API target"
+                                                } else {
+                                                    "Pair a Remote Mode target and update its firmware"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (remoteIrReady) StatusGreen else StatusAmber,
+                                            )
+                                            else -> Unit
                                         }
                                     }
                                 },
@@ -181,6 +197,21 @@ fun IrConfigScreen(
                             )
                         }
                     }
+                }
+                if (backend == IrTransmitBackend.REMOTE) {
+                    Text(
+                        text = when {
+                            remoteIrReady && remoteTargetLabel.isNotBlank() ->
+                                "Remote API ready · $remoteTargetLabel"
+                            remoteIrReady ->
+                                "Remote API ready · paired target"
+                            else ->
+                                "Remote API unavailable. Pair a Remote Mode target and update its firmware."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (remoteIrReady) StatusGreen else StatusAmber,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
                 }
             }
         }

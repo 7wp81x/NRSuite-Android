@@ -89,6 +89,11 @@ import com.swp81x.nrsuite.core.ir.IrSearchUiState
 import com.swp81x.nrsuite.core.ir.IrSignal
 import com.swp81x.nrsuite.core.ir.IrTransmitBackend
 import com.swp81x.nrsuite.core.ir.IrZipExtractor
+import com.swp81x.nrsuite.core.led.LedColor
+import com.swp81x.nrsuite.core.led.LedColorOrder
+import com.swp81x.nrsuite.core.led.LedEffect
+import com.swp81x.nrsuite.core.led.LedStatus
+import com.swp81x.nrsuite.core.led.LedType
 import com.swp81x.nrsuite.core.log.LogEntry
 import com.swp81x.nrsuite.core.handshake.PwnModeStore
 import com.swp81x.nrsuite.core.log.LogLevel
@@ -763,6 +768,15 @@ class MainViewModel(internal val app: Application) {
     internal var irScanJob: Job? = null
     internal var irJammerJob: Job? = null
     internal var lastIrSearchNotificationState: IrSearchRunState = IrSearchRunState.IDLE
+
+    internal val _ledStatus = MutableStateFlow(LedStatus())
+    val ledStatus: StateFlow<LedStatus> = _ledStatus.asStateFlow()
+    internal val _ledBusy = MutableStateFlow(false)
+    val ledBusy: StateFlow<Boolean> = _ledBusy.asStateFlow()
+    internal val _ledMessage = MutableStateFlow<String?>(null)
+    val ledMessage: StateFlow<String?> = _ledMessage.asStateFlow()
+    internal val _ledMessageError = MutableStateFlow(false)
+    val ledMessageError: StateFlow<Boolean> = _ledMessageError.asStateFlow()
 
     internal val _requiresOuiDatabase = MutableStateFlow(false)
     val requiresOuiDatabase: StateFlow<Boolean> = _requiresOuiDatabase.asStateFlow()
@@ -1829,6 +1843,26 @@ class MainViewModel(internal val app: Application) {
         this.setIrFinderSelectionImpl(category, brand)
     fun startIrJammer(durationMs: Int) = this.startIrJammerImpl(durationMs)
     fun stopIrJammer() = this.stopIrJammerImpl()
+    fun refreshLedStatus() = this.refreshLedStatusImpl()
+    fun setLedConfig(
+        type: LedType,
+        pin: Int,
+        count: Int,
+        colorOrder: LedColorOrder,
+        brightnessPct: Int,
+        applyOnBoot: Boolean,
+    ) = this.setLedConfigImpl(type, pin, count, colorOrder, brightnessPct, applyOnBoot)
+    fun setLedSolid(color: LedColor, brightnessPct: Int) =
+        this.setLedSolidImpl(color, brightnessPct)
+    fun startLedEffect(
+        effect: LedEffect,
+        color: LedColor,
+        brightnessPct: Int,
+        speedMs: Int,
+        durationMs: Int,
+    ) = this.startLedEffectImpl(effect, color, brightnessPct, speedMs, durationMs)
+    fun stopLedEffect() = this.stopLedEffectImpl()
+    fun clearLedMessage() = this.clearLedMessageImpl()
     fun downloadIrDatabase() = this.downloadIrDatabaseImpl()
     fun retryIrDatabaseOperation() = this.retryIrDatabaseOperationImpl()
     fun cancelIrDatabaseOperation() = this.cancelIrDatabaseOperationImpl()
@@ -3406,6 +3440,7 @@ class MainViewModel(internal val app: Application) {
                                 this@MainViewModel.handleRfidDisconnectedImpl()
                                 this@MainViewModel.handleNrf24DisconnectedImpl()
                                 this@MainViewModel.handleCc1101DisconnectedImpl()
+                                this@MainViewModel.handleLedDisconnectedImpl()
                             }
                         }
                     }
@@ -3682,6 +3717,8 @@ class MainViewModel(internal val app: Application) {
                                 ?: "ESP32 IR error."
                         }
                         "ir_tx_done" -> Unit
+                        "led_state" -> this@MainViewModel.handleLedStateEventImpl(event)
+                        "led_error" -> this@MainViewModel.handleLedErrorEventImpl(event)
                         "mem" -> {
                             android.util.Log.i(
                                 "NRSuiteFirmwareMem",

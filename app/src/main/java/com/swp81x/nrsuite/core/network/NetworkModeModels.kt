@@ -71,6 +71,7 @@ data class NetworkApiCheckResult(
     val heapMinFreeBytes: Int = 0,
     val heapMaxAllocBytes: Int = 0,
     val nrsuiteApiDetected: Boolean = false,
+    val features: Set<String> = emptySet(),
 )
 
 data class NetworkApiCredential(

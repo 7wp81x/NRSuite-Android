@@ -666,6 +666,7 @@ private fun irBackendSummary(
     backend: IrTransmitBackend,
     capabilities: IrPhoneCapabilities,
     esp32IrReady: Boolean,
+    remoteIrReady: Boolean = false,
 ): String {
     return when (backend) {
         IrTransmitBackend.AUTO -> when {
@@ -682,6 +683,11 @@ private fun irBackendSummary(
             "Backend: ESP32 IR"
         } else {
             "Backend: ESP32 IR · pin configuration required"
+        }
+        IrTransmitBackend.REMOTE -> if (remoteIrReady) {
+            "Backend: Remote API"
+        } else {
+            "Backend: Remote API · not ready"
         }
     }
 }

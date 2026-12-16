@@ -50,6 +50,7 @@ enum class IrTransmitBackend {
     AUTO,
     PHONE,
     ESP32,
+    REMOTE,
 }
 
 data class IrRemoteSummary(
