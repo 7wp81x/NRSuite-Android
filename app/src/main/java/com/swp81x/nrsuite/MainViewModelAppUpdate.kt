@@ -60,6 +60,7 @@ internal fun MainViewModel.downloadAppUpdateImpl() {
                 destination = destination,
                 title = "NRSuite update",
                 description = "Downloading NRSuite ${update.latest.tag}",
+                mimeType = NrSuiteDownloadManager.MIME_APK,
             )
             NrSuiteDownloadManager.observe(app, downloadId).collect { state ->
                 when (state) {

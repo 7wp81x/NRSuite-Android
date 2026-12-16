@@ -53,6 +53,10 @@ sealed interface DownloadState {
 }
 
 object NrSuiteDownloadManager {
+    const val MIME_APK = "application/vnd.android.package-archive"
+    const val MIME_BINARY = "application/octet-stream"
+    const val MIME_CSV = "text/csv"
+
     /** Downloads to the app-specific external files directory by default. */
     fun destinationFile(
         context: Context,
@@ -73,6 +77,7 @@ object NrSuiteDownloadManager {
         destination: File,
         title: String,
         description: String,
+        mimeType: String,
     ): Long {
         destination.parentFile?.mkdirs()
         if (destination.exists()) destination.delete()
@@ -80,7 +85,7 @@ object NrSuiteDownloadManager {
         val request = DownloadManager.Request(Uri.parse(url)).apply {
             setTitle(title)
             setDescription(description)
-            setMimeType("text/csv")
+            setMimeType(mimeType)
             setAllowedOverMetered(true)
             setAllowedOverRoaming(false)
             setNotificationVisibility(

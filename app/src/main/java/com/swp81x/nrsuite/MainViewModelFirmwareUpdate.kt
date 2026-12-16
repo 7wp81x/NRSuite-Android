@@ -138,6 +138,7 @@ internal fun MainViewModel.downloadFirmwareAssetImpl(
                 destination = destination,
                 title = "NRSuite firmware",
                 description = "Downloading ${asset.name}",
+                mimeType = NrSuiteDownloadManager.MIME_BINARY,
             )
             NrSuiteDownloadManager.observe(app, downloadId).collect { state ->
                 when (state) {

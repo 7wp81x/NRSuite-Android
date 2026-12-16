@@ -67,6 +67,7 @@ internal fun MainViewModel.downloadOuiDatabaseImpl() {
                 destination = destination,
                 title = "OUI/vendor database",
                 description = "Downloading the IEEE OUI registry",
+                mimeType = NrSuiteDownloadManager.MIME_CSV,
             )
 
             NrSuiteDownloadManager.observe(app, downloadId).collect { state ->
