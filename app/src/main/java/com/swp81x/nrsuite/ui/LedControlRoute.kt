@@ -28,10 +28,19 @@ internal fun LedControlRoute(
     val connectionState by viewModel.connectionState.collectAsState()
     val networkApiCheck by viewModel.networkApiCheck.collectAsState()
     val networkModeProfile by viewModel.networkModeProfile.collectAsState()
+    val activeNetworkDeviceId by viewModel.activeNetworkDeviceId.collectAsState()
+    val pairedRemoteTarget = networkModeProfile.expectedDeviceId
+        .ifBlank { activeNetworkDeviceId.orEmpty() }
 
-    LaunchedEffect(networkModeProfile.expectedDeviceId, networkApiCheck.kind) {
-        if (networkModeProfile.expectedDeviceId.isNotBlank() &&
-            networkApiCheck.kind == NetworkApiCheckKind.IDLE
+    LaunchedEffect(pairedRemoteTarget) {
+        // Refresh the remote capability on screen entry. This also recovers
+        // from a stale READY result cached before the remote firmware was
+        // updated to advertise remote_led.
+        val remoteLedKnown = networkApiCheck.kind == NetworkApiCheckKind.READY &&
+            "remote_led" in networkApiCheck.features
+        if (pairedRemoteTarget.isNotBlank() &&
+            networkApiCheck.kind != NetworkApiCheckKind.CHECKING &&
+            !remoteLedKnown
         ) {
             viewModel.checkNetworkApiImpl()
         }

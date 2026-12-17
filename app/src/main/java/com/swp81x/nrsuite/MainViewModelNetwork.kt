@@ -884,7 +884,7 @@ internal fun MainViewModel.checkNetworkApiImpl() {
     }
 }
 
-private suspend fun networkApiCheckRequest(
+private suspend fun MainViewModel.networkApiCheckRequest(
     baseUrl: String,
     token: String,
     expectedDeviceId: String,
@@ -904,7 +904,7 @@ private suspend fun networkApiCheckRequest(
 
     var connection: HttpURLConnection? = null
     try {
-        connection = (url.openConnection() as HttpURLConnection).apply {
+        connection = (openRemoteApiConnection(url) as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = timeoutMs
             readTimeout = timeoutMs

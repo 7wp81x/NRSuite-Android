@@ -46,20 +46,17 @@ private fun MainViewModel.buildLedTargetsImpl(): List<LedTargetOption> {
         "remote_led" in check.features &&
         remoteConnection != null
     ) {
-        // If the same physical device is attached over USB and reachable over
-        // Remote Mode, prefer USB and do not duplicate the target.
-        val samePhysicalDevice = usbDeviceId.isNotBlank() &&
-            remoteDeviceId.isNotBlank() &&
-            usbDeviceId == remoteDeviceId
-        if (!samePhysicalDevice) {
-            targets += LedTargetOption(
-                id = "remote:${remoteDeviceId.ifBlank { "paired" }}",
-                kind = LedTargetKind.REMOTE,
-                deviceId = remoteDeviceId,
-                label = "Remote API",
-                detail = remoteDeviceId.ifBlank { "Paired ESP32" },
-            )
-        }
+        // Keep USB and Remote as separate selectable targets even when they
+        // refer to the same physical device. This lets the user explicitly
+        // exercise/control the Remote API transport; USB remains the default
+        // because it is inserted first above.
+        targets += LedTargetOption(
+            id = "remote:${remoteDeviceId.ifBlank { "paired" }}",
+            kind = LedTargetKind.REMOTE,
+            deviceId = remoteDeviceId,
+            label = "Remote API",
+            detail = remoteDeviceId.ifBlank { "Paired ESP32" },
+        )
     }
     return targets
 }
