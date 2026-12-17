@@ -24,11 +24,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -60,69 +57,75 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.core.led.LED_COLOR_PRESETS
+import com.swp81x.nrsuite.core.led.LED_EFFECT_CHOICES
+import com.swp81x.nrsuite.core.led.LedApplyRequest
 import com.swp81x.nrsuite.core.led.LedColor
 import com.swp81x.nrsuite.core.led.LedColorOrder
 import com.swp81x.nrsuite.core.led.LedEffect
 import com.swp81x.nrsuite.core.led.LedStatus
+import com.swp81x.nrsuite.core.led.LedTargetOption
 import com.swp81x.nrsuite.core.led.LedType
+import com.swp81x.nrsuite.core.led.LedUiMode
+import com.swp81x.nrsuite.core.led.ledEffectiveBrightnessPct
+import com.swp81x.nrsuite.core.led.ledEstimatedCurrentMa
 import com.swp81x.nrsuite.core.led.parseLedHexColor
 import com.swp81x.nrsuite.ui.components.ModuleStatusCard
 import com.swp81x.nrsuite.ui.components.ModuleStatusState
-import com.swp81x.nrsuite.ui.components.NrAnimatedVisibility
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrSurface
-import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.StatusAmber
 import com.swp81x.nrsuite.ui.theme.StatusGreen
 import com.swp81x.nrsuite.ui.theme.StatusNeutral
 import com.swp81x.nrsuite.ui.theme.StatusRed
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LedControlScreen(
     status: LedStatus,
+    targets: List<LedTargetOption>,
+    selectedTarget: LedTargetOption?,
     busy: Boolean,
     message: String?,
     messageError: Boolean,
-    onRefresh: () -> Unit,
-    onSetConfig: (
-        type: LedType,
-        pin: Int,
-        count: Int,
-        colorOrder: LedColorOrder,
-        brightnessPct: Int,
-        applyOnBoot: Boolean,
-    ) -> Unit,
-    onStartEffect: (
-        effect: LedEffect,
-        color: LedColor,
-        brightnessPct: Int,
-        speedMs: Int,
-        durationMs: Int,
-    ) -> Unit,
-    onStopEffect: () -> Unit,
+    onSelectTarget: (String) -> Unit,
+    onApply: (LedApplyRequest) -> Unit,
     onClearMessage: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var configExpanded by remember { mutableStateOf(status.type == LedType.NONE || !status.active) }
-    var selectedType by remember { mutableStateOf(status.type) }
-    var selectedPin by remember { mutableIntStateOf(status.pin) }
-    var selectedCount by remember { mutableIntStateOf(status.count) }
+    val targetAvailable = selectedTarget != null
+    var selectedMode by remember { mutableStateOf(LedUiMode.fromStatus(status)) }
+    var lastHardwareType by remember { mutableStateOf(status.type) }
+    var selectedPin by remember {
+        mutableIntStateOf(
+            when {
+                status.pin >= 0 && status.pin in status.safeGpios -> status.pin
+                status.builtinRgbGpio in status.safeGpios -> status.builtinRgbGpio
+                else -> status.safeGpios.firstOrNull() ?: -1
+            },
+        )
+    }
+    var selectedCount by remember { mutableIntStateOf(status.count.coerceIn(1, status.maxPixels)) }
     var selectedOrder by remember { mutableStateOf(status.colorOrder) }
-    var brightnessPct by remember { mutableFloatStateOf(status.brightnessPct.toFloat()) }
-    var applyOnBoot by remember { mutableStateOf(status.applyOnBoot) }
-
+    var brightnessPct by remember {
+        mutableFloatStateOf(status.brightnessPct.coerceIn(0, status.maxBrightnessPct).toFloat())
+    }
+    var enableOnBoot by remember { mutableStateOf(status.applyOnBoot) }
     var selectedEffect by remember {
         mutableStateOf(status.effect.takeIf { it != LedEffect.OFF } ?: LedEffect.SOLID)
     }
     var selectedColor by remember { mutableStateOf(status.color) }
     var hexText by remember { mutableStateOf(status.color.toHex()) }
     var hexError by remember { mutableStateOf(false) }
-    var speedMs by remember { mutableFloatStateOf(status.speedMs.coerceAtLeast(status.minSpeedMs).toFloat()) }
+    var speedMs by remember {
+        mutableFloatStateOf(
+            status.speedMs.coerceIn(status.minSpeedMs, status.maxSpeedMs).toFloat(),
+        )
+    }
     var durationMs by remember { mutableIntStateOf(status.durationMs) }
+    var targetMenu by remember { mutableStateOf(false) }
+    var typeMenu by remember { mutableStateOf(false) }
     var gpioMenu by remember { mutableStateOf(false) }
     var orderMenu by remember { mutableStateOf(false) }
 
@@ -134,49 +137,172 @@ internal fun LedControlScreen(
         status.brightnessPct,
         status.applyOnBoot,
         status.safeGpios,
+        status.builtinRgbGpio,
+        status.maxPixels,
+        status.maxBrightnessPct,
     ) {
-        selectedType = status.type
-        selectedPin = if (status.pin >= 0) status.pin else status.safeGpios.firstOrNull() ?: -1
-        selectedCount = status.count.coerceIn(1, status.maxPixels)
-        selectedOrder = status.colorOrder
-        brightnessPct = status.brightnessPct.toFloat()
-        applyOnBoot = status.applyOnBoot
+        if (status.type != LedType.NONE) {
+            selectedPin = status.pin
+            selectedCount = status.count.coerceIn(1, status.maxPixels)
+            selectedOrder = status.colorOrder
+            lastHardwareType = status.type
+        } else if (selectedPin < 0 || selectedPin !in status.safeGpios) {
+            selectedPin = status.builtinRgbGpio.takeIf { it in status.safeGpios }
+                ?: status.safeGpios.firstOrNull() ?: -1
+        }
+        brightnessPct = status.brightnessPct
+            .coerceIn(0, status.maxBrightnessPct)
+            .toFloat()
+        enableOnBoot = status.applyOnBoot
+    }
+    LaunchedEffect(status.effect, status.type) {
+        if (status.effect != LedEffect.OFF && status.type != LedType.NONE) {
+            selectedMode = LedUiMode.fromStatus(status)
+            selectedEffect = status.effect
+            lastHardwareType = status.type
+        } else {
+            selectedMode = LedUiMode.OFF
+        }
     }
     LaunchedEffect(status.color) {
         selectedColor = status.color
         hexText = status.color.toHex()
         hexError = false
     }
-    LaunchedEffect(status.effect) {
-        if (status.effect != LedEffect.OFF) selectedEffect = status.effect
-    }
     LaunchedEffect(status.speedMs, status.minSpeedMs, status.maxSpeedMs) {
         speedMs = status.speedMs.coerceIn(status.minSpeedMs, status.maxSpeedMs).toFloat()
     }
-    LaunchedEffect(Unit) { onRefresh() }
-
-    val configured = status.type != LedType.NONE && status.pin >= 0
-    val overviewState = when {
-        messageError -> ModuleStatusState.ALERT
-        status.active -> ModuleStatusState.RUNNING
-        configured -> ModuleStatusState.READY
-        else -> ModuleStatusState.READY
+    LaunchedEffect(status.durationMs, status.maxDurationMs) {
+        durationMs = status.durationMs.coerceIn(0, status.maxDurationMs)
     }
-    val overviewSubtitle = when (status.type) {
-        LedType.NONE -> "No LED configured · output off"
-        LedType.GPIO -> "GPIO ${status.pin} · ${status.effect.label}"
-        LedType.WS2812 -> "WS2812 · GPIO ${status.pin} · ${status.count} px · ${status.effect.label}"
+
+    fun defaultPinFor(type: LedType): Int {
+        if (type == LedType.WS2812 &&
+            status.builtinRgbGpio >= 0 &&
+            status.builtinRgbGpio in status.safeGpios
+        ) {
+            return status.builtinRgbGpio
+        }
+        return status.safeGpios.firstOrNull() ?: -1
+    }
+
+    fun buildRequest(
+        mode: LedUiMode = selectedMode,
+        pin: Int = selectedPin,
+        count: Int = selectedCount,
+        order: LedColorOrder = selectedOrder,
+        brightness: Int = brightnessPct.roundToInt(),
+        boot: Boolean = enableOnBoot,
+        effect: LedEffect = selectedEffect,
+        color: LedColor = selectedColor,
+        speed: Int = speedMs.roundToInt(),
+        duration: Int = durationMs,
+    ): LedApplyRequest {
+        val hardwareType = if (mode == LedUiMode.OFF) {
+            status.type.takeIf { it != LedType.NONE } ?: lastHardwareType
+        } else {
+            mode.hardwareType ?: LedType.NONE
+        }
+        val activePin = if (hardwareType == LedType.NONE) {
+            -1
+        } else if (pin >= 0 && pin in status.safeGpios) {
+            pin
+        } else {
+            defaultPinFor(hardwareType)
+        }
+        val activeEffect = if (mode == LedUiMode.OFF) LedEffect.OFF else effect
+        return LedApplyRequest(
+            type = hardwareType,
+            pin = activePin,
+            count = if (hardwareType == LedType.GPIO) 1 else count.coerceIn(1, status.maxPixels),
+            colorOrder = order,
+            brightnessPct = brightness.coerceIn(0, status.maxBrightnessPct),
+            applyOnBoot = boot,
+            effect = activeEffect,
+            color = color,
+            speedMs = speed.coerceIn(status.minSpeedMs, status.maxSpeedMs),
+            durationMs = duration.coerceIn(0, status.maxDurationMs),
+        )
+    }
+
+    fun submitRequest(
+        mode: LedUiMode = selectedMode,
+        pin: Int = selectedPin,
+        count: Int = selectedCount,
+        order: LedColorOrder = selectedOrder,
+        brightness: Int = brightnessPct.roundToInt(),
+        boot: Boolean = enableOnBoot,
+        effect: LedEffect = selectedEffect,
+        color: LedColor = selectedColor,
+        speed: Int = speedMs.roundToInt(),
+        duration: Int = durationMs,
+    ) {
+        if (!targetAvailable) return
+        val request = buildRequest(
+            mode = mode,
+            pin = pin,
+            count = count,
+            order = order,
+            brightness = brightness,
+            boot = boot,
+            effect = effect,
+            color = color,
+            speed = speed,
+            duration = duration,
+        )
+        if (request.type != LedType.NONE && request.pin < 0) return
+        onApply(request)
+    }
+
+    val powerOn = selectedMode != LedUiMode.OFF
+    val displayHardwareType = when {
+        selectedMode == LedUiMode.WS2812 -> LedType.WS2812
+        selectedMode == LedUiMode.GPIO -> LedType.GPIO
+        status.type != LedType.NONE -> status.type
+        else -> lastHardwareType
+    }
+    val displayCount = if (displayHardwareType == LedType.WS2812) selectedCount else 1
+    val effectiveBrightness = if (!powerOn) {
+        0
+    } else {
+        ledEffectiveBrightnessPct(
+            requestedPct = brightnessPct.roundToInt(),
+            pixelCount = displayCount,
+            maxBrightnessPct = status.maxBrightnessPct,
+            currentCapMa = status.currentCapMa,
+        )
+    }
+    val estimatedCurrentMa = if (!powerOn) {
+        0
+    } else if (selectedEffect == LedEffect.RAINBOW || selectedEffect == LedEffect.COLOR_CYCLE) {
+        ledEstimatedCurrentMa(
+            pixelCount = displayCount,
+            color = LedColor(255, 255, 255),
+            effectiveBrightnessPct = effectiveBrightness,
+        )
+    } else {
+        ledEstimatedCurrentMa(
+            pixelCount = displayCount,
+            color = selectedColor,
+            effectiveBrightnessPct = effectiveBrightness,
+        )
     }
     val lightPreview = Color(
         red = selectedColor.r,
         green = selectedColor.g,
         blue = selectedColor.b,
     )
-    val expectedEffectiveBrightness = if (selectedCount <= 0 || brightnessPct <= 0f) {
-        0
-    } else {
-        val cap = maxOf(1, (status.currentCapMa * 100) / (selectedCount.coerceAtLeast(1) * 60))
-        min(brightnessPct.roundToInt(), min(status.maxBrightnessPct, cap))
+    val overviewState = when {
+        !targetAvailable || messageError -> ModuleStatusState.ALERT
+        powerOn -> ModuleStatusState.RUNNING
+        else -> ModuleStatusState.READY
+    }
+    val overviewSubtitle = when {
+        !targetAvailable -> "No LED target available"
+        !powerOn -> "Off · ${selectedTarget?.label.orEmpty()}"
+        displayHardwareType == LedType.WS2812 ->
+            "WS2812 · GPIO $selectedPin · $displayCount px · ${selectedEffect.label}"
+        else -> "GPIO · GPIO $selectedPin · ${selectedEffect.label}"
     }
 
     Column(
@@ -193,24 +319,118 @@ internal fun LedControlScreen(
             state = overviewState,
         ) {
             Spacer(Modifier.height(8.dp))
+            if (targets.size > 1) {
+                Box {
+                    OutlinedButton(
+                        onClick = { targetMenu = true },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = selectedTarget?.label ?: "Select LED target",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            selectedTarget?.detail?.takeIf { it.isNotBlank() }?.let { detail ->
+                                Text(
+                                    text = detail,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NrOnSurfaceVariant,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                        }
+                        Icon(Icons.Default.ArrowDropDown, contentDescription = "Choose LED target")
+                    }
+                    DropdownMenu(
+                        expanded = targetMenu,
+                        onDismissRequest = { targetMenu = false },
+                    ) {
+                        targets.forEach { target ->
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(target.label)
+                                        Text(
+                                            text = target.detail,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NrOnSurfaceVariant,
+                                            fontFamily = FontFamily.Monospace,
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    targetMenu = false
+                                    onSelectTarget(target.id)
+                                },
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            } else if (selectedTarget != null) {
+                Text(
+                    text = "Target: ${selectedTarget.label} · ${selectedTarget.detail}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NrOnSurfaceVariant,
+                    fontFamily = FontFamily.Monospace,
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 LedStatusPill(
-                    label = status.effect.label,
-                    color = if (status.active) StatusGreen else StatusNeutral,
+                    label = if (powerOn) selectedEffect.label else "Off",
+                    color = if (powerOn) StatusGreen else StatusNeutral,
                 )
                 LedStatusPill(
-                    label = "${status.effectiveBrightnessPct}% brightness",
+                    label = "$effectiveBrightness% effective",
                     color = MaterialTheme.colorScheme.primary,
                 )
                 LedStatusPill(
-                    label = "~${status.estimatedCurrentMa} / ${status.currentCapMa} mA",
-                    color = if (status.estimatedCurrentMa > status.currentCapMa) StatusAmber else StatusNeutral,
+                    label = "~$estimatedCurrentMa / ${status.currentCapMa} mA",
+                    color = if (estimatedCurrentMa > status.currentCapMa) StatusAmber else StatusNeutral,
                 )
             }
+
+            if (powerOn || status.color != LedColor(0, 0, 0)) {
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(lightPreview),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = selectedColor.toHex(),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "R ${selectedColor.r} · G ${selectedColor.g} · B ${selectedColor.b}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NrOnSurfaceVariant,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+            }
+
+            if (busy) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Syncing LED state…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NrOnSurfaceVariant,
+                )
+            }
+
             if (message != null) {
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -227,106 +447,161 @@ internal fun LedControlScreen(
             }
         }
 
+        if (!targetAvailable) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = NrSurface),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Column(Modifier.padding(14.dp)) {
+                    Text(
+                        text = "LED output",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "No LED-capable ESP32 is connected over USB or paired for Remote API control.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                }
+            }
+        } else {
+
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = NrSurface),
             shape = RoundedCornerShape(12.dp),
         ) {
             Column(Modifier.padding(14.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Configuration",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(
-                        onClick = { configExpanded = !configExpanded },
-                        enabled = !busy,
+                Text(
+                    text = "LED output",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "LED type",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = NrOnSurfaceVariant,
+                )
+                Spacer(Modifier.height(4.dp))
+                Box {
+                    OutlinedButton(
+                        onClick = { typeMenu = true },
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Icon(
-                            imageVector = if (configExpanded) {
-                                Icons.Default.ExpandLess
-                            } else {
-                                Icons.Default.ExpandMore
-                            },
-                            contentDescription = if (configExpanded) {
-                                "Collapse LED configuration"
-                            } else {
-                                "Expand LED configuration"
-                            },
+                        Text(
+                            text = selectedMode.label,
+                            modifier = Modifier.weight(1f),
                         )
+                        Icon(Icons.Default.ArrowDropDown, contentDescription = "Choose LED type")
+                    }
+                    DropdownMenu(
+                        expanded = typeMenu,
+                        onDismissRequest = { typeMenu = false },
+                    ) {
+                        LedUiMode.entries.forEach { mode ->
+                            DropdownMenuItem(
+                                text = { Text(mode.label) },
+                                onClick = {
+                                    typeMenu = false
+                                    if (mode == LedUiMode.OFF) {
+                                        selectedMode = LedUiMode.OFF
+                                        submitRequest(mode = LedUiMode.OFF)
+                                        return@DropdownMenuItem
+                                    }
+                                    val newType = mode.hardwareType ?: return@DropdownMenuItem
+                                    val previousHardware = lastHardwareType
+                                    val newPin = when {
+                                        status.type == newType && status.pin in status.safeGpios ->
+                                            status.pin
+                                        previousHardware == newType && selectedPin in status.safeGpios ->
+                                            selectedPin
+                                        else -> defaultPinFor(newType)
+                                    }
+                                    selectedMode = mode
+                                    lastHardwareType = newType
+                                    selectedPin = newPin
+                                    if (selectedEffect == LedEffect.OFF) {
+                                        selectedEffect = LedEffect.SOLID
+                                    }
+                                    submitRequest(
+                                        mode = mode,
+                                        pin = newPin,
+                                        effect = selectedEffect,
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
-                NrAnimatedVisibility(visible = configExpanded) {
+
+                if (selectedMode != LedUiMode.OFF) {
+                    Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "LED type",
+                        text = "GPIO",
                         style = MaterialTheme.typography.labelMedium,
                         color = NrOnSurfaceVariant,
                     )
                     Spacer(Modifier.height(4.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    Box {
+                        OutlinedButton(
+                            onClick = { gpioMenu = true },
+                            enabled = status.safeGpios.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = if (selectedPin >= 0) "GPIO $selectedPin" else "Select safe GPIO",
+                                modifier = Modifier.weight(1f),
+                                fontFamily = FontFamily.Monospace,
+                            )
+                            Icon(Icons.Default.ArrowDropDown, contentDescription = "Choose LED GPIO")
+                        }
+                        DropdownMenu(
+                            expanded = gpioMenu,
+                            onDismissRequest = { gpioMenu = false },
+                        ) {
+                            status.safeGpios.forEach { gpio ->
+                                DropdownMenuItem(
+                                    text = { Text("GPIO $gpio", fontFamily = FontFamily.Monospace) },
+                                    onClick = {
+                                        gpioMenu = false
+                                        selectedPin = gpio
+                                        submitRequest(pin = gpio)
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        LedType.entries.forEach { type ->
-                            NrFilterChip(
-                                selected = selectedType == type,
-                                onClick = {
-                                    selectedType = type
-                                    if (type != LedType.NONE && selectedPin < 0) {
-                                        selectedPin = status.safeGpios.firstOrNull() ?: -1
-                                    }
-                                    if (type == LedType.GPIO) selectedCount = 1
-                                },
-                                label = type.label,
-                                enabled = !busy,
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "Enable on boot",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                text = "Turn the last saved LED effect back on after the ESP32 starts.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NrOnSurfaceVariant,
                             )
                         }
-                    }
-
-                    if (selectedType != LedType.NONE) {
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = "GPIO",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = NrOnSurfaceVariant,
+                        Switch(
+                            checked = enableOnBoot,
+                            onCheckedChange = { checked ->
+                                enableOnBoot = checked
+                                submitRequest(boot = checked)
+                            },
                         )
-                        Spacer(Modifier.height(4.dp))
-                        Box {
-                            OutlinedButton(
-                                onClick = { gpioMenu = true },
-                                enabled = !busy && status.safeGpios.isNotEmpty(),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = if (selectedPin >= 0) "GPIO $selectedPin" else "Select safe GPIO",
-                                    modifier = Modifier.weight(1f),
-                                    fontFamily = FontFamily.Monospace,
-                                )
-                                Icon(Icons.Default.ArrowDropDown, contentDescription = "Choose LED GPIO")
-                            }
-                            DropdownMenu(
-                                expanded = gpioMenu,
-                                onDismissRequest = { gpioMenu = false },
-                            ) {
-                                status.safeGpios.forEach { gpio ->
-                                    DropdownMenuItem(
-                                        text = { Text("GPIO $gpio", fontFamily = FontFamily.Monospace) },
-                                        onClick = {
-                                            selectedPin = gpio
-                                            gpioMenu = false
-                                        },
-                                    )
-                                }
-                            }
-                        }
                     }
 
-                    if (selectedType == LedType.WS2812) {
+                    if (selectedMode == LedUiMode.WS2812) {
                         Spacer(Modifier.height(10.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -341,8 +616,12 @@ internal fun LedControlScreen(
                                 )
                             }
                             IconButton(
-                                onClick = { selectedCount = (selectedCount - 1).coerceAtLeast(1) },
-                                enabled = !busy && selectedCount > 1,
+                                onClick = {
+                                    val count = (selectedCount - 1).coerceAtLeast(1)
+                                    selectedCount = count
+                                    submitRequest(count = count)
+                                },
+                                enabled = selectedCount > 1,
                             ) {
                                 Icon(Icons.Default.Remove, contentDescription = "Decrease pixel count")
                             }
@@ -353,8 +632,12 @@ internal fun LedControlScreen(
                                 ),
                             )
                             IconButton(
-                                onClick = { selectedCount = (selectedCount + 1).coerceAtMost(status.maxPixels) },
-                                enabled = !busy && selectedCount < status.maxPixels,
+                                onClick = {
+                                    val count = (selectedCount + 1).coerceAtMost(status.maxPixels)
+                                    selectedCount = count
+                                    submitRequest(count = count)
+                                },
+                                enabled = selectedCount < status.maxPixels,
                             ) {
                                 Icon(Icons.Default.Add, contentDescription = "Increase pixel count")
                             }
@@ -370,7 +653,6 @@ internal fun LedControlScreen(
                         Box {
                             OutlinedButton(
                                 onClick = { orderMenu = true },
-                                enabled = !busy,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
@@ -393,8 +675,9 @@ internal fun LedControlScreen(
                                             )
                                         },
                                         onClick = {
-                                            selectedOrder = order
                                             orderMenu = false
+                                            selectedOrder = order
+                                            submitRequest(order = order)
                                         },
                                     )
                                 }
@@ -411,7 +694,7 @@ internal fun LedControlScreen(
                             )
                             Text(
                                 text = "${brightnessPct.roundToInt()}% requested · " +
-                                    "effective ${expectedEffectiveBrightness}% after current cap",
+                                    "$effectiveBrightness% effective after current cap",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = NrOnSurfaceVariant,
                             )
@@ -426,73 +709,28 @@ internal fun LedControlScreen(
                     Slider(
                         value = brightnessPct,
                         onValueChange = { brightnessPct = it },
-                        valueRange = 0f..status.maxBrightnessPct.toFloat(),
-                        enabled = !busy,
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = "Restore on boot",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            Text(
-                                text = "Reapply the last saved effect after the ESP32 starts. Off by default.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NrOnSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = applyOnBoot,
-                            onCheckedChange = { applyOnBoot = it },
-                            enabled = !busy,
-                        )
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-                    Button(
-                        onClick = {
-                            onSetConfig(
-                                selectedType,
-                                if (selectedType == LedType.NONE) -1 else selectedPin,
-                                if (selectedType == LedType.GPIO) 1 else selectedCount,
-                                selectedOrder,
-                                brightnessPct.roundToInt(),
-                                applyOnBoot,
-                            )
+                        onValueChangeFinished = {
+                            submitRequest(brightness = brightnessPct.roundToInt())
                         },
-                        enabled = !busy &&
-                            (selectedType == LedType.NONE || selectedPin >= 0),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(if (busy) "Applying…" else "Apply configuration")
-                    }
+                        valueRange = 0f..status.maxBrightnessPct.toFloat(),
+                    )
                 }
             }
         }
 
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = NrSurface),
-            shape = RoundedCornerShape(12.dp),
-        ) {
-            Column(Modifier.padding(14.dp)) {
-                Text(
-                    text = "Effects",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(Modifier.height(4.dp))
-                if (status.type == LedType.NONE) {
+        if (selectedMode != LedUiMode.OFF) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = NrSurface),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Column(Modifier.padding(14.dp)) {
                     Text(
-                        text = "Choose and apply an LED type before starting an effect.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NrOnSurfaceVariant,
+                        text = "Effects",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
                     )
-                } else {
+                    Spacer(Modifier.height(6.dp))
                     Text(
                         text = "Effect",
                         style = MaterialTheme.typography.labelMedium,
@@ -503,12 +741,14 @@ internal fun LedControlScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        LedEffect.entries.forEach { effect ->
+                        LED_EFFECT_CHOICES.forEach { effect ->
                             NrFilterChip(
                                 selected = selectedEffect == effect,
-                                onClick = { selectedEffect = effect },
+                                onClick = {
+                                    selectedEffect = effect
+                                    submitRequest(effect = effect)
+                                },
                                 label = effect.label,
-                                enabled = !busy,
                             )
                         }
                     }
@@ -548,10 +788,11 @@ internal fun LedControlScreen(
                                             Modifier
                                         },
                                     )
-                                    .clickable(enabled = !busy) {
+                                    .clickable {
                                         selectedColor = preset.color
                                         hexText = preset.color.toHex()
                                         hexError = false
+                                        submitRequest(color = preset.color)
                                     },
                             )
                         }
@@ -564,12 +805,14 @@ internal fun LedControlScreen(
                             hexText = value.take(9)
                             val parsed = parseLedHexColor(hexText)
                             hexError = parsed == null
-                            if (parsed != null) selectedColor = parsed
+                            if (parsed != null) {
+                                selectedColor = parsed
+                                submitRequest(color = parsed)
+                            }
                         },
                         label = { Text("Custom color (#RRGGBB)") },
                         singleLine = true,
                         isError = hexError,
-                        enabled = !busy,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                         supportingText = {
                             Text(
@@ -616,8 +859,10 @@ internal fun LedControlScreen(
                         Slider(
                             value = speedMs,
                             onValueChange = { speedMs = it },
+                            onValueChangeFinished = {
+                                submitRequest(speed = speedMs.roundToInt())
+                            },
                             valueRange = status.minSpeedMs.toFloat()..status.maxSpeedMs.toFloat(),
-                            enabled = !busy,
                         )
                     }
 
@@ -636,53 +881,27 @@ internal fun LedControlScreen(
                             .forEach { (value, label) ->
                                 NrFilterChip(
                                     selected = durationMs == value,
-                                    onClick = { durationMs = value },
+                                    onClick = {
+                                        durationMs = value
+                                        submitRequest(duration = value)
+                                    },
                                     label = label,
-                                    enabled = !busy,
                                 )
                             }
                     }
 
-                    if (selectedType == LedType.WS2812) {
+                    if (selectedMode == LedUiMode.WS2812) {
                         Spacer(Modifier.height(8.dp))
                         Text(
                             text = "Power safety: use an external 5 V supply with a common ground. " +
                                 "Firmware clamps brightness to the ${status.currentCapMa} mA estimate.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = StatusAmber,
+                            color = NrOnSurfaceVariant,
                         )
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Button(
-                            onClick = {
-                                onStartEffect(
-                                    selectedEffect,
-                                    selectedColor,
-                                    brightnessPct.roundToInt(),
-                                    speedMs.roundToInt(),
-                                    durationMs,
-                                )
-                            },
-                            enabled = !busy && selectedEffect != LedEffect.OFF && configured,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(if (busy) "Working…" else "Start effect")
-                        }
-                        OutlinedButton(
-                            onClick = onStopEffect,
-                            enabled = !busy,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("Stop")
-                        }
                     }
                 }
             }
+        }
         }
     }
 }

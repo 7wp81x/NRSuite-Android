@@ -153,6 +153,7 @@ import com.swp81x.nrsuite.MainViewModel
 import com.swp81x.nrsuite.NrSuiteApplication
 import com.swp81x.nrsuite.core.oui.OuiDatabaseStatus
 import com.swp81x.nrsuite.core.ir.IrDatabaseMetadata
+import com.swp81x.nrsuite.core.ir.IrTransmitBackend
 import com.swp81x.nrsuite.core.ir.IrDatabasePhase
 import com.swp81x.nrsuite.core.ir.IrDatabaseUiState
 import com.swp81x.nrsuite.core.session.ConnectionState
@@ -896,6 +897,9 @@ internal fun CategoryModulesScreen(
     showIrInfo: Boolean = false,
     irTxLabel: String = "",
     irRxLabel: String = "",
+    irBackend: IrTransmitBackend = IrTransmitBackend.AUTO,
+    remoteIrReady: Boolean = false,
+    onSelectIrBackend: (IrTransmitBackend) -> Unit = {},
     irDatabaseState: IrDatabaseUiState = IrDatabaseUiState(),
     irDatabaseMetadata: IrDatabaseMetadata? = null,
     irDatabasePresent: Boolean = false,
@@ -1044,6 +1048,9 @@ internal fun CategoryModulesScreen(
                 IrModuleConfigRow(
                     txLabel = irTxLabel,
                     rxLabel = irRxLabel,
+                    backend = irBackend,
+                    remoteIrReady = remoteIrReady,
+                    onSelectBackend = onSelectIrBackend,
                     onOpenConfig = onOpenIrConfig,
                     modifier = Modifier.fillMaxWidth(),
                 )

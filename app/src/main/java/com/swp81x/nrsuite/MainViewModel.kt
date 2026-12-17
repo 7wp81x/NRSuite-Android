@@ -89,10 +89,12 @@ import com.swp81x.nrsuite.core.ir.IrSearchUiState
 import com.swp81x.nrsuite.core.ir.IrSignal
 import com.swp81x.nrsuite.core.ir.IrTransmitBackend
 import com.swp81x.nrsuite.core.ir.IrZipExtractor
+import com.swp81x.nrsuite.core.led.LedApplyRequest
 import com.swp81x.nrsuite.core.led.LedColor
 import com.swp81x.nrsuite.core.led.LedColorOrder
 import com.swp81x.nrsuite.core.led.LedEffect
 import com.swp81x.nrsuite.core.led.LedStatus
+import com.swp81x.nrsuite.core.led.LedTargetOption
 import com.swp81x.nrsuite.core.led.LedType
 import com.swp81x.nrsuite.core.log.LogEntry
 import com.swp81x.nrsuite.core.handshake.PwnModeStore
@@ -179,6 +181,7 @@ import java.io.File
 import java.io.IOException
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -777,6 +780,14 @@ class MainViewModel(internal val app: Application) {
     val ledMessage: StateFlow<String?> = _ledMessage.asStateFlow()
     internal val _ledMessageError = MutableStateFlow(false)
     val ledMessageError: StateFlow<Boolean> = _ledMessageError.asStateFlow()
+    internal val _ledTargets = MutableStateFlow<List<LedTargetOption>>(emptyList())
+    val ledTargets: StateFlow<List<LedTargetOption>> = _ledTargets.asStateFlow()
+    internal val _ledSelectedTargetId = MutableStateFlow<String?>(null)
+    val ledSelectedTargetId: StateFlow<String?> = _ledSelectedTargetId.asStateFlow()
+    internal var ledApplyJob: Job? = null
+    internal var ledRequestSerial = 0L
+    internal val ledCommandMutex = Mutex()
+    internal val ledStatusCache = ConcurrentHashMap<String, LedStatus>()
 
     internal val _requiresOuiDatabase = MutableStateFlow(false)
     val requiresOuiDatabase: StateFlow<Boolean> = _requiresOuiDatabase.asStateFlow()
@@ -1844,6 +1855,9 @@ class MainViewModel(internal val app: Application) {
     fun startIrJammer(durationMs: Int) = this.startIrJammerImpl(durationMs)
     fun stopIrJammer() = this.stopIrJammerImpl()
     fun refreshLedStatus() = this.refreshLedStatusImpl()
+    fun syncLedTargets() = this.syncLedTargetsImpl()
+    fun selectLedTarget(targetId: String) = this.selectLedTargetImpl(targetId)
+    fun applyLedState(request: LedApplyRequest) = this.applyLedStateImpl(request)
     fun setLedConfig(
         type: LedType,
         pin: Int,

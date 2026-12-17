@@ -47,6 +47,7 @@ class LedModelsTest {
             put("led_current_cap_ma", 500)
             put("led_estimated_current_ma", 45)
             put("led_safe_gpios", JSONArray().put(1).put(2).put(4))
+            put("led_builtin_rgb_gpio", 48)
             put("led_max_pixels", 32)
             put("led_max_brightness_pct", 100)
         }
@@ -61,6 +62,7 @@ class LedModelsTest {
         assertTrue(status.active)
         assertEquals(LedColor(10, 20, 30), status.color)
         assertEquals(listOf(1, 2, 4), status.safeGpios)
+        assertEquals(48, status.builtinRgbGpio)
         assertEquals(32, status.maxPixels)
     }
 
@@ -95,6 +97,57 @@ class LedModelsTest {
         assertEquals(30, effect.getInt("brightness_pct"))
         assertEquals(800, effect.getInt("speed_ms"))
         assertEquals(0, effect.getInt("duration_ms"))
+    }
+
+    @Test
+    fun buildsAtomicApplyArgs() {
+        val args = buildLedApplyArgs(
+            LedApplyRequest(
+                type = LedType.WS2812,
+                pin = 48,
+                count = 1,
+                colorOrder = LedColorOrder.GRB,
+                brightnessPct = 40,
+                applyOnBoot = true,
+                effect = LedEffect.BREATHING,
+                color = LedColor(10, 20, 30),
+                speedMs = 1200,
+                durationMs = 30_000,
+            ),
+        )
+        assertEquals("ws2812", args.getString("type"))
+        assertEquals(48, args.getInt("pin"))
+        assertEquals(1, args.getInt("count"))
+        assertEquals("breathing", args.getString("effect"))
+        assertEquals(30, args.getInt("b"))
+        assertEquals(30_000, args.getInt("duration_ms"))
+        assertTrue(args.getBoolean("apply_on_boot"))
+    }
+
+    @Test
+    fun computesEffectiveBrightnessAndCurrentEstimate() {
+        assertEquals(26, ledEffectiveBrightnessPct(100, 32))
+        assertEquals(25, ledEffectiveBrightnessPct(25, 32))
+        assertEquals(0, ledEffectiveBrightnessPct(25, 0))
+        assertEquals(60, ledEstimatedCurrentMa(1, LedColor(255, 255, 255), 100))
+        assertTrue(ledEstimatedCurrentMa(32, LedColor(255, 255, 255), 26) <= 500)
+    }
+
+    @Test
+    fun mapsPowerStateToUiMode() {
+        assertEquals(LedUiMode.OFF, LedUiMode.fromStatus(LedStatus()))
+        assertEquals(
+            LedUiMode.WS2812,
+            LedUiMode.fromStatus(
+                LedStatus(type = LedType.WS2812, effect = LedEffect.SOLID),
+            ),
+        )
+        assertEquals(
+            LedUiMode.OFF,
+            LedUiMode.fromStatus(
+                LedStatus(type = LedType.WS2812, effect = LedEffect.OFF),
+            ),
+        )
     }
 
     @Test

@@ -33,6 +33,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -159,6 +160,9 @@ fun IrConfigScreen(
                     ) {
                         IrTransmitBackend.entries.forEach { item ->
                             val itemEnabled = item != IrTransmitBackend.REMOTE || remoteIrReady
+                            val helperColor = NrOnSurfaceVariant.copy(
+                                alpha = if (itemEnabled) 1f else 0.55f,
+                            )
                             DropdownMenuItem(
                                 enabled = itemEnabled,
                                 text = {
@@ -175,7 +179,7 @@ fun IrConfigScreen(
                                             IrTransmitBackend.ESP32 -> Text(
                                                 text = "Uses the connected ESP32 IR TX GPIO",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = StatusAmber,
+                                                color = helperColor,
                                             )
                                             IrTransmitBackend.REMOTE -> Text(
                                                 text = if (remoteIrReady) {
@@ -184,7 +188,7 @@ fun IrConfigScreen(
                                                     "Pair a Remote Mode target and update its firmware"
                                                 },
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = if (remoteIrReady) StatusGreen else StatusAmber,
+                                                color = helperColor,
                                             )
                                             else -> Unit
                                         }
@@ -199,19 +203,26 @@ fun IrConfigScreen(
                     }
                 }
                 if (backend == IrTransmitBackend.REMOTE) {
-                    Text(
-                        text = when {
-                            remoteIrReady && remoteTargetLabel.isNotBlank() ->
-                                "Remote API ready · $remoteTargetLabel"
-                            remoteIrReady ->
-                                "Remote API ready · paired target"
-                            else ->
-                                "Remote API unavailable. Pair a Remote Mode target and update its firmware."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (remoteIrReady) StatusGreen else StatusAmber,
+                    Row(
                         modifier = Modifier.padding(top = 8.dp),
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        IrAvailabilityBadge(ready = remoteIrReady)
+                        Text(
+                            text = when {
+                                remoteIrReady && remoteTargetLabel.isNotBlank() ->
+                                    "Target $remoteTargetLabel"
+                                remoteIrReady ->
+                                    "Paired Remote Mode target"
+                                else ->
+                                    "Pair a Remote Mode target and update its firmware."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NrOnSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }
@@ -792,5 +803,21 @@ private fun formatIrDatabaseBytes(value: Long): String {
         "${value} B"
     } else {
         String.format(Locale.getDefault(), "%.1f %s", scaled, units[unit])
+    }
+}
+
+@Composable
+private fun IrAvailabilityBadge(ready: Boolean) {
+    val color = if (ready) StatusGreen else StatusAmber
+    Surface(
+        color = color.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(99.dp),
+    ) {
+        Text(
+            text = if (ready) "Ready" else "Unavailable",
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
     }
 }

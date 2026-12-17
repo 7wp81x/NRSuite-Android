@@ -106,7 +106,7 @@ internal fun MainViewModel.remotePortalConnection(): RemotePortalConnection? {
     return RemotePortalConnection(baseUrl = baseUrl, token = credential.token)
 }
 
-private suspend fun MainViewModel.remotePortalHttpRequest(
+internal suspend fun MainViewModel.remotePortalHttpRequest(
     connection: RemotePortalConnection,
     method: String,
     path: String,

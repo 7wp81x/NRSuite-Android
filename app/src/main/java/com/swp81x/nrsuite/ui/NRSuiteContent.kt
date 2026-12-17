@@ -142,6 +142,8 @@ import com.swp81x.nrsuite.RemotePortalFeature
 import com.swp81x.nrsuite.deviceFingerprintImpl
 import com.swp81x.nrsuite.NrSuiteApplication
 import com.swp81x.nrsuite.core.oui.OuiDatabaseStatus
+import com.swp81x.nrsuite.core.ir.IrDatabaseMetadata
+import com.swp81x.nrsuite.core.ir.IrDatabaseUiState
 import com.swp81x.nrsuite.core.ir.IrRemoteSource
 import com.swp81x.nrsuite.core.ir.IrTransmitBackend
 import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
@@ -2719,92 +2721,39 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
             }
 
             selectedCategory != null && selectedTab == AppTab.HOME -> {
-                val categoryModules = when (selectedCategory) {
-                    "WiFi" -> {
-                        val ids = when (wifiGroupFilter) {
-                            1 -> WIFI_ATTACK_MODULE_IDS
-                            2 -> WIFI_DEFEND_MODULE_IDS
-                            3 -> WIFI_REMOTE_TAB_MODULE_IDS
-                            else -> WIFI_RECON_MODULE_IDS
-                        }
-                        ids.mapNotNull { id -> liveModules.firstOrNull { it.id == id } }
-                    }
-                    "IR" -> liveModules.filter { it.id in IR_CATEGORY_MODULE_IDS }
-                    "NRF24" -> liveModules.filter {
-                        it.category == selectedCategory && it.id != "nrf24_config"
-                    }
-                    "CC1101" -> liveModules.filter {
-                        it.category == selectedCategory && it.id != "cc1101_config"
-                    }
-                    else -> liveModules.filter { it.category == selectedCategory }
-                }
-                CategoryModulesScreen(
-                    modules = categoryModules,
+                CategoryModulesHost(
+                    viewModel = viewModel,
+                    selectedCategory = selectedCategory ?: "",
+                    liveModules = liveModules,
+                    wifiGroupFilter = wifiGroupFilter,
+                    onWifiGroupFilterSelected = { wifiGroupFilter = it },
                     onOpenModule = { moduleId ->
                         viewModel.onModuleOpened(moduleId)
                         activeModuleId = moduleId
                     },
-                    showWifiFilters = selectedCategory == "WiFi",
-                    remoteModules = if (selectedCategory == "WiFi") {
-                        val ids = when (wifiGroupFilter) {
-                            1 -> REMOTE_ATTACK_MODULE_IDS
-                            2 -> REMOTE_DEFEND_MODULE_IDS
-                            3 -> emptyList()
-                            else -> REMOTE_RECON_MODULE_IDS
-                        }
-                        ids.mapNotNull { id -> liveModules.firstOrNull { it.id == id } }
-                    } else {
-                        emptyList()
-                    },
-                    wifiGroupFilter = wifiGroupFilter,
-                    onWifiGroupFilterSelected = { wifiGroupFilter = it },
                     onOpenWifiConfig = { activeModuleId = "wifi_config" },
-                    remoteWorkspace = if (selectedCategory == "WiFi" && wifiGroupFilter == 3) {
-                        { RemoteModeWorkspaceScreen(viewModel = viewModel) }
-                    } else {
-                        null
-                    },
-                    showIrInfo = selectedCategory == "IR",
-                    configAccent = when (selectedCategory) {
-                        "WiFi" -> categoryColor("WiFi")
-                        "IR" -> categoryColor("IR")
-                        "RFID" -> categoryColor("RFID")
-                        "Sensors" -> categoryColor("Sensors")
-                        "NRF24" -> categoryColor("NRF24")
-                        "CC1101" -> categoryColor("Sensors")
-                        else -> null
-                    },
-                    irTxLabel = irTxChipLabel,
-                    irRxLabel = irRxChipLabel,
-                    irDatabaseState = irDatabaseState,
-                    irDatabaseMetadata = irDatabaseMetadata,
-                    irDatabasePresent = irDatabasePresent,
-                    irRemoteCount = irRemotes.size,
-                    irRootConfigured = exportDirectoryName != "Not configured",
                     onChooseIrRootDirectory = {
                         showRootDirectoryDialog = false
                         rootDirectoryPickerActive = true
                         folderPicker.launch(null)
                     },
-                    onDownloadIrDatabase = viewModel::downloadIrDatabase,
-                    onCancelIrDatabaseOperation = viewModel::cancelIrDatabaseOperation,
-                    onRescanIrLibrary = viewModel::refreshIrLibrary,
                     onOpenIrConfig = { activeModuleId = "ir_config" },
-                    showRfidInfo = selectedCategory == "RFID",
-                    rfidInterfaceLabel = "I2C",
+                    irTxLabel = irTxChipLabel,
+                    irRxLabel = irRxChipLabel,
+                    irBackend = irTransmitBackend,
+                    remoteIrReady = remoteIrReady,
+                    irDatabaseState = irDatabaseState,
+                    irDatabaseMetadata = irDatabaseMetadata,
+                    irDatabasePresent = irDatabasePresent,
+                    irRemoteCount = irRemotes.size,
+                    irRootConfigured = exportDirectoryName != "Not configured",
                     rfidSdaLabel = rfid.sdaGpio?.let { "SDA GPIO $it" } ?: "SDA --",
                     rfidSclLabel = rfid.sclGpio?.let { "SCL GPIO $it" } ?: "SCL --",
                     onOpenRfidConfig = { activeModuleId = "rfid_config" },
-                    showNrf24Info = selectedCategory == "NRF24",
-                    nrf24ProfileLabel = "SPI · configurable GPIOs",
                     onOpenNrf24Config = { activeModuleId = "nrf24_config" },
-                    showCc1101Info = selectedCategory == "CC1101",
-                    cc1101ProfileLabel = "433 MHz · shared SPI",
                     onOpenCc1101Config = { activeModuleId = "cc1101_config" },
-                    showSensorConfigAction = selectedCategory == "Sensors",
                     onOpenSensorConfig = { activeModuleId = "sensor_config" },
                     usbWebModeActive = connected?.networkRunning == true,
-                    modifier = Modifier,
                 )
             }
 
@@ -3206,6 +3155,119 @@ private fun NRSuiteSettingsRoute(
         accentColor = accentColor,
         onAccentColorChange = viewModel::setAccentColor,
         flasherOnly = flasherOnly,
+        modifier = Modifier,
+    )
+}
+
+@Composable
+private fun CategoryModulesHost(
+    viewModel: MainViewModel,
+    selectedCategory: String,
+    liveModules: List<ModuleCardSpec>,
+    wifiGroupFilter: Int,
+    onWifiGroupFilterSelected: (Int) -> Unit,
+    onOpenModule: (String) -> Unit,
+    onOpenWifiConfig: () -> Unit,
+    onChooseIrRootDirectory: () -> Unit,
+    onOpenIrConfig: () -> Unit,
+    irTxLabel: String,
+    irRxLabel: String,
+    irBackend: IrTransmitBackend,
+    remoteIrReady: Boolean,
+    irDatabaseState: IrDatabaseUiState,
+    irDatabaseMetadata: IrDatabaseMetadata?,
+    irDatabasePresent: Boolean,
+    irRemoteCount: Int,
+    irRootConfigured: Boolean,
+    rfidSdaLabel: String,
+    rfidSclLabel: String,
+    onOpenRfidConfig: () -> Unit,
+    onOpenNrf24Config: () -> Unit,
+    onOpenCc1101Config: () -> Unit,
+    onOpenSensorConfig: () -> Unit,
+    usbWebModeActive: Boolean,
+) {
+    val categoryModules = when (selectedCategory) {
+        "WiFi" -> {
+            val ids = when (wifiGroupFilter) {
+                1 -> WIFI_ATTACK_MODULE_IDS
+                2 -> WIFI_DEFEND_MODULE_IDS
+                3 -> WIFI_REMOTE_TAB_MODULE_IDS
+                else -> WIFI_RECON_MODULE_IDS
+            }
+            ids.mapNotNull { id -> liveModules.firstOrNull { it.id == id } }
+        }
+        "IR" -> liveModules.filter { it.id in IR_CATEGORY_MODULE_IDS }
+        "NRF24" -> liveModules.filter {
+            it.category == selectedCategory && it.id != "nrf24_config"
+        }
+        "CC1101" -> liveModules.filter {
+            it.category == selectedCategory && it.id != "cc1101_config"
+        }
+        else -> liveModules.filter { it.category == selectedCategory }
+    }
+    CategoryModulesScreen(
+        modules = categoryModules,
+        onOpenModule = onOpenModule,
+        showWifiFilters = selectedCategory == "WiFi",
+        remoteModules = if (selectedCategory == "WiFi") {
+            val ids = when (wifiGroupFilter) {
+                1 -> REMOTE_ATTACK_MODULE_IDS
+                2 -> REMOTE_DEFEND_MODULE_IDS
+                3 -> emptyList()
+                else -> REMOTE_RECON_MODULE_IDS
+            }
+            ids.mapNotNull { id -> liveModules.firstOrNull { it.id == id } }
+        } else {
+            emptyList()
+        },
+        wifiGroupFilter = wifiGroupFilter,
+        onWifiGroupFilterSelected = onWifiGroupFilterSelected,
+        onOpenWifiConfig = onOpenWifiConfig,
+        remoteWorkspace = if (selectedCategory == "WiFi" && wifiGroupFilter == 3) {
+            { RemoteModeWorkspaceScreen(viewModel = viewModel) }
+        } else {
+            null
+        },
+        showIrInfo = selectedCategory == "IR",
+        configAccent = when (selectedCategory) {
+            "WiFi" -> categoryColor("WiFi")
+            "IR" -> categoryColor("IR")
+            "RFID" -> categoryColor("RFID")
+            "Sensors" -> categoryColor("Sensors")
+            "NRF24" -> categoryColor("NRF24")
+            "CC1101" -> categoryColor("Sensors")
+            else -> null
+        },
+        irTxLabel = irTxLabel,
+        irRxLabel = irRxLabel,
+        irBackend = irBackend,
+        remoteIrReady = remoteIrReady,
+        onSelectIrBackend = viewModel::setIrTransmitBackend,
+        irDatabaseState = irDatabaseState,
+        irDatabaseMetadata = irDatabaseMetadata,
+        irDatabasePresent = irDatabasePresent,
+        irRemoteCount = irRemoteCount,
+        irRootConfigured = irRootConfigured,
+        onChooseIrRootDirectory = onChooseIrRootDirectory,
+        onDownloadIrDatabase = viewModel::downloadIrDatabase,
+        onCancelIrDatabaseOperation = viewModel::cancelIrDatabaseOperation,
+        onRescanIrLibrary = viewModel::refreshIrLibrary,
+        onOpenIrConfig = onOpenIrConfig,
+        showRfidInfo = selectedCategory == "RFID",
+        rfidInterfaceLabel = "I2C",
+        rfidSdaLabel = rfidSdaLabel,
+        rfidSclLabel = rfidSclLabel,
+        onOpenRfidConfig = onOpenRfidConfig,
+        showNrf24Info = selectedCategory == "NRF24",
+        nrf24ProfileLabel = "SPI · configurable GPIOs",
+        onOpenNrf24Config = onOpenNrf24Config,
+        showCc1101Info = selectedCategory == "CC1101",
+        cc1101ProfileLabel = "433 MHz · shared SPI",
+        onOpenCc1101Config = onOpenCc1101Config,
+        showSensorConfigAction = selectedCategory == "Sensors",
+        onOpenSensorConfig = onOpenSensorConfig,
+        usbWebModeActive = usbWebModeActive,
         modifier = Modifier,
     )
 }

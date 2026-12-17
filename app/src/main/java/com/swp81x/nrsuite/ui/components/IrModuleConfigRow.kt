@@ -1,7 +1,9 @@
 package com.swp81x.nrsuite.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
@@ -9,15 +11,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.swp81x.nrsuite.core.ir.IrTransmitBackend
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
 
@@ -25,15 +36,23 @@ import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
 fun IrModuleConfigRow(
     txLabel: String,
     rxLabel: String,
+    backend: IrTransmitBackend,
+    remoteIrReady: Boolean,
+    onSelectBackend: (IrTransmitBackend) -> Unit,
     onOpenConfig: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
     ) {
-        IrStatusChip(txLabel)
+        IrBackendDropdownChip(
+            label = txLabel,
+            backend = backend,
+            remoteIrReady = remoteIrReady,
+            onSelectBackend = onSelectBackend,
+        )
         IrStatusChip(rxLabel)
         Spacer(Modifier.weight(1f))
         NrQuietButton(
@@ -44,6 +63,80 @@ fun IrModuleConfigRow(
             compact = true,
         )
     }
+}
+
+@Composable
+private fun IrBackendDropdownChip(
+    label: String,
+    backend: IrTransmitBackend,
+    remoteIrReady: Boolean,
+    onSelectBackend: (IrTransmitBackend) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(7.dp))
+                .background(NrSurfaceVariant)
+                .clickable { expanded = true }
+                .padding(start = 8.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = NrOnSurfaceVariant,
+            )
+            Icon(
+                imageVector = Icons.Default.ArrowDropDown,
+                contentDescription = "Change IR backend",
+                tint = NrOnSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            IrTransmitBackend.entries.forEach { item ->
+                val itemEnabled = item != IrTransmitBackend.REMOTE || remoteIrReady
+                DropdownMenuItem(
+                    enabled = itemEnabled,
+                    text = {
+                        Column {
+                            Text(
+                                text = irBackendMenuLabel(item),
+                                fontWeight = if (item == backend) {
+                                    FontWeight.SemiBold
+                                } else {
+                                    FontWeight.Normal
+                                },
+                            )
+                            if (item == IrTransmitBackend.REMOTE && !remoteIrReady) {
+                                Text(
+                                    text = "Pair a Remote Mode target and update its firmware",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NrOnSurfaceVariant,
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelectBackend(item)
+                    },
+                )
+            }
+        }
+    }
+}
+
+private fun irBackendMenuLabel(backend: IrTransmitBackend): String = when (backend) {
+    IrTransmitBackend.AUTO -> "Auto (local)"
+    IrTransmitBackend.PHONE -> "Phone IR"
+    IrTransmitBackend.ESP32 -> "ESP32 IR (USB)"
+    IrTransmitBackend.REMOTE -> "Remote API (ESP32)"
 }
 
 @Composable
