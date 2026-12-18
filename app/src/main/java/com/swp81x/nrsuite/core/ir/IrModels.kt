@@ -1,5 +1,7 @@
 package com.swp81x.nrsuite.core.ir
 
+import org.json.JSONObject
+
 enum class IrSignalType {
     RAW,
     PARSED,
@@ -51,6 +53,37 @@ enum class IrTransmitBackend {
     PHONE,
     ESP32,
     REMOTE,
+}
+
+enum class IrGpioConfigTarget(val label: String) {
+    USB("USB"),
+    REMOTE("Remote API"),
+}
+
+data class IrGpioStatusSnapshot(
+    val txGpio: Int = -1,
+    val rxGpio: Int = -1,
+    val txGpios: List<Int> = emptyList(),
+    val rxGpios: List<Int> = emptyList(),
+    val rxActive: Boolean = false,
+)
+
+fun parseIrGpioStatus(json: JSONObject): IrGpioStatusSnapshot {
+    fun parseGpioList(key: String): List<Int> = buildList {
+        json.optJSONArray(key)?.let { array ->
+            for (index in 0 until array.length()) {
+                val gpio = array.optInt(index, -1)
+                if (gpio >= 0) add(gpio)
+            }
+        }
+    }.distinct()
+    return IrGpioStatusSnapshot(
+        txGpio = json.optInt("ir_tx_gpio", -1),
+        rxGpio = json.optInt("ir_rx_gpio", -1),
+        txGpios = parseGpioList("ir_tx_gpios"),
+        rxGpios = parseGpioList("ir_rx_gpios"),
+        rxActive = json.optBoolean("ir_rx_active", false),
+    )
 }
 
 data class IrRemoteSummary(

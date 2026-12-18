@@ -13,6 +13,9 @@ import com.swp81x.nrsuite.core.ir.IrDatabaseUiState
 import com.swp81x.nrsuite.core.ir.IrCommonButtonsState
 import com.swp81x.nrsuite.core.ir.IrEncodeResult
 import com.swp81x.nrsuite.core.ir.IrFileParser
+import com.swp81x.nrsuite.core.ir.IrGpioConfigTarget
+import com.swp81x.nrsuite.core.ir.IrGpioStatusSnapshot
+import com.swp81x.nrsuite.core.ir.parseIrGpioStatus
 import com.swp81x.nrsuite.core.ir.IrJammerPhase
 import com.swp81x.nrsuite.core.ir.IrProtocolEncoder
 import com.swp81x.nrsuite.core.ir.IrReceivedSignal
@@ -752,33 +755,115 @@ private suspend fun MainViewModel.transmitIrEncoded(encoded: IrEncodeResult.Succ
     }
 }
 
+private fun irGpioResponseError(json: JSONObject, fallback: String): String =
+    json.optString("msg").takeIf { it.isNotBlank() }
+        ?: json.optString("error").takeIf { it.isNotBlank() }
+        ?: fallback
+
+private suspend fun MainViewModel.fetchRemoteIrGpioStatus(): IrGpioStatusSnapshot {
+    val connection = remotePortalConnection()
+        ?: throw IOException("Remote API is not paired.")
+    val response = remotePortalHttpRequest(
+        connection = connection,
+        method = "GET",
+        path = "/api/v1/ir/status",
+        timeoutMs = 4_000,
+    ) ?: throw IOException("Remote IR status timed out.")
+    val json = runCatching { JSONObject(response.body) }.getOrElse {
+        throw IOException("Invalid remote IR status response.")
+    }
+    if (response.code !in 200..299 || !json.optBoolean("ok", false)) {
+        throw IOException(irGpioResponseError(json, "Remote IR status failed (${response.code})."))
+    }
+    return parseIrGpioStatus(json)
+}
+
+private suspend fun MainViewModel.saveRemoteIrGpioPins(
+    txGpio: Int,
+    rxGpio: Int,
+): IrGpioStatusSnapshot {
+    val connection = remotePortalConnection()
+        ?: throw IOException("Remote API is not paired.")
+    val body = JSONObject().apply {
+        put("tx_gpio", txGpio)
+        put("rx_gpio", rxGpio)
+    }
+    val response = remoteApiPostJson(
+        connection = connection,
+        path = "/api/v1/ir/config",
+        body = body,
+        timeoutMs = 6_000,
+    ) ?: throw IOException("Saving remote IR GPIOs timed out.")
+    val json = runCatching { JSONObject(response.body) }.getOrElse {
+        throw IOException("Invalid remote IR config response.")
+    }
+    if (response.code !in 200..299 || !json.optBoolean("ok", false)) {
+        throw IOException(irGpioResponseError(json, "Remote IR config failed (${response.code})."))
+    }
+    return parseIrGpioStatus(json)
+}
+
+internal fun MainViewModel.setIrGpioConfigTargetImpl(target: IrGpioConfigTarget) {
+    if (_irGpioConfigTarget.value == target) return
+    _irGpioConfigTarget.value = target
+    _irErrorMessage.value = null
+    _irStatusMessage.value = null
+    // The IR Configuration screen refreshes the selected target when it
+    // observes this change, avoiding duplicate status requests here.
+}
+
 internal fun MainViewModel.refreshIrEsp32StatusImpl() {
+    val target = _irGpioConfigTarget.value
     scope.launch(Dispatchers.IO) {
-        val activeSession = session ?: return@launch
-        val response = activeSession.sendCommand("IR_STATUS", timeoutMs = 5_000)
-            ?: run {
-                _irErrorMessage.value = "ESP32 IR status timed out."
+        try {
+            if (target == IrGpioConfigTarget.REMOTE) {
+                _irRemoteGpioStatus.value = fetchRemoteIrGpioStatus()
+                _irErrorMessage.value = null
                 return@launch
             }
-        if (!response.optBoolean("ok")) {
-            _irErrorMessage.value = response.optString("msg").takeIf { it.isNotBlank() }
-                ?: "Could not read ESP32 IR status."
-            return@launch
+            val activeSession = session ?: run {
+                _irErrorMessage.value = "No ESP32 is connected."
+                return@launch
+            }
+            val response = activeSession.sendCommand("IR_STATUS", timeoutMs = 5_000)
+                ?: run {
+                    _irErrorMessage.value = "ESP32 IR status timed out."
+                    return@launch
+                }
+            if (!response.optBoolean("ok")) {
+                _irErrorMessage.value = response.optString("msg")
+                    .takeIf { it.isNotBlank() }
+                    ?: "Could not read ESP32 IR status."
+                return@launch
+            }
+            activeSession.updateIrStatus(response)
+            _irErrorMessage.value = null
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            _irErrorMessage.value = error.message ?: "Could not read IR status."
         }
-        activeSession.updateIrStatus(response)
-        _irErrorMessage.value = null
     }
 }
 
 internal fun MainViewModel.setIrEsp32PinsImpl(txGpio: Int, rxGpio: Int) {
     if (_irSavingEsp32Pins.value) return
+    val target = _irGpioConfigTarget.value
     _irSavingEsp32Pins.value = true
     _irErrorMessage.value = null
     _irStatusMessage.value = null
     scope.launch(Dispatchers.IO) {
         try {
-            val activeSession = session
-            if (activeSession == null) {
+            if (target == IrGpioConfigTarget.REMOTE) {
+                _irRemoteGpioStatus.value = saveRemoteIrGpioPins(txGpio, rxGpio)
+                _irErrorMessage.value = null
+                _irStatusMessage.value =
+                    "Saved remotely: TX GPIO $txGpio, RX GPIO $rxGpio."
+                _toastMessage.value =
+                    "Remote IR GPIO configuration saved: TX GPIO $txGpio, RX GPIO $rxGpio."
+                return@launch
+            }
+            val activeSession = session ?: run {
                 _irErrorMessage.value = "No ESP32 is connected."
                 _toastMessage.value = "IR GPIO configuration failed: no ESP32 connected."
                 return@launch
@@ -807,6 +892,12 @@ internal fun MainViewModel.setIrEsp32PinsImpl(txGpio: Int, rxGpio: Int) {
             _irErrorMessage.value = null
             _irStatusMessage.value = "Saved successfully: TX GPIO $txGpio, RX GPIO $rxGpio."
             _toastMessage.value = "IR GPIO configuration saved: TX GPIO $txGpio, RX GPIO $rxGpio."
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            val message = error.message ?: "IR GPIO configuration failed."
+            _irErrorMessage.value = message
+            _toastMessage.value = "IR GPIO configuration failed: $message"
         } finally {
             _irSavingEsp32Pins.value = false
         }

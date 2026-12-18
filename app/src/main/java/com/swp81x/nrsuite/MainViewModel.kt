@@ -74,6 +74,8 @@ import com.swp81x.nrsuite.core.ir.IrDatabaseDownloader
 import com.swp81x.nrsuite.core.ir.IrDatabaseMetadata
 import com.swp81x.nrsuite.core.ir.IrDatabaseMetadataStore
 import com.swp81x.nrsuite.core.ir.IrDatabaseUiState
+import com.swp81x.nrsuite.core.ir.IrGpioConfigTarget
+import com.swp81x.nrsuite.core.ir.IrGpioStatusSnapshot
 import com.swp81x.nrsuite.core.ir.IrCommonButtonsState
 import com.swp81x.nrsuite.core.ir.IrPhoneCapabilities
 import com.swp81x.nrsuite.core.ir.IrJammerUiState
@@ -743,6 +745,10 @@ class MainViewModel(internal val app: Application) {
     val irSavingReceivedRemote: StateFlow<Boolean> = _irSavingReceivedRemote.asStateFlow()
     internal val _irSavingEsp32Pins = MutableStateFlow(false)
     val irSavingEsp32Pins: StateFlow<Boolean> = _irSavingEsp32Pins.asStateFlow()
+    internal val _irGpioConfigTarget = MutableStateFlow(IrGpioConfigTarget.USB)
+    val irGpioConfigTarget: StateFlow<IrGpioConfigTarget> = _irGpioConfigTarget.asStateFlow()
+    internal val _irRemoteGpioStatus = MutableStateFlow<IrGpioStatusSnapshot?>(null)
+    val irRemoteGpioStatus: StateFlow<IrGpioStatusSnapshot?> = _irRemoteGpioStatus.asStateFlow()
     internal val _irFinderCategory = MutableStateFlow("")
     val irFinderCategory: StateFlow<String> = _irFinderCategory.asStateFlow()
     internal val _irFinderBrand = MutableStateFlow("All brands")
@@ -1837,6 +1843,9 @@ class MainViewModel(internal val app: Application) {
         this.refreshIrCommonButtonsImpl(category, brand, minRemotes)
     fun refreshIrEsp32Status() = this.refreshIrEsp32StatusImpl()
     fun setIrEsp32Pins(txGpio: Int, rxGpio: Int) = this.setIrEsp32PinsImpl(txGpio, rxGpio)
+    fun setIrGpioConfigTarget(target: IrGpioConfigTarget) =
+        this.setIrGpioConfigTargetImpl(target)
+    fun checkNetworkApi() = this.checkNetworkApiImpl()
     fun startIrEsp32Rx() = this.startIrEsp32RxImpl()
     fun stopIrEsp32Rx() = this.stopIrEsp32RxImpl()
     fun savePendingIrButton(name: String) = this.savePendingIrButtonImpl(name)

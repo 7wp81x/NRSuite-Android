@@ -52,6 +52,8 @@ import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.core.ir.IrDatabaseMetadata
 import com.swp81x.nrsuite.core.ir.IrDatabasePhase
 import com.swp81x.nrsuite.core.ir.IrDatabaseUiState
+import com.swp81x.nrsuite.core.ir.IrGpioConfigTarget
+import com.swp81x.nrsuite.core.ir.IrGpioStatusSnapshot
 import com.swp81x.nrsuite.core.ir.IrPhoneCapabilities
 import com.swp81x.nrsuite.core.ir.IrScanProgress
 import com.swp81x.nrsuite.core.ir.IrTransmitBackend
@@ -79,6 +81,10 @@ fun IrConfigScreen(
     irDatabaseState: IrDatabaseUiState,
     irDatabaseMetadata: IrDatabaseMetadata?,
     esp32: ConnectionState.Connected?,
+    remoteIrGpioStatus: IrGpioStatusSnapshot? = null,
+    irGpioConfigTarget: IrGpioConfigTarget = IrGpioConfigTarget.USB,
+    remoteIrConfigReady: Boolean = false,
+    pairedRemoteTargetId: String = "",
     errorMessage: String?,
     statusMessage: String? = null,
     savingPins: Boolean = false,
@@ -97,6 +103,8 @@ fun IrConfigScreen(
     onDeleteIrDatabase: () -> Unit,
     onRefreshEsp32Ir: () -> Unit,
     onSetIrEsp32Pins: (txGpio: Int, rxGpio: Int) -> Unit,
+    onSelectIrGpioTarget: (IrGpioConfigTarget) -> Unit = {},
+    onCheckRemoteApi: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var backendMenu by remember { mutableStateOf(false) }
@@ -104,12 +112,43 @@ fun IrConfigScreen(
     var deleteDatabaseDialog by remember { mutableStateOf(false) }
     var txPinMenu by remember { mutableStateOf(false) }
     var rxPinMenu by remember { mutableStateOf(false) }
+    var gpioTargetMenu by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var selectedTxGpio by rememberSaveable { mutableIntStateOf(-1) }
     var selectedRxGpio by rememberSaveable { mutableIntStateOf(-1) }
-    LaunchedEffect(esp32?.deviceId, esp32?.irTxGpio, esp32?.irRxGpio) {
-        selectedTxGpio = esp32?.irTxGpio ?: -1
-        selectedRxGpio = esp32?.irRxGpio ?: -1
+    LaunchedEffect(pairedRemoteTargetId, remoteIrConfigReady) {
+        if (pairedRemoteTargetId.isNotBlank() && !remoteIrConfigReady) {
+            onCheckRemoteApi()
+        }
+    }
+    LaunchedEffect(irGpioConfigTarget, esp32 != null, remoteIrConfigReady) {
+        when {
+            irGpioConfigTarget == IrGpioConfigTarget.REMOTE &&
+                !remoteIrConfigReady && esp32 != null -> onSelectIrGpioTarget(IrGpioConfigTarget.USB)
+            irGpioConfigTarget == IrGpioConfigTarget.USB &&
+                esp32 == null && remoteIrConfigReady -> onSelectIrGpioTarget(IrGpioConfigTarget.REMOTE)
+        }
+    }
+    LaunchedEffect(irGpioConfigTarget, remoteIrConfigReady) {
+        if (irGpioConfigTarget == IrGpioConfigTarget.REMOTE && remoteIrConfigReady) {
+            onRefreshEsp32Ir()
+        }
+    }
+    LaunchedEffect(
+        irGpioConfigTarget,
+        esp32?.deviceId,
+        esp32?.irTxGpio,
+        esp32?.irRxGpio,
+        remoteIrGpioStatus?.txGpio,
+        remoteIrGpioStatus?.rxGpio,
+    ) {
+        if (irGpioConfigTarget == IrGpioConfigTarget.REMOTE) {
+            selectedTxGpio = remoteIrGpioStatus?.txGpio ?: -1
+            selectedRxGpio = remoteIrGpioStatus?.rxGpio ?: -1
+        } else {
+            selectedTxGpio = esp32?.irTxGpio ?: -1
+            selectedRxGpio = esp32?.irRxGpio ?: -1
+        }
     }
     val zipPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -298,6 +337,47 @@ fun IrConfigScreen(
             shape = RoundedCornerShape(12.dp),
         ) {
             Column(Modifier.padding(14.dp)) {
+                val usbAvailable = esp32 != null
+                val remoteAvailable = remoteIrConfigReady
+                val usingRemote = irGpioConfigTarget == IrGpioConfigTarget.REMOTE
+                val activeTxGpio = if (usingRemote) {
+                    remoteIrGpioStatus?.txGpio ?: -1
+                } else {
+                    esp32?.irTxGpio ?: -1
+                }
+                val activeRxGpio = if (usingRemote) {
+                    remoteIrGpioStatus?.rxGpio ?: -1
+                } else {
+                    esp32?.irRxGpio ?: -1
+                }
+                val activeTxChoices = if (usingRemote) {
+                    remoteIrGpioStatus?.txGpios.orEmpty()
+                } else {
+                    esp32?.irTxGpios.orEmpty()
+                }
+                val activeRxChoices = if (usingRemote) {
+                    remoteIrGpioStatus?.rxGpios.orEmpty()
+                } else {
+                    esp32?.irRxGpios.orEmpty()
+                }
+                val activeRxActive = if (usingRemote) {
+                    remoteIrGpioStatus?.rxActive == true
+                } else {
+                    esp32?.irRxActive == true
+                }
+                val hasIrTx = if (usingRemote) {
+                    remoteAvailable && remoteIrGpioStatus != null
+                } else {
+                    esp32 != null && "ir_tx" in esp32.features
+                }
+                val hasIrRx = if (usingRemote) {
+                    remoteAvailable && remoteIrGpioStatus != null
+                } else {
+                    esp32 != null && "ir_rx" in esp32.features
+                }
+                val showTargetSelector =
+                    usbAvailable || remoteAvailable || pairedRemoteTargetId.isNotBlank()
+
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = "ESP32 IR",
@@ -305,35 +385,127 @@ fun IrConfigScreen(
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f),
                     )
-                    OutlinedButton(onClick = onRefreshEsp32Ir) {
+                    OutlinedButton(
+                        onClick = onRefreshEsp32Ir,
+                        enabled = usbAvailable || remoteAvailable,
+                    ) {
                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Refresh")
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                if (esp32 == null) {
+
+                if (showTargetSelector) {
                     Text(
-                        text = "No ESP32 connected. Connect a supported device to configure IR RX/TX GPIOs.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = StatusAmber,
+                        text = "IR GPIO source",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = NrOnSurfaceVariant,
                     )
-                } else {
-                    val hasIrTx = "ir_tx" in esp32.features
-                    val hasIrRx = "ir_rx" in esp32.features
+                    Spacer(Modifier.height(4.dp))
+                    Box {
+                        OutlinedButton(
+                            onClick = { gpioTargetMenu = true },
+                            enabled = usbAvailable || remoteAvailable,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = when (irGpioConfigTarget) {
+                                    IrGpioConfigTarget.USB ->
+                                        if (usbAvailable) "USB" else "USB (not connected)"
+                                    IrGpioConfigTarget.REMOTE ->
+                                        if (remoteAvailable) "Remote API" else "Remote API (unavailable)"
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(
+                                Icons.Default.ArrowDropDown,
+                                contentDescription = "Choose IR GPIO configuration source",
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = gpioTargetMenu,
+                            onDismissRequest = { gpioTargetMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                enabled = usbAvailable,
+                                text = {
+                                    Column {
+                                        Text("USB")
+                                        Text(
+                                            text = if (usbAvailable) {
+                                                esp32?.deviceId ?: "Connected ESP32"
+                                            } else {
+                                                "No USB ESP32 connected"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NrOnSurfaceVariant,
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    gpioTargetMenu = false
+                                    onSelectIrGpioTarget(IrGpioConfigTarget.USB)
+                                },
+                            )
+                            DropdownMenuItem(
+                                enabled = remoteAvailable,
+                                text = {
+                                    Column {
+                                        Text("Remote API")
+                                        Text(
+                                            text = if (remoteAvailable) {
+                                                remoteTargetLabel.ifBlank { "Paired ESP32" }
+                                            } else {
+                                                "Pair/verify a Remote Mode target with IR config support"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NrOnSurfaceVariant,
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    gpioTargetMenu = false
+                                    onSelectIrGpioTarget(IrGpioConfigTarget.REMOTE)
+                                },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+
+                if (!usbAvailable && !remoteAvailable) {
                     Text(
-                        text = "Connected: ${esp32.chip ?: "ESP32"} · ${esp32.firmwareVersion ?: "unknown firmware"}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = StatusGreen,
-                    )
-                    Text(
-                        text = if (hasIrTx && hasIrRx) {
-                            "Firmware advertises IR RX/TX support."
+                        text = if (pairedRemoteTargetId.isNotBlank()) {
+                            "No IR GPIO source is ready. Checking/verifying the Remote API target…"
                         } else {
-                            "Firmware does not advertise both IR RX/TX features. Update the firmware."
+                            "No ESP32 connected. Connect a supported device over USB or pair a Remote Mode target."
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (hasIrTx && hasIrRx) StatusGreen else StatusRed,
+                        color = NrOnSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        text = if (usingRemote) {
+                            "Remote API · ${remoteTargetLabel.ifBlank { "paired ESP32" }}"
+                        } else {
+                            "Connected: ${esp32?.chip ?: "ESP32"} · ${esp32?.firmwareVersion ?: "unknown firmware"}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                    Text(
+                        text = when {
+                            usingRemote && remoteIrGpioStatus == null ->
+                                "Loading remote IR configuration…"
+                            usingRemote && !remoteIrConfigReady ->
+                                "Remote IR configuration is unavailable. Verify Remote Mode and update firmware."
+                            usingRemote -> "Remote firmware supports IR GPIO configuration."
+                            hasIrTx && hasIrRx -> "Firmware advertises IR RX/TX support."
+                            else -> "Firmware does not advertise both IR RX/TX features. Update the firmware."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (!usingRemote && !(hasIrTx && hasIrRx)) StatusAmber else NrOnSurfaceVariant,
                     )
                     Spacer(Modifier.height(10.dp))
                     Text("IR TX GPIO", style = MaterialTheme.typography.labelMedium)
@@ -341,7 +513,7 @@ fun IrConfigScreen(
                         OutlinedButton(
                             onClick = { txPinMenu = true },
                             modifier = Modifier.fillMaxWidth(),
-                            enabled = hasIrTx && esp32.irTxGpios.isNotEmpty(),
+                            enabled = hasIrTx && activeTxChoices.isNotEmpty(),
                         ) {
                             Text(
                                 text = if (selectedTxGpio >= 0) {
@@ -354,7 +526,7 @@ fun IrConfigScreen(
                             Icon(Icons.Default.ArrowDropDown, contentDescription = "Choose IR TX GPIO")
                         }
                         DropdownMenu(expanded = txPinMenu, onDismissRequest = { txPinMenu = false }) {
-                            esp32.irTxGpios.forEach { gpio ->
+                            activeTxChoices.forEach { gpio ->
                                 DropdownMenuItem(
                                     text = { Text("GPIO $gpio") },
                                     onClick = {
@@ -371,7 +543,7 @@ fun IrConfigScreen(
                         OutlinedButton(
                             onClick = { rxPinMenu = true },
                             modifier = Modifier.fillMaxWidth(),
-                            enabled = hasIrRx && esp32.irRxGpios.isNotEmpty(),
+                            enabled = hasIrRx && activeRxChoices.isNotEmpty(),
                         ) {
                             Text(
                                 text = if (selectedRxGpio >= 0) {
@@ -384,7 +556,7 @@ fun IrConfigScreen(
                             Icon(Icons.Default.ArrowDropDown, contentDescription = "Choose IR RX GPIO")
                         }
                         DropdownMenu(expanded = rxPinMenu, onDismissRequest = { rxPinMenu = false }) {
-                            esp32.irRxGpios.forEach { gpio ->
+                            activeRxChoices.forEach { gpio ->
                                 DropdownMenuItem(
                                     text = { Text("GPIO $gpio") },
                                     onClick = {
@@ -404,8 +576,8 @@ fun IrConfigScreen(
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                    val gpioChanged = esp32 != null &&
-                        (selectedTxGpio != esp32.irTxGpio || selectedRxGpio != esp32.irRxGpio)
+                    val gpioChanged = selectedTxGpio != activeTxGpio ||
+                        selectedRxGpio != activeRxGpio
                     Button(
                         onClick = { onSetIrEsp32Pins(selectedTxGpio, selectedRxGpio) },
                         enabled = hasIrTx && hasIrRx && !savingPins &&
@@ -432,12 +604,18 @@ fun IrConfigScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text("Saved")
                             }
-                            else -> Text("Save IR GPIO configuration")
+                            else -> Text(
+                                if (usingRemote) {
+                                    "Save remote IR GPIO configuration"
+                                } else {
+                                    "Save IR GPIO configuration"
+                                },
+                            )
                         }
                     }
                     Text(
-                        text = "RX state: ${if (esp32.irRxActive) "active" else "stopped"} · " +
-                            "safe GPIOs: ${esp32.irTxGpios.joinToString(", ")}",
+                        text = "RX state: ${if (activeRxActive) "active" else "stopped"} · " +
+                            "safe GPIOs: ${activeTxChoices.joinToString(", ")}",
                         style = MaterialTheme.typography.labelSmall,
                         color = NrOnSurfaceVariant,
                     )

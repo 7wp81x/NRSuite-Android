@@ -252,6 +252,9 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     val irJammerState by viewModel.irJammerState.collectAsState()
     val irSavingReceivedRemote by viewModel.irSavingReceivedRemote.collectAsState()
     val irSavingEsp32Pins by viewModel.irSavingEsp32Pins.collectAsState()
+    val irRemoteGpioStatus by viewModel.irRemoteGpioStatus.collectAsState()
+    val irGpioConfigTarget by viewModel.irGpioConfigTarget.collectAsState()
+    val activeNetworkDeviceId by viewModel.activeNetworkDeviceId.collectAsState()
     val irFinderCategory by viewModel.irFinderCategory.collectAsState()
     val irFinderBrand by viewModel.irFinderBrand.collectAsState()
     val suggestedReceivedRemoteName = remember(irRemotes) {
@@ -1092,6 +1095,8 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
         ?: modules.firstOrNull { it.id == activeModuleId }
     val remoteIrReady = networkApiCheck.kind == NetworkApiCheckKind.READY &&
         "remote_ir_tx" in networkApiCheck.features
+    val remoteIrConfigReady = networkApiCheck.kind == NetworkApiCheckKind.READY &&
+        "remote_ir_config" in networkApiCheck.features
     val irTxChipLabel = when (irTransmitBackend) {
         IrTransmitBackend.PHONE -> if (irCapabilities.hasEmitter) "TX: Phone" else "TX: Unavailable"
         IrTransmitBackend.ESP32 -> if (connected != null &&
@@ -2096,6 +2101,11 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     irDatabaseState = irDatabaseState,
                     irDatabaseMetadata = irDatabaseMetadata,
                     esp32 = connected,
+                    remoteIrGpioStatus = irRemoteGpioStatus,
+                    irGpioConfigTarget = irGpioConfigTarget,
+                    remoteIrConfigReady = remoteIrConfigReady,
+                    pairedRemoteTargetId = networkModeProfile.expectedDeviceId
+                        .ifBlank { activeNetworkDeviceId.orEmpty() },
                     errorMessage = irErrorMessage,
                     statusMessage = irStatusMessage,
                     savingPins = irSavingEsp32Pins,
@@ -2118,6 +2128,8 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
                     onDeleteIrDatabase = viewModel::deleteIrDatabase,
                     onRefreshEsp32Ir = viewModel::refreshIrEsp32Status,
                     onSetIrEsp32Pins = viewModel::setIrEsp32Pins,
+                    onSelectIrGpioTarget = viewModel::setIrGpioConfigTarget,
+                    onCheckRemoteApi = viewModel::checkNetworkApi,
                     modifier = Modifier,
                 )
             }

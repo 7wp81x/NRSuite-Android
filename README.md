@@ -158,7 +158,7 @@ See [`../WIFI-AUTOMATION-ROADMAP.md`](../WIFI-AUTOMATION-ROADMAP.md) for the ful
 - [x] **Remote Captive Portal / Remote Evil Twin** - chunked remote template upload with progress/status/reset, live events and submission polling with cursors/dedupe, visitor listing/kicking, captured-credential routing through the shared pipeline, and Remote Evil Twin EAPOL/handshake download and analysis
 - [x] **Remote Evil Twin Sessions** - separate pending-candidate session history with late handshake attachment from saved captures, custom PCAP, or `.22000`, candidate re-verification, verified-password promotion to Credential Manager, and confirmed deletion
 - [x] **Remote API client** - expected-device/API-version/key validation, endpoint handling, per-device network profiles, automatic API checks, and handoff to Wi-Fi settings when the phone must reconnect to the management AP
-- [x] **Remote IR transmit** - authenticated `POST /api/v1/ir/transmit`, `remote_ir_tx` capability gating, explicit `Remote API (ESP32)` IR backend option, and quick TX backend pill dropdown (1.1.0-beta.2 development)
+- [x] **Remote IR transmit and config** - authenticated `POST /api/v1/ir/transmit`, `GET /api/v1/ir/status`, `POST /api/v1/ir/config`, remote USB/Remote IR GPIO source selector, `remote_ir_tx`/`remote_ir_config` gating, explicit `Remote API (ESP32)` IR backend option, and quick TX backend pill dropdown (1.1.0-beta.2 development)
 - [x] **Remote LED control** - authenticated `GET /api/v1/led/status` and `POST /api/v1/led/apply`, `remote_led` capability gating, and USB/Remote target selection in LED Control (1.1.0-beta.2 development)
 
 </details>
