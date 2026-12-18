@@ -1,6 +1,6 @@
 # NRSuite - Features & Roadmap
 
-> **1.1.0-beta.1 feature snapshot (pre-release):** Reflects the Android/firmware 1.1.0-beta.1 feature set. Beta behavior and capabilities remain subject to change before the 1.1.0 stable release.
+> **Current development snapshot:** Reflects the Android/firmware `1.1.0-beta.2` development line (protocol `1.0 / proto_minor 6`). The latest published beta is `1.1.0-beta.1`; beta behavior and capabilities remain subject to change before the 1.1.0 stable release.
 
 This document lists all current and planned features across the NRSuite ecosystem (Android app + ESP32 firmware + mesh network). Status legend:
 

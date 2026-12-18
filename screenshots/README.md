@@ -1,10 +1,11 @@
 # NRSuite Android Screenshots
 
-Full screenshot gallery for the NRSuite Android app. For the main project page, see [../README.md](../README.md).
+Screenshot gallery for the NRSuite Android app. See the main [README](../README.md)
+for feature documentation and release notes.
 
-Screenshots are from NRSuite `1.0.0-beta.3.2.0`.
-
-## Core
+Release-specific screenshot sets are stored in subdirectories, such as
+[`1.1.0-beta.1/`](1.1.0-beta.1/). Top-level screenshots are retained from
+earlier release cycles and may show older UI or module layouts.
 
 | Home | Devices | Logs |
 |---|---|---|
@@ -14,8 +15,6 @@ Screenshots are from NRSuite `1.0.0-beta.3.2.0`.
 |---|---|---|
 | ![Multi-device home](home-multi-device.jpg) | ![Device update](device-manager-update.jpg) | ![Settings](settings.jpg) |
 
-## Terminal
-
 | Terminal | Terminal Shortcuts | Terminal Settings |
 |---|---|---|
 | ![Terminal](terminal.jpg) | ![Terminal shortcuts](terminal-shortcuts.jpg) | ![Terminal settings](terminal-settings.jpg) |
@@ -24,34 +23,14 @@ Screenshots are from NRSuite `1.0.0-beta.3.2.0`.
 |---|---|
 | ![Shortcut editor](terminal-shortcut-editor.jpg) | ![Manage shortcuts](terminal-shortcut-manager.jpg) |
 
-## Wireless
-
 | WiFi Recon | WiFi Attack | WiFi Defense |
 |---|---|---|
 | ![WiFi recon](wifi-recon.jpg) | ![WiFi attack](wifi-attack.jpg) | ![WiFi defense](wifi-defense.jpg) |
 
-## Module Categories
-
-| BLE | Sensors | Mesh |
+| IR | BLE | HID |
 |---|---|---|
-| ![BLE modules](ble-category.jpg) | ![Sensors](sensors-category.jpg) | ![Mesh](mesh-category.jpg) |
+| ![IR](ir-category.jpg) | ![BLE](ble-category.jpg) | ![HID](hid-category.jpg) |
 
-| Tools | Credentials | HID |
+| Firmware | Storage | Mesh |
 |---|---|---|
-| ![Tools](tools-category.jpg) | ![Credentials](credentials-category.jpg) | ![HID](hid-category.jpg) |
-
-| Storage | Firmware | IR |
-|---|---|---|
-| ![Storage](storage.jpg) | ![Firmware modules](firmware-category.jpg) | ![IR](ir-category.jpg) |
-
-## Appearance and Flashing
-
-| Themes | Firmware Flasher |
-|---|---|
-| ![Themes](settings-appearance.jpg) | ![Firmware Flasher](firmware-flasher.jpg) |
-
-## Hardware
-
-| USB Hub + ESP32-S2 | ESP32-S3 SuperMini |
-|---|---|
-| ![USB hub and ESP32-S2 hardware setup](hardware-setup-usb-hub-esp32-s2.jpg) | ![ESP32-S3 SuperMini hardware setup](hardware-setup-esp32-s3-supermini.jpg) |
+| ![Firmware](firmware-category.jpg) | ![Storage](storage.jpg) | ![Mesh](mesh-category.jpg) |

@@ -15,7 +15,10 @@ Install the Android app, flash an ESP32 over USB-OTG with NRSuite firmware, and 
 
 > **Authorized use only.** NRSuite is for security research and testing on networks and devices you own or are explicitly authorized to test. See [LEGAL.md](./LEGAL.md).
 
-**Current beta candidate:** Android `1.1.0-beta.1` / firmware `1.1.0-beta.1` — protocol `1.0 / proto_minor 4`, minimum Android 7.0 (API 24). Beta features remain subject to change before the 1.1.0 stable release.
+**Published beta candidate:** Android `1.1.0-beta.1` / firmware `1.1.0-beta.1` — protocol `1.0 / proto_minor 4`, minimum Android 7.0 (API 24).  
+**Current development line:** `1.1.0-beta.2` in development — protocol `1.0 / proto_minor 6`. Beta features remain subject to change before the 1.1.0 stable release.
+
+> **Development status:** the `NRSuiteContent` refactor is in progress. See [`docs/KNOWN-ISSUES.md`](docs/KNOWN-ISSUES.md) for the current startup `VerifyError` record before building a development APK.
 
 ---
 
@@ -140,7 +143,7 @@ See [nrsuite-firmware](https://github.com/7wp81x/nrsuite-firmware) for the autho
 <details>
 <summary><strong>Planned Wi-Fi automation</strong></summary>
 
-See [`../WIFI-AUTOMATION-ROADMAP.md`](../WIFI-AUTOMATION-ROADMAP.md) for the full design and acceptance criteria.
+See [`../docs/plans/WIFI-AUTOMATION-ROADMAP.md`](../docs/plans/WIFI-AUTOMATION-ROADMAP.md) for the full design and acceptance criteria.
 
 - [x] Credential Manager QR sharing
 - [x] resumable WPA cracker jobs, multiple/compressed wordlists, direct handshake linkage, and `.22000` export
@@ -367,7 +370,7 @@ See [docs/TERMINAL-GUIDE.md](docs/TERMINAL-GUIDE.md) for the dedicated terminal 
 
 ### Option A - Prebuilt APK (recommended)
 
-1. Download the latest `NRSuite-Android-1.1.0-beta.1-beta.apk` from [Releases](../../releases).
+1. Download the latest APK from [Releases](../../releases). Published beta builds currently use names such as `NRSuite-Android-1.1.0-beta.1-beta.apk`.
 2. Enable **Install from unknown sources** on your device if needed - Settings → Security.
 3. Install the APK. Android's package installer checks the APK signature against the previous install on update, so a tampered or mismatched build will simply fail to install.
 
@@ -378,10 +381,10 @@ Each release lists a SHA256 checksum in its notes. To confirm the file you downl
 
 ```sh
 # Linux / macOS
-sha256sum NRSuite-Android-1.1.0-beta.1-beta.apk
+sha256sum <downloaded-apk-file>.apk
 
 # Windows (PowerShell)
-certutil -hashfile NRSuite-Android-1.1.0-beta.1-beta.apk SHA256
+certutil -hashfile <downloaded-apk-file>.apk SHA256
 ```
 
 </details>
@@ -446,7 +449,7 @@ This does **not** reach out anywhere except GitHub's API to check release metada
 ### Prerequisites
 
 - Android Studio Ladybug or newer (latest stable recommended)
-- JDK 11 (bundled with Android Studio)
+- Android Studio's bundled JBR (JDK 21) or a compatible JDK 17+ to run Gradle. The app targets Java 11 bytecode compatibility.
 - Android SDK with API 36 (`compileSdk`) and API 24 (`minSdk`) installed
 
 ### Steps
@@ -467,77 +470,56 @@ Signed release APKs are published by the maintainer. For testing your own change
 ```
 app/src/main/java/com/swp81x/nrsuite/
   core/
-    ble/               # BLE scan/profile/tracker models and scan limits
-    credentials/       # Credential storage models and store
-    defense/           # Rogue AP / client-presence / hidden-AP / deauth-alert models, OUI heuristics
-    eapol/             # EAPOL frame parser (for WPA handshake capture)
-    flasher/           # ESP32 in-app flasher (SLIP codec, USB serial transport)
-    history/           # Session history entries
-    log/               # Log entry model (Logs screen, live module logs)
-    oui/               # Offline OUI/vendor database (BSSID Geolocation, defense modules)
-    portal/            # Local Captive Portal / Evil Twin HTML template store
-    wps/               # WPS PIN generation, Pixie Dust material, parsers, and offline cracker
-    geo/               # Independent BSSID/WLOC client and persistent lookup history
-    pcap/              # Pcap file reader and writer
-    protocol/          # Frame codec and NrJson wire protocol (shared with firmware)
-    session/           # Connection state and NrSession manager
-    sniff/             # Sniff request model
-    hid/               # PIN Bruteforce models/state
-    storage/           # Mass storage models (ESP32 flash file browser)
-    usb/               # USB serial transport, device catalog, NrTransport
-    wifi/              # Pcap SSID parser
-    wpa/               # WPA handshake parser, verifier, and cracker
+    ble/            # BLE scan, profile, tracker, and HID models
+    credentials/    # Credential sessions and storage
+    defense/        # Rogue AP / client presence / hidden AP / deauth alert rules
+    eapol/          # EAPOL handshake parsing
+    flasher/        # ESP32 in-app flasher support
+    geo/            # BSSID geolocation history and models
+    history/        # Session history entries
+    ir/             # IR models, parsers, encoders, and library indexing
+    led/            # LED models, presets, apply requests, and current-safety helpers
+    log/            # Typed log model
+    network/        # Remote Mode / Remote API models and URL helpers
+    notifications/  # Android notifications
+    oui/            # Offline OUI/vendor database
+    pcap/           # PCAP reader/writer
+    portal/         # Captive Portal / Evil Twin HTML template support
+    protocol/       # Frame codec and NrJson wire protocol
+    session/        # Connection state and NrSession manager
+    sniff/          # Sniff request models
+    storage/        # Mass storage, BadUSB, and DuckyScript models
+    terminal/       # Termux/SSH terminal models and shortcuts
+    update/         # App/firmware update assets and verification
+    usb/            # USB serial transport and device catalog
+    wifi/           # Wi-Fi scan, channel, and RF helpers
+    wps/            # WPS PIN generation, Pixie Dust, and parsers
+    wpa/            # WPA handshake parsing, verification, and cracking
   service/
-    NrSuiteForegroundService.kt   # Foreground service keeping USB session alive
+    NrSuiteForegroundService.kt
   ui/
-    components/       # Reusable Compose components (including bounded scan-target lists and HTML template controls)
-    theme/            # Color, typography, theme
-    NRSuiteApp.kt     # App entry point and module catalog
-    NRSuiteContent.kt # Shell navigation, permission flow, screen dispatch
-    HomeScreen.kt     # Dashboard, categories, module list
-    LogsScreen.kt     # Logs and session history
-    DeviceScreen.kt   # USB device selection and connection state
-    SettingsScreen.kt # Settings and firmware flasher
-    ModuleAvailability.kt # Shared "module unavailable on this board" banner/FAB gating
-    RogueApScreen.kt / DeauthDetectorScreen.kt / ClientPresenceScreen.kt /
-    HiddenApScreen.kt / TrackerDetectorScreen.kt   # Defense modules
-    BleScannerScreen.kt / BleProfileScreen.kt / BleScreen.kt   # BLE recon + BLE HID
-    BlePinBruteforceScreen.kt                                  # BLE HID PIN live controls
-    MacLookupScreen.kt / SerialMonitorScreen.kt    # Tools / firmware utilities
-    ProbeMonitorScreen.kt / ChannelAnalyzerScreen.kt # Wi-Fi recon additions
-    WpsPixieLiveScreen.kt / WpsPixieScreen.kt      # WPS Pixie Dust live and offline workflows
-    WpsLockDetectorScreen.kt                     # Passive WPS lock-state scan and AP details
-    WpsAttemptDetectorScreen.kt                  # Passive WPS Identity/M1–M8 attempt monitor
-    *Screen.kt        # Remaining feature module screens
+    components/     # Shared Compose components
+    theme/          # Theme, colors, typography
+    util/           # UI utility helpers
+    NRSuiteApp.kt   # App entry point and module catalog
+    NRSuiteContent.kt # Navigation shell and screen dispatch (route refactor in progress)
+    HomeScreen.kt / DeviceScreen.kt / LogsScreen.kt / SettingsScreen.kt
+    LedControlRoute.kt / LedControlScreen.kt
+    IrScreen.kt / IrConfigScreen.kt / IrReceiverScreen.kt /
+    IrSearchScreen.kt / IrJammerScreen.kt
+    NetworkModeScreen.kt / RemoteFeatureDemoScreens.kt
+    *Screen.kt      # Feature-specific screens
   MainActivity.kt
-  MainViewModel.kt               # Application-scoped controller
-  MainViewModelUsb.kt            # USB discovery, permission, connection lifecycle
-  MainViewModelFlasher.kt        # Firmware image selection and flashing
-  MainViewModelWifi.kt           # Scan, multi-target deauth, beacon, sniff
-  MainViewModelPortal.kt         # Captive Portal and Evil Twin
-  MainViewModelHtmlTemplates.kt  # Shared HTML template import/rename/delete/use state
-  MainViewModelProbeMonitor.kt   # Probe request aggregation
-  MainViewModelWpsPixie.kt       # WPS PIN storage, material import, and offline crack state
-  MainViewModelWpsPixieLive.kt   # Live WPS Pixie Dust registrar workflow
-  MainViewModelWpsLockDetector.kt # Passive WPS access-point lock-state scan
-  MainViewModelWpsAttemptDetector.kt # Passive WPS attempt/session monitor and risk scoring
-  MainViewModelBle.kt            # BLE HID
-  MainViewModelBleScanner.kt     # BLE device discovery
-  MainViewModelBleProfile.kt     # BLE GATT enumeration
-  MainViewModelStorage.kt        # Mass storage, BadUSB, DuckyScript
-  MainViewModelPinBruteforce.kt  # PIN Bruteforce HID session state
-  MainViewModelBlePinBruteforce.kt # BLE HID PIN live session state
-  MainViewModelCredentials.kt    # Credential sessions and WPA cracking
-  MainViewModelDefense.kt        # Shared defense-module plumbing
-  MainViewModelRogueAp.kt        # Rogue AP Detector
-  MainViewModelHiddenAp.kt       # Hidden AP Revealer
-  MainViewModelClientPresence.kt # Client Detector
-  MainViewModelTracker.kt        # Tracker Detector
-  MainViewModelOui.kt            # Vendor/OUI lookup
-  MainViewModelBssidGeo.kt       # BSSID geolocation lookup
-  MainViewModelSerialMonitor.kt  # Serial Monitor
+  MainViewModel.kt                  # App-scoped controller facade
+  MainViewModel*.kt                 # Feature-scoped ViewModel extensions
   NrSuiteApplication.kt
 ```
+
+Additional project docs:
+
+- [`docs/KNOWN-ISSUES.md`](docs/KNOWN-ISSUES.md) — open crash/refactor tracking
+- [`docs/FEATURE-HISTORY.md`](docs/FEATURE-HISTORY.md) — feature history
+- [`docs/TERMINAL-GUIDE.md`](docs/TERMINAL-GUIDE.md) — terminal guide
 
 </details>
 
@@ -545,7 +527,7 @@ app/src/main/java/com/swp81x/nrsuite/
 
 ## Wire Protocol
 
-NRSuite uses a custom framing protocol (`FrameCodec` / `NrJson`) over USB serial between the app and the ESP32 firmware. The protocol spec is versioned separately in [nrsuite-protocol](https://github.com/7wp81x/nrsuite-protocol) so the app and firmware can evolve independently without silent breaking changes.
+NRSuite uses a custom framing protocol (`FrameCodec` / `NrJson`) over USB serial between the app and the ESP32 firmware. The current development spec is wire major `1.0` / `proto_minor 6`, versioned separately in [nrsuite-protocol](https://github.com/7wp81x/nrsuite-protocol) so the app and firmware can evolve independently without silent breaking changes.
 
 > If your contribution touches any app ↔ firmware communication, **update the protocol spec first** and reference the spec version in your PR.
 
@@ -635,6 +617,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for the full guide: branching model, PR
 
 | App version | Firmware version | Protocol spec |
 |---|---|---|
+| v1.1.0-beta.2 (in development) | v1.1.0-beta.2 (in development) | v1.0 / proto_minor 6 (non-mesh); mesh protocol 1.1 is experimental |
 | v1.1.0-beta.1 | v1.1.0-beta.1 | v1.0 / proto_minor 4 (non-mesh); mesh protocol 1.1 is experimental |
 | v1.0.0-rc.3.1 | v1.0.0-rc.2.1 | v1.0 / proto_minor 2 (non-mesh); mesh protocol 1.1 is experimental |
 | v1.0.0-rc.3 | v1.0.0-rc.2 | v1.0 / proto_minor 2 (non-mesh); mesh protocol 1.1 is experimental |
