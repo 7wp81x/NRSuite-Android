@@ -20,7 +20,6 @@ internal fun LedControlRoute(
     modifier: Modifier = Modifier,
 ) {
     val status by viewModel.ledStatus.collectAsState()
-    val busy by viewModel.ledBusy.collectAsState()
     val message by viewModel.ledMessage.collectAsState()
     val messageError by viewModel.ledMessageError.collectAsState()
     val targets by viewModel.ledTargets.collectAsState()
@@ -79,7 +78,6 @@ internal fun LedControlRoute(
             status = status,
             targets = targets,
             selectedTarget = selectedTarget,
-            busy = busy,
             message = message,
             messageError = messageError,
             onSelectTarget = viewModel::selectLedTarget,

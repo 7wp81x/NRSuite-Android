@@ -86,7 +86,6 @@ internal fun LedControlScreen(
     status: LedStatus,
     targets: List<LedTargetOption>,
     selectedTarget: LedTargetOption?,
-    busy: Boolean,
     message: String?,
     messageError: Boolean,
     onSelectTarget: (String) -> Unit,
@@ -323,7 +322,6 @@ internal fun LedControlScreen(
                 Box {
                     OutlinedButton(
                         onClick = { targetMenu = true },
-                        enabled = !busy,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(Modifier.weight(1f)) {
@@ -420,15 +418,6 @@ internal fun LedControlScreen(
                         fontFamily = FontFamily.Monospace,
                     )
                 }
-            }
-
-            if (busy) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Syncing LED state…",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = NrOnSurfaceVariant,
-                )
             }
 
             if (message != null) {
