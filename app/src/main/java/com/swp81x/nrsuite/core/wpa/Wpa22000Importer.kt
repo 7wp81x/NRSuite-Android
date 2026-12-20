@@ -13,14 +13,29 @@ data class Wpa22000Record(
     val bssid: String? = null,
     val station: String? = null,
     val handshake: WpaHandshake? = null,
+    val pmkidHex: String? = null,
+    val pmkidAllZero: Boolean = false,
     val error: String? = null,
 )
 
 data class Wpa22000ImportResult(
     val records: List<Wpa22000Record>,
 ) {
+    /** EAPOL M1/M2 records supported by the existing WPA*02 cracker path. */
     val crackable: List<Wpa22000Record>
         get() = records.filter { it.kind == Wpa22000RecordKind.EAPOL && it.handshake != null }
+
+    /** Valid non-zero PMKID records supported by the PMKID verifier path. */
+    val crackablePmkids: List<Wpa22000Record>
+        get() = records.filter {
+            it.kind == Wpa22000RecordKind.PMKID &&
+                it.pmkidHex != null &&
+                !it.pmkidAllZero &&
+                !it.ssid.isNullOrBlank() &&
+                !it.bssid.isNullOrBlank() &&
+                !it.station.isNullOrBlank()
+        }
+
     val pmkidCount: Int
         get() = records.count { it.kind == Wpa22000RecordKind.PMKID }
     val malformedCount: Int
@@ -30,10 +45,9 @@ data class Wpa22000ImportResult(
 /**
  * Parse Hashcat mode 22000 text into app-native WPA handshakes.
  *
- * WPA*02 EAPOL records are fully reconstructed for offline wordlist
- * verification. WPA*01 PMKID records are recognized and reported separately;
- * PMKID verification is not implemented yet and must not be silently treated
- * as a crackable EAPOL handshake.
+ * WPA*02 EAPOL records are reconstructed for offline wordlist verification.
+ * WPA*01 PMKID records are parsed separately for [PmkidVerifier]; all-zero
+ * PMKID records remain reported but are excluded from [crackablePmkids].
  */
 fun parseWpa22000(
     lines: Sequence<String>,
@@ -134,16 +148,27 @@ private fun parsePmkidRecord(
     if (fields.size < 7) {
         return malformed(lineNumber, "WPA*01 line is missing fields")
     }
+    val pmkidBytes = decodeHex(fields[2], expectedBytes = 16)
+        ?: return malformed(lineNumber, "Invalid PMKID")
     val bssid = decodeMac(fields[3])?.toMacString()
+        ?: return malformed(lineNumber, "Invalid AP MAC")
     val station = decodeMac(fields[4])?.toMacString()
+        ?: return malformed(lineNumber, "Invalid station MAC")
     val ssidBytes = decodeHex(fields[5])
+        ?: return malformed(lineNumber, "Invalid ESSID hex")
+    if (ssidBytes.size > 32) {
+        return malformed(lineNumber, "ESSID must be at most 32 bytes")
+    }
+    val pmkidAllZero = pmkidBytes.all { it == 0.toByte() }
     return Wpa22000Record(
         lineNumber = lineNumber,
         kind = Wpa22000RecordKind.PMKID,
-        ssid = ssidBytes?.toString(Charsets.UTF_8),
+        ssid = ssidBytes.toString(Charsets.UTF_8),
         bssid = bssid,
         station = station,
-        error = "PMKID verification is not supported yet",
+        pmkidHex = pmkidBytes.toHexLower(),
+        pmkidAllZero = pmkidAllZero,
+        error = if (pmkidAllZero) "PMKID is all zero and cannot be verified" else null,
     )
 }
 

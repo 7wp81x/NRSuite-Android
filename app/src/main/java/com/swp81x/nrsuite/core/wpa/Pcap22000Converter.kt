@@ -23,6 +23,7 @@ data class Pcap22000Export(
     val duplicatesRemoved: Int,
     val missingSsid: Int,
     val unsupported: Int,
+    val exportedPmkids: List<WpaPmkidCandidate> = emptyList(),
 )
 
 /**
@@ -65,6 +66,7 @@ fun dedupeBestWpaCandidates(
 fun buildPcap22000Export(
     candidates: List<Pcap22000Candidate>,
     ssidOverrides: Map<String, String> = emptyMap(),
+    pmkidCandidates: List<WpaPmkidCandidate> = emptyList(),
 ): Pcap22000Export {
     val normalizedOverrides = ssidOverrides.entries.associate { entry ->
         entry.key.trim().uppercase() to entry.value.trim()
@@ -95,12 +97,47 @@ fun buildPcap22000Export(
         }
     }
 
+    val pmkidDedup = LinkedHashMap<String, WpaPmkidCandidate>()
+    pmkidCandidates.forEach { candidate ->
+        val key = buildString {
+            append(candidate.pmkid.bssid.uppercase())
+            append('|')
+            append(candidate.pmkid.station.uppercase())
+            append('|')
+            append(candidate.pmkid.pmkidHex)
+        }
+        pmkidDedup.putIfAbsent(key, candidate)
+    }
+    val exportedPmkids = mutableListOf<WpaPmkidCandidate>()
+    pmkidDedup.values.forEach { candidate ->
+        val bssidKey = candidate.pmkid.bssid.uppercase()
+        val override = normalizedOverrides[bssidKey]
+        val effective = if (override.isNullOrBlank()) {
+            candidate
+        } else {
+            candidate.copy(pmkid = candidate.pmkid.withSsid(override))
+        }
+        val ssid = effective.effectiveSsid
+        if (ssid.isNullOrBlank()) {
+            missingSsid++
+            return@forEach
+        }
+        val line = Wpa22000Exporter.buildPmkidLine(effective.pmkid.withSsid(ssid))
+        if (line == null) {
+            unsupported++
+        } else {
+            lines += line
+            exportedPmkids += effective
+        }
+    }
+
     return Pcap22000Export(
         lines = lines,
         exportedCandidates = exported,
-        duplicatesRemoved = duplicatesRemoved,
+        duplicatesRemoved = duplicatesRemoved + (pmkidCandidates.size - pmkidDedup.size),
         missingSsid = missingSsid,
         unsupported = unsupported,
+        exportedPmkids = exportedPmkids,
     )
 }
 

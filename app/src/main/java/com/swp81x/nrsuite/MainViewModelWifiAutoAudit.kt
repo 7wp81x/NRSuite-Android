@@ -13,6 +13,7 @@ import com.swp81x.nrsuite.core.sniff.SniffRequest
 import com.swp81x.nrsuite.core.wifi.NetworkTarget
 import com.swp81x.nrsuite.core.wordlist.ManagedWordlist
 import com.swp81x.nrsuite.core.wordlist.isWordlistFileName
+import com.swp81x.nrsuite.core.wpa.CapturedPmkid
 import com.swp81x.nrsuite.core.wpa.EvilTwinResult
 import com.swp81x.nrsuite.core.wpa.WpaHandshake
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +39,8 @@ data class WifiAutoAuditUiState(
     val captureUri: String? = null,
     val wpsPixiePreferenceEnabled: Boolean = true,
     val wpsPixieEnabled: Boolean = false,
+    val pmkidEnabled: Boolean = true,
+    val pmkid: com.swp81x.nrsuite.core.wpa.CapturedPmkid? = null,
     val wpsTimeoutSeconds: Int = 90,
     val crackerEnabled: Boolean = true,
     val wordlist: ManagedWordlist? = null,
@@ -202,6 +205,12 @@ internal fun MainViewModel.setWifiAutoAuditWpsPixieEnabledImpl(enabled: Boolean)
     saveWifiAutoAuditConfigImpl()
 }
 
+internal fun MainViewModel.setWifiAutoAuditPmkidEnabledImpl(enabled: Boolean) {
+    if (_wifiAutoAuditState.value.running) return
+    _wifiAutoAuditState.update { it.copy(pmkidEnabled = enabled, error = null) }
+    saveWifiAutoAuditConfigImpl()
+}
+
 internal fun MainViewModel.setWifiAutoAuditWpsTimeoutSecondsImpl(seconds: Int) {
     if (_wifiAutoAuditState.value.running) return
     _wifiAutoAuditState.update {
@@ -260,9 +269,11 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
         _wifiAutoAuditState.update { it.copy(error = "Select a target first.") }
         return
     }
-    if (!state.wpsPixieEnabled && !state.evilTwinEnabled && !state.crackerEnabled) {
+    if (!state.wpsPixieEnabled && !state.pmkidEnabled &&
+        !state.evilTwinEnabled && !state.crackerEnabled
+    ) {
         _wifiAutoAuditState.update {
-            it.copy(error = "Enable at least one attack plan: WPS Pixie, Evil Twin, or WPA/WPA2 cracker.")
+            it.copy(error = "Enable at least one attack plan: WPS Pixie, PMKID, Evil Twin, or WPA/WPA2 cracker.")
         }
         return
     }
@@ -312,6 +323,9 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
         if (wpsEnabled) {
             add(WifiAutoAuditStageRecord(WifiAutoAuditStage.WPS_PIXIE))
         }
+        if (state.pmkidEnabled) {
+            add(WifiAutoAuditStageRecord(WifiAutoAuditStage.PMKID_CAPTURE))
+        }
         if (state.crackerEnabled) {
             add(WifiAutoAuditStageRecord(WifiAutoAuditStage.HANDSHAKE_CAPTURE))
             add(WifiAutoAuditStageRecord(WifiAutoAuditStage.WPA_CRACKER))
@@ -350,6 +364,7 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
             stageElapsedMs = 0L,
             captureName = null,
             captureUri = null,
+            pmkid = null,
             evilTwinCredentialCount = 0,
             crackerProgressKnown = false,
             crackerProgressFraction = 0f,
@@ -550,121 +565,250 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                 return@launch
             }
 
-            if (state.crackerEnabled) {
-            startStage(WifiAutoAuditStage.HANDSHAKE_CAPTURE, "Capturing handshake for ${target.ssid.ifBlank { target.bssid }}…")
-            val captureStarted = System.currentTimeMillis()
-            var handshakeComplete = false
-            val request = SniffRequest(
-                fixedMode = true,
-                channel = target.channel,
-                intervalMs = 500,
-                deauthBeforeCapture = state.deauthAssistEnabled,
-                targetBssid = target.bssid,
-                targetSsid = target.ssid,
-                eapolOnly = true,
-                targetNetworkOnly = true,
-                deauthCount = if (state.deauthAssistEnabled) state.deauthCount else 0,
-                deauthRetryDuringCapture = state.deauthAssistEnabled,
-                deauthRetryIntervalMs = state.deauthRetryIntervalMs,
-            )
-            startSniffImpl(request, overwriteExisting = true)
-            var handshakeFailure: String? = null
-            while (!wifiAutoAuditStopRequested && !wifiAutoAuditSkipRequested) {
-                val now = System.currentTimeMillis()
-                _wifiAutoAuditState.update {
-                    it.copy(
-                        elapsedMs = now - startedAt,
-                        stageElapsedMs = now - captureStarted,
-                        status = if (state.deauthAssistEnabled) {
-                            "Capturing handshake with deauth assist…"
-                        } else {
-                            "Capturing handshake passively…"
-                        },
-                    )
-                }
-                publishForeground()
-                if (_sniffHandshake.value.isComplete) {
-                    handshakeComplete = true
-                    if (_sniffing.value) stopSniffImpl()
-                    break
-                }
-                if (!_sniffing.value && now - captureStarted > 3_000L) {
-                    handshakeFailure = "Handshake capture did not start."
-                    break
-                }
-                if (now - captureStarted >= state.captureTimeoutSeconds * 1000L) {
-                    handshakeFailure = "Handshake capture timed out."
-                    if (_sniffing.value) stopSniffImpl()
-                    break
-                }
-                delay(250)
-            }
-            if (wifiAutoAuditStopRequested) {
-                if (_sniffing.value) stopSniffImpl()
-                finishStage(
-                    WifiAutoAuditStage.HANDSHAKE_CAPTURE,
-                    WifiAutoAuditStageStatus.CANCELLED,
-                    "Audit stopped by user.",
+            var pmkidForCracker: CapturedPmkid? = null
+            if (state.pmkidEnabled) {
+                startStage(
+                    WifiAutoAuditStage.PMKID_CAPTURE,
+                    "Capturing PMKID for ${target.ssid.ifBlank { target.bssid }}…",
                 )
+                val pmkidStartedAt = System.currentTimeMillis()
+                startPmkidCaptureImpl(
+                    PmkidCaptureRequest(
+                        targetBssid = target.bssid,
+                        targetSsid = target.ssid,
+                        channel = target.channel,
+                        timeoutSeconds = 60,
+                    ),
+                )
+                var capturedPmkid: CapturedPmkid? = null
+                var pmkidFailure: String? = null
+                var pmkidTimedOut = false
+                while (!wifiAutoAuditStopRequested && !wifiAutoAuditSkipRequested) {
+                    val now = System.currentTimeMillis()
+                    val pmkidState = _pmkidCaptureState.value
+                    _wifiAutoAuditState.update {
+                        it.copy(
+                            elapsedMs = now - startedAt,
+                            stageElapsedMs = now - pmkidStartedAt,
+                            status = pmkidState.status,
+                            pmkid = pmkidState.pmkid,
+                        )
+                    }
+                    publishForeground()
+                    if (!pmkidState.running && !pmkidState.stopping) {
+                        capturedPmkid = pmkidState.pmkid
+                        pmkidTimedOut = pmkidState.status.contains("Timed out", ignoreCase = true)
+                        if (capturedPmkid == null) {
+                            pmkidFailure = pmkidState.error ?: if (pmkidState.m1Seen) {
+                                "PMKID not leaked; continuing to handshake capture."
+                            } else {
+                                "No M1 response was received."
+                            }
+                        }
+                        break
+                    }
+                    delay(250)
+                }
+                if (wifiAutoAuditStopRequested) {
+                    if (_usbCaptureMode.value == UsbCaptureMode.PMKID) stopPmkidCaptureImpl()
+                    finishStage(
+                        WifiAutoAuditStage.PMKID_CAPTURE,
+                        WifiAutoAuditStageStatus.CANCELLED,
+                        "Audit stopped by user.",
+                    )
+                    finalStatus = WifiAutoAuditSessionStatus.STOPPED
+                    finalMessage = "Audit stopped by user."
+                    return@launch
+                }
+                if (wifiAutoAuditSkipRequested) {
+                    if (_usbCaptureMode.value == UsbCaptureMode.PMKID) stopPmkidCaptureImpl()
+                    finishStage(
+                        WifiAutoAuditStage.PMKID_CAPTURE,
+                        WifiAutoAuditStageStatus.SKIPPED,
+                        "PMKID capture skipped.",
+                    )
+                    wifiAutoAuditSkipRequested = false
+                    skippedStageMessage = "PMKID capture skipped."
+                } else if (capturedPmkid == null) {
+                    finishStage(
+                        WifiAutoAuditStage.PMKID_CAPTURE,
+                        if (pmkidTimedOut ||
+                            pmkidFailure?.contains("timed out", ignoreCase = true) == true
+                        ) {
+                            WifiAutoAuditStageStatus.TIMED_OUT
+                        } else {
+                            WifiAutoAuditStageStatus.FAILED
+                        },
+                        pmkidFailure,
+                    )
+                    skippedStageMessage = pmkidFailure
+                } else if (!capturedPmkid.isValid) {
+                    val message = "PMKID not leaked (all-zero value); continuing to handshake capture."
+                    _wifiAutoAuditState.update { it.copy(pmkid = capturedPmkid) }
+                    finishStage(
+                        WifiAutoAuditStage.PMKID_CAPTURE,
+                        WifiAutoAuditStageStatus.FAILED,
+                        message,
+                    )
+                    skippedStageMessage = message
+                } else {
+                    _wifiAutoAuditState.update { it.copy(pmkid = capturedPmkid) }
+                    finishStage(
+                        WifiAutoAuditStage.PMKID_CAPTURE,
+                        WifiAutoAuditStageStatus.SUCCEEDED,
+                        "PMKID leaked — AP is vulnerable.",
+                    )
+                    if (state.crackerEnabled) {
+                        finishStage(
+                            WifiAutoAuditStage.HANDSHAKE_CAPTURE,
+                            WifiAutoAuditStageStatus.SKIPPED,
+                            "Skipped: PMKID leaked (valid).",
+                        )
+                    }
+                    pmkidForCracker = capturedPmkid
+                }
+            }
+
+            if (wifiAutoAuditStopRequested) {
                 finalStatus = WifiAutoAuditSessionStatus.STOPPED
                 finalMessage = "Audit stopped by user."
                 return@launch
             }
-            if (wifiAutoAuditSkipRequested) {
-                if (_sniffing.value) stopSniffImpl()
-                finishStage(
-                    WifiAutoAuditStage.HANDSHAKE_CAPTURE,
-                    WifiAutoAuditStageStatus.SKIPPED,
-                    "Handshake capture skipped.",
-                )
-                wifiAutoAuditSkipRequested = false
-                skippedStageMessage = "Handshake capture skipped."
-                skippedByUserToEnd = true
-            } else if (!handshakeComplete) {
-                if (_sniffing.value) stopSniffImpl()
-                finishStage(
-                    WifiAutoAuditStage.HANDSHAKE_CAPTURE,
-                    if (handshakeFailure?.contains("timed out", ignoreCase = true) == true) {
-                        WifiAutoAuditStageStatus.TIMED_OUT
-                    } else {
-                        WifiAutoAuditStageStatus.FAILED
-                    },
-                    handshakeFailure,
-                )
-                skippedStageMessage = handshakeFailure
-            } else {
-                // Let the capture writer flush and close before analysis.
-                var waitedForClose = 0L
-                while (pcapWriter != null && waitedForClose < 5_000L) {
-                    delay(100)
-                    waitedForClose += 100
-                }
-                capturedWpaHandshake = _sniffWpaHandshake.value
-                val captureDocumentUri = _captureDocumentUri.value
-                if (captureDocumentUri == null) {
-                    finishStage(
-                        WifiAutoAuditStage.HANDSHAKE_CAPTURE,
-                        WifiAutoAuditStageStatus.FAILED,
-                        "Capture file was not created.",
-                    )
-                    skippedStageMessage = "Capture file was not created."
-                } else {
-                    captureName = _capturePath.value
-                    captureUri = captureDocumentUri.toString()
-                    finishStage(
-                        WifiAutoAuditStage.HANDSHAKE_CAPTURE,
-                        WifiAutoAuditStageStatus.SUCCEEDED,
-                        "Handshake captured.",
-                    )
-                    _wifiAutoAuditState.update {
-                        it.copy(captureName = captureName, captureUri = captureUri)
-                    }
-                    startStage(WifiAutoAuditStage.WPA_CRACKER, "Preparing WPA Cracker…")
-                    setCrackerCustomPcapImpl(captureDocumentUri, captureName)
+
+            if (state.crackerEnabled) {
+                var crackerPrepared = false
+                if (pmkidForCracker != null) {
+                    startStage(WifiAutoAuditStage.WPA_CRACKER, "Preparing PMKID verification…")
+                    setCrackerPmkidTargetImpl(pmkidForCracker)
                     setCrackerWordlistImpl(
                         Uri.parse(wordlistUri.orEmpty()),
                         wordlistName,
                     )
+                    crackerPrepared = true
+                } else {
+                    startStage(
+                        WifiAutoAuditStage.HANDSHAKE_CAPTURE,
+                        "Capturing handshake for ${target.ssid.ifBlank { target.bssid }}…",
+                    )
+                    val captureStarted = System.currentTimeMillis()
+                    var handshakeComplete = false
+                    val request = SniffRequest(
+                        fixedMode = true,
+                        channel = target.channel,
+                        intervalMs = 500,
+                        deauthBeforeCapture = state.deauthAssistEnabled,
+                        targetBssid = target.bssid,
+                        targetSsid = target.ssid,
+                        eapolOnly = true,
+                        targetNetworkOnly = true,
+                        deauthCount = if (state.deauthAssistEnabled) state.deauthCount else 0,
+                        deauthRetryDuringCapture = state.deauthAssistEnabled,
+                        deauthRetryIntervalMs = state.deauthRetryIntervalMs,
+                    )
+                    startSniffImpl(request, overwriteExisting = true)
+                    var handshakeFailure: String? = null
+                    while (!wifiAutoAuditStopRequested && !wifiAutoAuditSkipRequested) {
+                        val now = System.currentTimeMillis()
+                        _wifiAutoAuditState.update {
+                            it.copy(
+                                elapsedMs = now - startedAt,
+                                stageElapsedMs = now - captureStarted,
+                                status = if (state.deauthAssistEnabled) {
+                                    "Capturing handshake with deauth assist…"
+                                } else {
+                                    "Capturing handshake passively…"
+                                },
+                            )
+                        }
+                        publishForeground()
+                        if (_sniffHandshake.value.isComplete) {
+                            handshakeComplete = true
+                            if (_sniffing.value) stopSniffImpl()
+                            break
+                        }
+                        if (!_sniffing.value && now - captureStarted > 3_000L) {
+                            handshakeFailure = "Handshake capture did not start."
+                            break
+                        }
+                        if (now - captureStarted >= state.captureTimeoutSeconds * 1000L) {
+                            handshakeFailure = "Handshake capture timed out."
+                            if (_sniffing.value) stopSniffImpl()
+                            break
+                        }
+                        delay(250)
+                    }
+                    if (wifiAutoAuditStopRequested) {
+                        if (_sniffing.value) stopSniffImpl()
+                        finishStage(
+                            WifiAutoAuditStage.HANDSHAKE_CAPTURE,
+                            WifiAutoAuditStageStatus.CANCELLED,
+                            "Audit stopped by user.",
+                        )
+                        finalStatus = WifiAutoAuditSessionStatus.STOPPED
+                        finalMessage = "Audit stopped by user."
+                        return@launch
+                    }
+                    if (wifiAutoAuditSkipRequested) {
+                        if (_sniffing.value) stopSniffImpl()
+                        finishStage(
+                            WifiAutoAuditStage.HANDSHAKE_CAPTURE,
+                            WifiAutoAuditStageStatus.SKIPPED,
+                            "Handshake capture skipped.",
+                        )
+                        wifiAutoAuditSkipRequested = false
+                        skippedStageMessage = "Handshake capture skipped."
+                        skippedByUserToEnd = true
+                    } else if (!handshakeComplete) {
+                        if (_sniffing.value) stopSniffImpl()
+                        finishStage(
+                            WifiAutoAuditStage.HANDSHAKE_CAPTURE,
+                            if (handshakeFailure?.contains("timed out", ignoreCase = true) == true) {
+                                WifiAutoAuditStageStatus.TIMED_OUT
+                            } else {
+                                WifiAutoAuditStageStatus.FAILED
+                            },
+                            handshakeFailure,
+                        )
+                        skippedStageMessage = handshakeFailure
+                    } else {
+                        // Let the capture writer flush and close before analysis.
+                        var waitedForClose = 0L
+                        while (pcapWriter != null && waitedForClose < 5_000L) {
+                            delay(100)
+                            waitedForClose += 100
+                        }
+                        capturedWpaHandshake = _sniffWpaHandshake.value
+                        val captureDocumentUri = _captureDocumentUri.value
+                        if (captureDocumentUri == null) {
+                            finishStage(
+                                WifiAutoAuditStage.HANDSHAKE_CAPTURE,
+                                WifiAutoAuditStageStatus.FAILED,
+                                "Capture file was not created.",
+                            )
+                            skippedStageMessage = "Capture file was not created."
+                        } else {
+                            captureName = _capturePath.value
+                            captureUri = captureDocumentUri.toString()
+                            finishStage(
+                                WifiAutoAuditStage.HANDSHAKE_CAPTURE,
+                                WifiAutoAuditStageStatus.SUCCEEDED,
+                                "Handshake captured.",
+                            )
+                            _wifiAutoAuditState.update {
+                                it.copy(captureName = captureName, captureUri = captureUri)
+                            }
+                            startStage(WifiAutoAuditStage.WPA_CRACKER, "Preparing WPA Cracker…")
+                            setCrackerCustomPcapImpl(captureDocumentUri, captureName)
+                            setCrackerWordlistImpl(
+                                Uri.parse(wordlistUri.orEmpty()),
+                                wordlistName,
+                            )
+                            crackerPrepared = true
+                        }
+                    }
+                }
+
+                if (crackerPrepared) {
                     var waitedForAnalysis = 0L
                     while (_crackerTargetsLoading.value && waitedForAnalysis < 15_000L) {
                         delay(100)
@@ -674,9 +818,9 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                         finishStage(
                             WifiAutoAuditStage.WPA_CRACKER,
                             WifiAutoAuditStageStatus.FAILED,
-                            "No crackable handshake was found in the capture.",
+                            "No crackable handshake or PMKID was found.",
                         )
-                        skippedStageMessage = "No crackable handshake was found in the capture."
+                        skippedStageMessage = "No crackable handshake or PMKID was found."
                     } else {
                         startCrackerImpl()
                         while (_crackerRunning.value || _crackerPaused.value) {
@@ -727,7 +871,11 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                             skippedStageMessage = "Cracking skipped. Cracker checkpoint retained."
                             skippedByUserToEnd = true
                         } else if (resultPassword != null) {
-                            resultSource = "WPA/WPA2 cracker"
+                            resultSource = if (pmkidForCracker != null) {
+                                "PMKID cracker"
+                            } else {
+                                "WPA/WPA2 cracker"
+                            }
                             finishStage(
                                 WifiAutoAuditStage.WPA_CRACKER,
                                 WifiAutoAuditStageStatus.SUCCEEDED,
@@ -746,7 +894,6 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
                         }
                     }
                 }
-            }
             }
 
             if (wifiAutoAuditStopRequested) {
@@ -1131,7 +1278,8 @@ internal fun MainViewModel.resumeWifiAutoAuditSessionImpl(sessionId: String) {
     val resumeWordlistUri = managedWordlist?.uri ?: saved.wordlistUri
     val resumeWordlistName = managedWordlist?.name ?: saved.wordlistName
     val savedNeedsCracker = saved.stages.any {
-        it.stage == WifiAutoAuditStage.HANDSHAKE_CAPTURE ||
+        it.stage == WifiAutoAuditStage.PMKID_CAPTURE ||
+            it.stage == WifiAutoAuditStage.HANDSHAKE_CAPTURE ||
             it.stage == WifiAutoAuditStage.WPA_CRACKER
     }
     if (savedNeedsCracker && resumeWordlistUri.isNullOrBlank()) {
@@ -1160,6 +1308,7 @@ internal fun MainViewModel.resumeWifiAutoAuditSessionImpl(sessionId: String) {
                 it.stage == WifiAutoAuditStage.HANDSHAKE_CAPTURE ||
                     it.stage == WifiAutoAuditStage.WPA_CRACKER
             },
+            pmkidEnabled = saved.stages.any { it.stage == WifiAutoAuditStage.PMKID_CAPTURE },
             evilTwinEnabled = saved.stages.any { it.stage == WifiAutoAuditStage.EVIL_TWIN },
             error = null,
             latestSessionId = saved.id,

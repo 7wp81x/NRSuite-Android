@@ -12,6 +12,8 @@ import com.swp81x.nrsuite.core.eapol.EapolHandshake
 import com.swp81x.nrsuite.core.pcap.PcapReader
 import com.swp81x.nrsuite.core.eapol.EapolHandshakeTracker
 import com.swp81x.nrsuite.core.capture.targetCaptureFileName
+import com.swp81x.nrsuite.core.capture.targetPmkid22000FileName
+import com.swp81x.nrsuite.core.capture.targetPmkidCaptureFileName
 import com.swp81x.nrsuite.core.handshake.CapturedHandshakeEntry
 import com.swp81x.nrsuite.core.network.RemoteHandshakeArtifact
 import com.swp81x.nrsuite.core.network.RemoteHandshakeCaptureStatus
@@ -27,6 +29,9 @@ import com.swp81x.nrsuite.core.portal.portalVisitorFromJson
 import com.swp81x.nrsuite.core.wifi.PcapSsidParser
 import com.swp81x.nrsuite.core.wifi.isValidWifiChannel
 import com.swp81x.nrsuite.core.wifi.normalizeWifiChannel
+import com.swp81x.nrsuite.core.wpa.CapturedPmkid
+import com.swp81x.nrsuite.core.wpa.PmkidCaptureCollector
+import com.swp81x.nrsuite.core.wpa.Wpa22000Exporter
 import com.swp81x.nrsuite.core.wpa.WpaHandshake
 import com.swp81x.nrsuite.core.wpa.WpaHandshakeTracker
 import java.io.File
@@ -240,6 +245,11 @@ private fun parseRemoteHandshakeCaptureStatus(
         m2Seen = json.optBoolean("m2_seen", false),
         m3Seen = json.optBoolean("m3_seen", false),
         m4Seen = json.optBoolean("m4_seen", false),
+        pmkidMode = json.optBoolean("pmkid_mode", false),
+        pmkidReady = json.optBoolean("pmkid_ready", false),
+        pmkidValid = json.optBoolean("pmkid_valid", false),
+        pmkidAllZero = json.optBoolean("pmkid_all_zero", false),
+        pmkidHex = json.optString("pmkid", "").lowercase(),
         sessionId = sessionId,
         handshakeId = json.optString("handshake_id", ""),
         ssid = json.optString("ssid", ""),
@@ -476,6 +486,7 @@ private data class RemoteHandshakeAnalysis(
     val completeHandshake: WpaHandshake?,
     val ssid: String?,
     val bssid: String?,
+    val pmkid: CapturedPmkid? = null,
 )
 
 private suspend fun MainViewModel.syncRemoteEvilTwinCaptureImpl(
@@ -688,10 +699,12 @@ private suspend fun MainViewModel.analyzeRemoteHandshakePcap(
     runCatching {
         val eapolTracker = EapolHandshakeTracker()
         val wpaTracker = WpaHandshakeTracker()
+        val pmkidCollector = PmkidCaptureCollector()
         var latestEapol: EapolHandshake? = null
         var completeHandshake: WpaHandshake? = null
         var detectedSsid: String? = null
         var detectedBssid: String? = null
+        var detectedPmkid: CapturedPmkid? = null
 
         PcapReader(file).forEachPacket { frame ->
             runCatching {
@@ -708,6 +721,9 @@ private suspend fun MainViewModel.analyzeRemoteHandshakePcap(
                     if (detectedBssid == null) detectedBssid = detected.bssid
                 }
             }
+            runCatching {
+                pmkidCollector.onFrame(frame)?.let { detectedPmkid = it }
+            }
             true
         }
         RemoteHandshakeAnalysis(
@@ -715,6 +731,7 @@ private suspend fun MainViewModel.analyzeRemoteHandshakePcap(
             completeHandshake,
             detectedSsid,
             detectedBssid,
+            detectedPmkid,
         )
     }.getOrNull()
 }
@@ -881,6 +898,7 @@ internal fun MainViewModel.startRemoteHandshakeCaptureImpl(
     channel: Int,
     active: Boolean,
     timeoutMs: Int,
+    pmkidMode: Boolean = false,
 ) {
     if (_remoteHandshakeCaptureBusy.value) return
     val cleanBssid = bssid.trim().uppercase()
@@ -894,6 +912,7 @@ internal fun MainViewModel.startRemoteHandshakeCaptureImpl(
         return
     }
     val safeTimeout = timeoutMs.coerceIn(5_000, 120_000)
+    val effectiveDeauth = if (pmkidMode) false else active
     _remoteHandshakeCaptureBusy.value = true
     _remoteHandshakeArtifact.value = null
     remoteHandshakeAutoDownloadArmed = false
@@ -906,8 +925,13 @@ internal fun MainViewModel.startRemoteHandshakeCaptureImpl(
         channel = channel,
         timeoutMs = safeTimeout,
         remainingMs = safeTimeout.toLong(),
-        deauth = active,
-        message = "Starting capture; the management AP will briefly disappear.",
+        deauth = effectiveDeauth,
+        pmkidMode = pmkidMode,
+        message = if (pmkidMode) {
+            "Starting PMKID capture; the management AP will briefly disappear."
+        } else {
+            "Starting capture; the management AP will briefly disappear."
+        },
         updatedAtMs = System.currentTimeMillis(),
     )
     remoteHandshakePollJob?.cancel()
@@ -917,7 +941,9 @@ internal fun MainViewModel.startRemoteHandshakeCaptureImpl(
                 append("bssid=").append(queryEncode(cleanBssid))
                 append("&channel=").append(normalizeWifiChannel(channel, 6))
                 append("&timeout_ms=").append(safeTimeout)
-                append("&deauth=").append(if (active) "true" else "false")
+                append("&deauth=").append(if (effectiveDeauth) "true" else "false")
+                append("&pmkid=").append(if (pmkidMode) "true" else "false")
+                append("&ssid=").append(queryEncode(ssid))
             }
             val response = remotePortalHttpRequest(
                 connection,
@@ -938,8 +964,11 @@ internal fun MainViewModel.startRemoteHandshakeCaptureImpl(
                     "Remote handshake capture started for $cleanBssid " +
                         "(${safeTimeout / 1000}s, session=$sessionId).",
                 )
-                _toastMessage.value =
+                _toastMessage.value = if (pmkidMode) {
+                    "PMKID capture started. Reconnect to the management AP after it returns."
+                } else {
                     "Capture started. Reconnect to the management AP after it returns."
+                }
                 remoteHandshakePollJob = scope.launch {
                     pollRemoteHandshakeCaptureImpl(connection, safeTimeout)
                 }
@@ -990,10 +1019,21 @@ private suspend fun MainViewModel.pollRemoteHandshakeCaptureImpl(
             }
             continue
         }
+        val previousStatus = _remoteHandshakeCapture.value
         _remoteHandshakeCapture.value = parsed.copy(
+            ssid = parsed.ssid.ifBlank { previousStatus.ssid },
+            bssid = parsed.bssid.ifBlank { previousStatus.bssid },
+            station = parsed.station.ifBlank { previousStatus.station },
             message = when {
+                parsed.captureActive && parsed.pmkidMode -> "Capturing PMKID…"
                 parsed.captureActive -> "Capturing handshake…"
+                parsed.pmkidReady && parsed.pmkidAllZero ->
+                    "Not vulnerable — PMKID not leaked."
+                parsed.pmkidReady -> "Vulnerable — PMKID leaked."
+                parsed.pmkidMode && parsed.m1Seen ->
+                    "Not vulnerable — PMKID not leaked."
                 parsed.handshakeReady -> "Handshake ready."
+                parsed.pmkidMode -> "Capture finished without an M1 response."
                 else -> "Capture finished without a handshake."
             },
         )
@@ -1098,30 +1138,106 @@ internal fun MainViewModel.downloadRemoteHandshakeCaptureImpl(
             val capturedAtMs = System.currentTimeMillis()
             val finalSsid = status.ssid.ifBlank { analysis?.ssid.orEmpty() }
             val finalBssid = status.bssid.ifBlank { analysis?.bssid.orEmpty() }
-            val artifactValid = analysis?.completeHandshake != null
-            val validationMessage = if (artifactValid) {
-                ""
+            val statusPmkid = if (status.pmkidReady && status.pmkidHex.length == 32) {
+                CapturedPmkid(
+                    pmkidHex = status.pmkidHex.lowercase(),
+                    bssid = status.bssid.ifBlank { finalBssid },
+                    station = status.station,
+                    ssid = finalSsid,
+                    source = "remote",
+                )
             } else {
-                "Downloaded PCAP does not contain a complete M1/M2 handshake."
+                null
+            }
+            val pcapPmkid = analysis?.pmkid
+            val finalPmkid = (statusPmkid ?: pcapPmkid)?.let { candidate ->
+                candidate.copy(
+                    bssid = candidate.bssid.ifBlank { finalBssid },
+                    station = candidate.station.ifBlank { status.station },
+                    ssid = candidate.ssid.ifBlank { finalSsid },
+                    source = "remote",
+                )
+            }?.takeIf { it.hasPmkid && it.bssid.isNotBlank() }
+            val handshakeValid = analysis?.completeHandshake != null
+            val isPmkidCapture = status.pmkidMode || status.pmkidReady || finalPmkid != null
+            val artifactValid = handshakeValid || finalPmkid?.isValid == true
+            val validationMessage = when {
+                handshakeValid -> ""
+                finalPmkid?.isAllZero == true ->
+                    "PMKID not leaked (all-zero value)."
+                finalPmkid != null -> ""
+                else -> "Downloaded PCAP does not contain a complete M1/M2 handshake or PMKID."
+            }
+            if (!handshakeValid && finalPmkid?.isAllZero == true) {
+                // Do not retain a PCAP for an all-zero / non-leaked PMKID.
+                downloaded.delete()
+                remotePortalHttpRequest(
+                    connection,
+                    "POST",
+                    "/api/v1/remote/capture/delete",
+                    timeoutMs = 3_000,
+                )
+                _remoteHandshakeArtifact.value = null
+                _remoteHandshakeCapture.update {
+                    it.copy(
+                        captureActive = false,
+                        handshakeReady = false,
+                        sessionId = 0L,
+                        handshakeId = "",
+                        reachable = true,
+                        message = "Not vulnerable — PMKID not leaked.",
+                        updatedAtMs = System.currentTimeMillis(),
+                    )
+                }
+                remoteHandshakeAutoDownloadArmed = false
+                expectedRemoteHandshakeSessionId = 0L
+                _toastMessage.value = "PMKID not leaked. No PCAP was saved."
+                appendRemotePortalLogImpl("Remote PMKID not leaked; no PCAP retained.")
+                return@launch
             }
             val directory = File(app.filesDir, "Pcap/Handshakes").apply { mkdirs() }
-            val fileName = targetCaptureFileName(finalSsid, finalBssid, handshake = true)
+            val fileName = if (isPmkidCapture) {
+                targetPmkidCaptureFileName(finalSsid, finalBssid)
+            } else {
+                targetCaptureFileName(finalSsid, finalBssid, handshake = true)
+            }
             val destination = File(directory, fileName)
             downloaded.copyTo(destination, overwrite = true)
             downloaded.delete()
             exportPcapToRootIfConfigured(destination, force = true, subdirectory = "Handshakes")
+            val exportablePmkid = finalPmkid != null && !finalPmkid.isAllZero
+            val pmkidLine = if (exportablePmkid) {
+                finalPmkid?.let { Wpa22000Exporter.buildPmkidLine(it) }
+            } else {
+                null
+            }
+            if (exportablePmkid && finalPmkid != null && pmkidLine != null) {
+                withContext(Dispatchers.IO) {
+                    val pmkidDir = File(app.filesDir, "Pcap/22000").apply { mkdirs() }
+                    File(
+                        pmkidDir,
+                        targetPmkid22000FileName(finalPmkid.ssid, finalPmkid.bssid),
+                    ).writeText(pmkidLine + "\n")
+                }
+                exportPmkid22000ToRootIfConfigured(finalPmkid, pmkidLine)
+            }
             _remoteHandshakeArtifact.value = RemoteHandshakeArtifact(
                 handshakeId = status.handshakeId,
                 ssid = finalSsid,
                 bssid = finalBssid,
-                station = status.station,
+                station = if (finalPmkid != null && status.station.isBlank()) {
+                    finalPmkid.station
+                } else {
+                    status.station
+                },
                 fileSize = status.fileSize.takeIf { it > 0 } ?: destination.length().toInt(),
                 localPath = destination.absolutePath,
                 capturedAtMs = capturedAtMs,
                 valid = artifactValid,
                 validationMessage = validationMessage,
+                pmkid = finalPmkid,
             )
-            if (artifactValid && finalBssid.isNotBlank()) {
+            if (handshakeValid && finalBssid.isNotBlank()) {
                 upsertCapturedHandshakeImpl(
                     CapturedHandshakeEntry(
                         bssid = finalBssid,
@@ -1141,6 +1257,12 @@ internal fun MainViewModel.downloadRemoteHandshakeCaptureImpl(
                 "/api/v1/remote/capture/delete",
                 timeoutMs = 3_000,
             )?.code in 200..299
+            val pmkidNotLeaked = finalPmkid?.isAllZero == true
+            val captureLabel = if (finalPmkid != null && !handshakeValid) {
+                if (pmkidNotLeaked) "PMKID not leaked result" else "PMKID capture"
+            } else {
+                "Handshake"
+            }
             _remoteHandshakeCapture.update {
                 it.copy(
                     captureActive = false,
@@ -1149,25 +1271,31 @@ internal fun MainViewModel.downloadRemoteHandshakeCaptureImpl(
                     handshakeId = "",
                     reachable = true,
                     message = if (deletedRemoteCopy) {
-                        "Capture complete. Handshake saved and device copy cleared."
+                        "$captureLabel saved and device copy cleared."
                     } else {
-                        "Capture complete. Handshake saved, but the device copy could not be cleared."
+                        "$captureLabel saved, but the device copy could not be cleared."
                     },
                     updatedAtMs = System.currentTimeMillis(),
                 )
             }
             remoteHandshakeAutoDownloadArmed = false
             expectedRemoteHandshakeSessionId = 0L
-            _toastMessage.value = if (artifactValid) {
-                "Handshake saved as $fileName."
-            } else {
-                "PCAP saved as $fileName, but it could not be validated."
+            _toastMessage.value = when {
+                finalPmkid != null && !handshakeValid && pmkidNotLeaked ->
+                    "PMKID not leaked. PCAP saved as $fileName."
+                finalPmkid != null && !handshakeValid ->
+                    "Vulnerable — PMKID leaked. Saved as $fileName."
+                artifactValid -> "Handshake saved as $fileName."
+                else -> "PCAP saved as $fileName, but it could not be validated."
             }
             appendRemotePortalLogImpl(
-                if (artifactValid) {
-                    "Remote handshake saved as $fileName."
-                } else {
-                    "Remote PCAP saved as $fileName: $validationMessage"
+                when {
+                    finalPmkid != null && !handshakeValid && pmkidNotLeaked ->
+                        "Remote PMKID not leaked; PCAP saved as $fileName."
+                    finalPmkid != null && !handshakeValid ->
+                        "Remote PMKID leaked; saved as $fileName and converted to WPA*01 .22000."
+                    artifactValid -> "Remote handshake saved as $fileName."
+                    else -> "Remote PCAP saved as $fileName: $validationMessage"
                 },
             )
             if (!deletedRemoteCopy) {

@@ -5,6 +5,7 @@ import com.swp81x.nrsuite.core.history.HistoryLevel
 import com.swp81x.nrsuite.core.log.LogLevel
 import com.swp81x.nrsuite.core.pcap.PcapReader
 import com.swp81x.nrsuite.core.wpa.Pcap22000Candidate
+import com.swp81x.nrsuite.core.wpa.WpaPmkidCandidate
 import com.swp81x.nrsuite.core.wpa.Pcap22000Export
 import com.swp81x.nrsuite.core.wpa.analyzeWpaPcap
 import com.swp81x.nrsuite.core.wpa.buildPcap22000Export
@@ -26,6 +27,7 @@ data class Pcap22000Input(
 data class Pcap22000UiState(
     val inputs: List<Pcap22000Input> = emptyList(),
     val candidates: List<Pcap22000Candidate> = emptyList(),
+    val pmkidCandidates: List<WpaPmkidCandidate> = emptyList(),
     val ssidOverrides: Map<String, String> = emptyMap(),
     val exportPreview: Pcap22000Export? = null,
     val analyzing: Boolean = false,
@@ -117,6 +119,7 @@ private fun MainViewModel.refreshPcap22000AnalysisImpl() {
         _pcap22000State.update { it.copy(analyzing = true, error = null, summary = "Analyzing PCAP files...") }
         try {
             val allCandidates = mutableListOf<Pcap22000Candidate>()
+            val allPmkidCandidates = mutableListOf<WpaPmkidCandidate>()
             val failures = mutableListOf<String>()
             inputs.forEach { input ->
                 if (runningJob?.isActive != true) return@launch
@@ -133,6 +136,7 @@ private fun MainViewModel.refreshPcap22000AnalysisImpl() {
                             )
                         },
                     )
+                    allPmkidCandidates.addAll(analysis.pmkidCandidates)
                 } catch (t: Throwable) {
                     failures += "${input.name}: ${t.message ?: t.javaClass.simpleName}"
                 }
@@ -140,6 +144,7 @@ private fun MainViewModel.refreshPcap22000AnalysisImpl() {
             _pcap22000State.update {
                 it.copy(
                     candidates = allCandidates,
+                    pmkidCandidates = allPmkidCandidates,
                     analyzing = false,
                     error = failures.takeIf { list -> list.isNotEmpty() }?.joinToString("\n"),
                 )
@@ -168,9 +173,13 @@ private fun MainViewModel.recomputePcap22000PreviewImpl() {
     val result = buildPcap22000Export(
         candidates = state.candidates,
         ssidOverrides = state.ssidOverrides,
+        pmkidCandidates = state.pmkidCandidates,
     )
     val summary = buildString {
         append("${state.candidates.size} handshake candidate(s), ")
+        if (state.pmkidCandidates.isNotEmpty()) {
+            append("${state.pmkidCandidates.size} PMKID candidate(s), ")
+        }
         append("${result.lines.size} exportable .22000 line(s)")
         if (result.duplicatesRemoved > 0) append(", ${result.duplicatesRemoved} duplicate(s) removed")
         if (result.missingSsid > 0) append(", ${result.missingSsid} missing SSID")

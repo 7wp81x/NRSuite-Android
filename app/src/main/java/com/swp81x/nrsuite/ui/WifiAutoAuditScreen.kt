@@ -130,6 +130,7 @@ internal fun WifiAutoAuditScreen(
     onCaptureTimeoutChange: (Int) -> Unit,
     onWpsPixieEnabledChange: (Boolean) -> Unit,
     onWpsTimeoutChange: (Int) -> Unit,
+    onPmkidEnabledChange: (Boolean) -> Unit,
     onCrackerEnabledChange: (Boolean) -> Unit,
     onEvilTwinEnabledChange: (Boolean) -> Unit,
     onEvilTwinTimeoutChange: (Int) -> Unit,
@@ -206,7 +207,8 @@ internal fun WifiAutoAuditScreen(
     val latestSession = state.latestSessionId?.let { id ->
         state.sessions.firstOrNull { it.id == id }
     }
-    val anyAttackPlan = state.wpsPixieEnabled || state.crackerEnabled || state.evilTwinEnabled
+    val anyAttackPlan = state.wpsPixieEnabled || state.pmkidEnabled ||
+        state.crackerEnabled || state.evilTwinEnabled
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(
@@ -275,6 +277,7 @@ internal fun WifiAutoAuditScreen(
                         onSelectTarget = onSelectTarget,
                         onSelectWordlist = onSelectWordlist,
                         onWpsPixieEnabledChange = onWpsPixieEnabledChange,
+                        onPmkidEnabledChange = onPmkidEnabledChange,
                         onCrackerEnabledChange = onCrackerEnabledChange,
                         onEvilTwinEnabledChange = onEvilTwinEnabledChange,
                         onDeauthAssistEnabledChange = onDeauthAssistEnabledChange,
@@ -518,6 +521,7 @@ private fun AuditSetupCard(
     onSelectTarget: (NetworkTarget?) -> Unit,
     onSelectWordlist: (ManagedWordlist?) -> Unit,
     onWpsPixieEnabledChange: (Boolean) -> Unit,
+    onPmkidEnabledChange: (Boolean) -> Unit,
     onCrackerEnabledChange: (Boolean) -> Unit,
     onEvilTwinEnabledChange: (Boolean) -> Unit,
     onDeauthAssistEnabledChange: (Boolean) -> Unit,
@@ -528,6 +532,7 @@ private fun AuditSetupCard(
 ) {
     val attackPlanCount = listOf(
         state.wpsPixieEnabled,
+        state.pmkidEnabled,
         state.crackerEnabled,
         state.evilTwinEnabled,
     ).count { it }
@@ -660,6 +665,15 @@ private fun AuditSetupCard(
                     )
 
                     ConfigSwitchRow(
+                        title = "PMKID capture",
+                        supporting = "Run a 60-second M1 PMKID capture before handshake capture. " +
+                            "A valid non-zero PMKID skips handshake capture and is verified by the cracker.",
+                        checked = state.pmkidEnabled,
+                        onCheckedChange = onPmkidEnabledChange,
+                        enabled = true,
+                    )
+
+                    ConfigSwitchRow(
                         title = "WPA/WPA2 cracker",
                         supporting = "Handshake capture followed by the local offline cracker.",
                         checked = state.crackerEnabled,
@@ -709,7 +723,7 @@ private fun AuditSetupCard(
 
                     if (attackPlanCount == 0) {
                         Text(
-                            text = "Enable at least one attack plan: WPS Pixie, Evil Twin, or WPA/WPA2 cracker.",
+                            text = "Enable at least one attack plan: WPS Pixie, PMKID, Evil Twin, or WPA/WPA2 cracker.",
                             style = MaterialTheme.typography.bodySmall,
                             color = StatusRed,
                         )
@@ -952,10 +966,10 @@ private fun AttackStagesCard(
 ) {
     val stageOrder = listOf(
         WifiAutoAuditStage.WPS_PIXIE,
+        WifiAutoAuditStage.PMKID_CAPTURE,
         WifiAutoAuditStage.HANDSHAKE_CAPTURE,
         WifiAutoAuditStage.WPA_CRACKER,
         WifiAutoAuditStage.EVIL_TWIN,
-        WifiAutoAuditStage.PMKID_CAPTURE,
     )
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1026,28 +1040,19 @@ private fun AttackStagesCard(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            if (stage == WifiAutoAuditStage.PMKID_CAPTURE) {
-                                Icon(
-                                    imageVector = Icons.Default.Lock,
-                                    contentDescription = "PMKID unavailable",
-                                    tint = StatusNeutral,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = if (expanded) {
-                                        Icons.Default.ExpandLess
-                                    } else {
-                                        Icons.Default.ExpandMore
-                                    },
-                                    contentDescription = if (expanded) {
-                                        "Collapse ${stage.label}"
-                                    } else {
-                                        "Expand ${stage.label}"
-                                    },
-                                    tint = NrOnSurfaceVariant,
-                                )
-                            }
+                            Icon(
+                                imageVector = if (expanded) {
+                                    Icons.Default.ExpandLess
+                                } else {
+                                    Icons.Default.ExpandMore
+                                },
+                                contentDescription = if (expanded) {
+                                    "Collapse ${stage.label}"
+                                } else {
+                                    "Expand ${stage.label}"
+                                },
+                                tint = NrOnSurfaceVariant,
+                            )
                         }
                         NrAnimatedVisibility(visible = expanded) {
                             Column(
@@ -1107,10 +1112,31 @@ private fun StageDetails(state: WifiAutoAuditUiState, stage: WifiAutoAuditStage)
                 "Current status" to state.status,
             ),
         )
-        WifiAutoAuditStage.PMKID_CAPTURE -> {
+        WifiAutoAuditStage.PMKID_CAPTURE -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            StageInfoRows(
+                listOf(
+                    "Configured" to if (state.pmkidEnabled) "On · 60 second window" else "Off",
+                    "Capture" to "M1 PMKID KDE · minimal beacon + M1 PCAP",
+                    "Result" to when {
+                        state.pmkid == null -> "Not captured"
+                        state.pmkid!!.isAllZero -> "PMKID not leaked (handshake fallback)"
+                        else -> "PMKID leaked (vulnerable)"
+                    },
+                ),
+            )
+            state.pmkid?.takeIf { !it.isAllZero }?.let { pmkid ->
+                Text(
+                    text = "PMKID: ${pmkid.pmkidHex}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                    ),
+                    color = NrOnSurfaceVariant,
+                )
+            }
             Text(
-                text = "PMKID capture is firmware-first and remains unavailable until firmware support exists. " +
-                    "If added later, NRSuite will export WPA*01 .22000 records and will not add app-side PMKID cracking.",
+                text = "A valid non-zero PMKID means the AP is vulnerable: handshake capture is " +
+                    "skipped and the PMKID is verified by the cracker. All-zero PMKIDs are treated " +
+                    "as not leaked and handshake capture continues.",
                 style = MaterialTheme.typography.bodySmall,
                 color = NrOnSurfaceVariant,
             )
@@ -1270,13 +1296,13 @@ private fun stageVisual(
     state: WifiAutoAuditUiState,
     stage: WifiAutoAuditStage,
 ): StageVisualState {
-    if (stage == WifiAutoAuditStage.PMKID_CAPTURE) {
-        return StageVisualState.UNAVAILABLE
-    }
     if (stage == WifiAutoAuditStage.WPS_PIXIE && state.target?.wps != true) {
         return StageVisualState.UNAVAILABLE
     }
     if (stage == WifiAutoAuditStage.WPS_PIXIE && !state.wpsPixieEnabled) {
+        return StageVisualState.DISABLED
+    }
+    if (stage == WifiAutoAuditStage.PMKID_CAPTURE && !state.pmkidEnabled) {
         return StageVisualState.DISABLED
     }
     if ((stage == WifiAutoAuditStage.HANDSHAKE_CAPTURE ||
@@ -1313,13 +1339,13 @@ private fun stageVisualDetail(
     StageVisualState.FAILED -> state.stages.firstOrNull { it.stage == stage }?.message ?: "Failed"
     StageVisualState.SKIPPED -> state.stages.firstOrNull { it.stage == stage }?.message ?: "Skipped"
     StageVisualState.UNAVAILABLE -> when (stage) {
-        WifiAutoAuditStage.PMKID_CAPTURE -> "Firmware support required"
         WifiAutoAuditStage.WPS_PIXIE -> "Target does not advertise WPS"
         else -> "Unavailable"
     }
     StageVisualState.DISABLED -> "Disabled in Audit setup"
     StageVisualState.READY -> when (stage) {
-        WifiAutoAuditStage.WPA_CRACKER -> "Ready after a successful handshake capture"
+        WifiAutoAuditStage.PMKID_CAPTURE -> "Ready · 60-second M1 PMKID capture"
+        WifiAutoAuditStage.WPA_CRACKER -> "Ready after PMKID or handshake capture"
         WifiAutoAuditStage.EVIL_TWIN -> "Ready after earlier stages fail"
         else -> "Pending"
     }

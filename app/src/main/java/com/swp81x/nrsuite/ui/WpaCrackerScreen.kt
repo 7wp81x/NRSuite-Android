@@ -1248,7 +1248,12 @@ private fun TargetRow(
                 )
             }
             Text(
-                text = "${target.bssid ?: "?"} → ${target.station ?: "?"}",
+                text = buildString {
+                    if (target.pmkid != null) append("PMKID · ")
+                    append(target.bssid ?: "?")
+                    append(" → ")
+                    append(target.station ?: "?")
+                },
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                 color = NrOnSurfaceVariant,
                 maxLines = 1,

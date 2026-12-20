@@ -5,10 +5,20 @@ import com.swp81x.nrsuite.core.wifi.DetectedSsid
 import com.swp81x.nrsuite.core.wifi.PcapRadiotapChannel
 import com.swp81x.nrsuite.core.wifi.PcapSsidParser
 
+data class WpaPmkidCandidate(
+    val pmkid: CapturedPmkid,
+    val detectedSsid: String? = null,
+) {
+    val effectiveSsid: String?
+        get() = pmkid.ssid.trim().takeIf { it.isNotEmpty() }
+            ?: detectedSsid?.trim()?.takeIf { it.isNotEmpty() }
+}
+
 data class WpaPcapAnalysis(
     val candidates: List<WpaHandshakeCandidate>,
     val detectedSsids: List<DetectedSsid>,
     val bssidChannels: Map<String, Int> = emptyMap(),
+    val pmkidCandidates: List<WpaPmkidCandidate> = emptyList(),
 ) {
     val completeCandidates: List<WpaHandshakeCandidate>
         get() = candidates.filter { it.handshake.isComplete }
@@ -19,6 +29,8 @@ data class WpaPcapAnalysis(
  */
 fun analyzeWpaPcap(reader: PcapReader): WpaPcapAnalysis {
     val collector = WpaHandshakeCollector()
+    val pmkidCollector = PmkidCaptureCollector()
+    val pmkidsByKey = LinkedHashMap<String, CapturedPmkid>()
     val detected = LinkedHashMap<String, DetectedSsid>()
     val bssidChannels = LinkedHashMap<String, Int>()
     reader.forEachPacket { frame ->
@@ -29,6 +41,10 @@ fun analyzeWpaPcap(reader: PcapReader): WpaPcapAnalysis {
             if (channel != null && ssid.bssid.isNotBlank()) {
                 bssidChannels[ssid.bssid.uppercase()] = channel
             }
+        }
+        pmkidCollector.onFrame(frame)?.let { pmkid ->
+            pmkidsByKey["${pmkid.bssid.uppercase()}|${pmkid.station.uppercase()}|${pmkid.pmkidHex}"] =
+                pmkid
         }
         true
     }
@@ -44,10 +60,19 @@ fun analyzeWpaPcap(reader: PcapReader): WpaPcapAnalysis {
             ssid = handshake.bssid?.toHexMac()?.let { ssidByBssid[it.uppercase()] },
         )
     }
+    val pmkidCandidates = pmkidsByKey.values.map { pmkid ->
+        val resolvedSsid = pmkid.ssid.trim().takeIf { it.isNotEmpty() }
+            ?: ssidByBssid[pmkid.bssid.uppercase()]
+        WpaPmkidCandidate(
+            pmkid = pmkid.withSsid(resolvedSsid.orEmpty()),
+            detectedSsid = resolvedSsid,
+        )
+    }
     return WpaPcapAnalysis(
         candidates = candidates,
         detectedSsids = detected.values.toList(),
         bssidChannels = bssidChannels,
+        pmkidCandidates = pmkidCandidates,
     )
 }
 

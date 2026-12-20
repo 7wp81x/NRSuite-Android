@@ -28,6 +28,7 @@ data class CrackerTargetSnapshot(
     val bssid: String?,
     val station: String?,
     val handshake: WpaHandshake,
+    val pmkid: CapturedPmkid? = null,
     val selected: Boolean = true,
     val status: CrackerTargetStatus = CrackerTargetStatus.PENDING,
     val tested: Long = 0L,

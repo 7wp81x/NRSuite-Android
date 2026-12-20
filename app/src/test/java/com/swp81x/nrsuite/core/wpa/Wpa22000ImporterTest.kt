@@ -23,15 +23,32 @@ class Wpa22000ImporterTest {
     }
 
     @Test
-    fun `recognizes PMKID lines without treating them as crackable`() {
+    fun `recognizes valid PMKID lines separately from EAPOL records`() {
         val line = "WPA*01*00112233445566778899AABBCCDDEEFF*" +
             "100102030405*200102030405*546573744e6574***"
 
         val result = parseWpa22000(sequenceOf(line))
 
         assertEquals(1, result.pmkidCount)
+        assertEquals(1, result.crackablePmkids.size)
         assertTrue(result.crackable.isEmpty())
-        assertEquals("PMKID verification is not supported yet", result.records.single().error)
+        assertEquals(null, result.records.single().error)
+        assertEquals("00112233445566778899aabbccddeeff", result.records.single().pmkidHex)
+    }
+
+    @Test
+    fun `reports all-zero PMKID lines as invalid`() {
+        val line = "WPA*01*00000000000000000000000000000000*" +
+            "100102030405*200102030405*546573744e6574***"
+
+        val result = parseWpa22000(sequenceOf(line))
+
+        assertEquals(1, result.pmkidCount)
+        assertTrue(result.crackablePmkids.isEmpty())
+        assertEquals(
+            "PMKID is all zero and cannot be verified",
+            result.records.single().error,
+        )
     }
 
     @Test

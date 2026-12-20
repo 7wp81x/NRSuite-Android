@@ -11,6 +11,36 @@ package com.swp81x.nrsuite.core.wpa
  * is copied from M2 with the 16 MIC bytes zeroed.
  */
 object Wpa22000Exporter {
+    /**
+     * Builds a Hashcat mode 22000 WPA*01 PMKID line:
+     *
+     * WPA*01*PMKID*AP_MAC*STA_MAC*ESSID_HEX***
+     *
+     * All-zero PMKIDs are deliberately still serializable so the capture and
+     * export plumbing can be tested against routers that emit a zeroed PMKID
+     * KDE. Callers must use [CapturedPmkid.isValid] before treating the record
+     * as crackable or as a successful Auto Audit result.
+     */
+    fun buildPmkidLine(pmkid: CapturedPmkid): String? {
+        if (!pmkid.hasPmkid) return null
+        val pmkidBytes = pmkid.pmkidBytes() ?: return null
+        val bssid = pmkid.bssidBytes() ?: return null
+        val station = pmkid.stationBytes() ?: return null
+        val ssidBytes = pmkid.ssid.toByteArray(Charsets.UTF_8)
+        if (ssidBytes.isEmpty() || ssidBytes.size > 32) return null
+        return listOf(
+            "WPA",
+            "01",
+            pmkidBytes.toHexLower(),
+            bssid.toHexLower(),
+            station.toHexLower(),
+            ssidBytes.toHexLower(),
+            "",
+            "",
+            "",
+        ).joinToString("*")
+    }
+
     fun buildLine(handshake: WpaHandshake, ssid: String): String? {
         if (!handshake.isComplete) return null
         val bssid = handshake.bssid ?: return null
@@ -43,8 +73,7 @@ object Wpa22000Exporter {
         ).joinToString("*")
     }
 
-    private fun ByteArray.toHex(): String =
-        joinToString("") { byte -> "%02x".format(byte.toInt() and 0xFF) }
+    private fun ByteArray.toHex(): String = toHexLower()
 
     private const val MIC_OFFSET = 81
     private const val MAX_EAPOL_BYTES = 256

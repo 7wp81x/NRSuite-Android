@@ -39,14 +39,66 @@ object WpaCracker {
         onProgress: (Progress) -> Unit,
     ): String? {
         if (!handshake.isComplete || ssid.isBlank()) return null
+        val effectiveBackend = resolveBackend(backend)
+        val nativeFailed = AtomicBoolean(false)
+        return crackWithVerifier(
+            ssid = ssid,
+            wordlist = wordlist,
+            initialTested = initialTested,
+            shouldStop = shouldStop,
+            shouldPause = shouldPause,
+            workerCount = workerCount,
+            onProgress = onProgress,
+            verifyBatch = { candidates ->
+                verifyCandidates(
+                    handshake = handshake,
+                    ssid = ssid,
+                    candidates = candidates,
+                    backend = effectiveBackend,
+                    nativeFailed = nativeFailed,
+                )
+            },
+        )
+    }
 
+    suspend fun crackPmkid(
+        pmkid: CapturedPmkid,
+        ssid: String,
+        wordlist: BufferedReader,
+        initialTested: Long = 0L,
+        shouldStop: () -> Boolean,
+        shouldPause: () -> Boolean = { false },
+        workerCount: Int? = null,
+        onProgress: (Progress) -> Unit,
+    ): String? {
+        if (!pmkid.isValid || ssid.isBlank()) return null
+        return crackWithVerifier(
+            ssid = ssid,
+            wordlist = wordlist,
+            initialTested = initialTested,
+            shouldStop = shouldStop,
+            shouldPause = shouldPause,
+            workerCount = workerCount,
+            onProgress = onProgress,
+            verifyBatch = { candidates -> PmkidVerifier.verifyBatch(pmkid, ssid, candidates) },
+        )
+    }
+
+    private suspend fun crackWithVerifier(
+        ssid: String,
+        wordlist: BufferedReader,
+        initialTested: Long,
+        shouldStop: () -> Boolean,
+        shouldPause: () -> Boolean,
+        workerCount: Int?,
+        onProgress: (Progress) -> Unit,
+        verifyBatch: (List<String>) -> String?,
+    ): String? {
         val startNanos = System.nanoTime()
         val tested = AtomicLong(initialTested)
         val found = AtomicReference<String?>(null)
         val channel = Channel<String>(capacity = WORK_QUEUE_CAPACITY)
         val parallelism = (workerCount ?: defaultWorkerCount()).coerceIn(1, maxWorkerCount)
-        val effectiveBackend = resolveBackend(backend)
-        val nativeFailed = AtomicBoolean(false)
         val progressReporter = ProgressReporter(
             startNanos = startNanos,
             initialTested = initialTested,
@@ -90,13 +142,7 @@ object WpaCracker {
                                 }
 
                                 if (batch.size >= BATCH_SIZE) {
-                                    val match = verifyCandidates(
-                                        handshake = handshake,
-                                        ssid = ssid,
-                                        candidates = batch,
-                                        backend = effectiveBackend,
-                                        nativeFailed = nativeFailed,
-                                    )
+                                    val match = verifyBatch(batch)
                                     batch.clear()
                                     if (match != null) {
                                         found.compareAndSet(null, match)
@@ -112,13 +158,7 @@ object WpaCracker {
                             }
 
                             if (batch.isNotEmpty() && !shouldStop() && found.get() == null) {
-                                val match = verifyCandidates(
-                                    handshake = handshake,
-                                    ssid = ssid,
-                                    candidates = batch,
-                                    backend = effectiveBackend,
-                                    nativeFailed = nativeFailed,
-                                )
+                                val match = verifyBatch(batch)
                                 if (match != null) {
                                     found.compareAndSet(null, match)
                                     channel.close()

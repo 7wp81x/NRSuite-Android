@@ -10,6 +10,7 @@ data class StoredWifiAsset(
 
 data class StoredWifiAutoAuditConfig(
     val wpsPixiePreferenceEnabled: Boolean = true,
+    val pmkidEnabled: Boolean = true,
     val crackerEnabled: Boolean = true,
     val evilTwinEnabled: Boolean = false,
     val deauthAssistEnabled: Boolean = true,
@@ -32,6 +33,7 @@ class WifiToolPreferences(context: Context) {
 
     fun loadAutoAuditConfig(): StoredWifiAutoAuditConfig = StoredWifiAutoAuditConfig(
         wpsPixiePreferenceEnabled = preferences.getBoolean(KEY_AUDIT_WPS, true),
+        pmkidEnabled = preferences.getBoolean(KEY_AUDIT_PMKID, true),
         crackerEnabled = preferences.getBoolean(KEY_AUDIT_CRACKER, true),
         evilTwinEnabled = preferences.getBoolean(KEY_AUDIT_EVIL_TWIN, false),
         deauthAssistEnabled = preferences.getBoolean(KEY_AUDIT_DEAUTH_ASSIST, true),
@@ -48,6 +50,7 @@ class WifiToolPreferences(context: Context) {
     fun saveAutoAuditConfig(config: StoredWifiAutoAuditConfig) {
         preferences.edit()
             .putBoolean(KEY_AUDIT_WPS, config.wpsPixiePreferenceEnabled)
+            .putBoolean(KEY_AUDIT_PMKID, config.pmkidEnabled)
             .putBoolean(KEY_AUDIT_CRACKER, config.crackerEnabled)
             .putBoolean(KEY_AUDIT_EVIL_TWIN, config.evilTwinEnabled)
             .putBoolean(KEY_AUDIT_DEAUTH_ASSIST, config.deauthAssistEnabled)
@@ -91,6 +94,7 @@ class WifiToolPreferences(context: Context) {
     private companion object {
         const val PREFS_NAME = "nrsuite_wifi_tool_preferences"
         const val KEY_AUDIT_WPS = "audit_wps"
+        const val KEY_AUDIT_PMKID = "audit_pmkid"
         const val KEY_AUDIT_CRACKER = "audit_cracker"
         const val KEY_AUDIT_EVIL_TWIN = "audit_evil_twin"
         const val KEY_AUDIT_DEAUTH_ASSIST = "audit_deauth_assist"

@@ -1,6 +1,7 @@
 package com.swp81x.nrsuite.core.network
 
 import com.swp81x.nrsuite.core.portal.PortalVisitor
+import com.swp81x.nrsuite.core.wpa.CapturedPmkid
 
 enum class NetworkModeSelection(val wireName: String, val label: String) {
     ACCESS_POINT("ap", "Access Point"),
@@ -164,6 +165,11 @@ data class RemoteHandshakeCaptureStatus(
     val m2Seen: Boolean = false,
     val m3Seen: Boolean = false,
     val m4Seen: Boolean = false,
+    val pmkidMode: Boolean = false,
+    val pmkidReady: Boolean = false,
+    val pmkidValid: Boolean = false,
+    val pmkidAllZero: Boolean = false,
+    val pmkidHex: String = "",
     val sessionId: Long = 0L,
     val handshakeId: String = "",
     val ssid: String = "",
@@ -198,4 +204,5 @@ data class RemoteHandshakeArtifact(
     val capturedAtMs: Long,
     val valid: Boolean = true,
     val validationMessage: String = "",
+    val pmkid: CapturedPmkid? = null,
 )

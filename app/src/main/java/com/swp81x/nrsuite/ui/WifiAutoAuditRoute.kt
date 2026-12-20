@@ -87,6 +87,7 @@ internal fun WifiAutoAuditRoute(
         onCaptureTimeoutChange = viewModel::setWifiAutoAuditCaptureTimeoutSeconds,
         onWpsPixieEnabledChange = viewModel::setWifiAutoAuditWpsPixieEnabled,
         onWpsTimeoutChange = viewModel::setWifiAutoAuditWpsTimeoutSeconds,
+        onPmkidEnabledChange = viewModel::setWifiAutoAuditPmkidEnabled,
         onCrackerEnabledChange = viewModel::setWifiAutoAuditCrackerEnabled,
         onEvilTwinEnabledChange = viewModel::setWifiAutoAuditEvilTwinEnabled,
         onEvilTwinTimeoutChange = viewModel::setWifiAutoAuditEvilTwinTimeoutSeconds,

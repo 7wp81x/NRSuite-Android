@@ -1,10 +1,14 @@
 # Known Android Issues
 
-## Open: startup `VerifyError` in `NRSuiteContentKt.NRSuiteContent`
+## Resolved: startup `VerifyError` in `NRSuiteContentKt.NRSuiteContent`
 
-**Status:** Open / blocks shipping the debug APK built from commit `127b90c`
+**Status:** Resolved and verified on a physical device
 **First observed:** 2026-12-18
 **Affected area:** `app/src/main/java/com/swp81x/nrsuite/ui/NRSuiteContent.kt`
+
+> The `NRSuiteContent` refactor landed and the fresh debug APK was launch-tested
+> on a physical device without the startup `VerifyError`.
+
 
 ### Symptom
 
@@ -73,8 +77,40 @@ temporary headroom.
 5. Add a CI/build guard for oversized composables/files (Detekt `LongMethod` /
    `LargeClass` or a post-compile class/method size check).
 
+### Fix applied
+
+- `NRSuiteContent()` is now a thin navigation shell (about 475 lines and 11
+  `collectAsState()` calls).
+- Module branches were extracted into dedicated route composables that collect
+  their own state:
+  - IR routes, including `IrConfigRoute`
+  - Wi-Fi/radio module routes
+  - Remote API routes
+  - BLE/Mesh routes
+  - Tools/storage/BadUSB/DuckyScript/PIN/sensor/RFID/nRF24/CC1101 routes
+  - Home, category, module catalog, Devices, Terminal, and Logs routes
+  - Settings/Flasher route
+- Shared shell effects (USB permission receiver, keep-screen-on, terminal
+  autoconnect, module cleanup/memory logging, Wi-Fi normalization) were moved to
+  `NRSuiteShellEffects.kt`.
+- Module availability logic was moved to `RouteSupport.kt`.
+- A source-size regression guard was added in
+  `app/src/test/java/com/swp81x/nrsuite/ui/NRSuiteContentSizeGuardTest.kt`.
+- Generated `NRSuiteContent()` method pressure is down from roughly
+  `stack=270, locals=349` to `stack=42, locals=65`.
+
 ### Validation requirement for the fix
 
-- `./gradlew testDebugUnitTest assembleDebug` succeeds.
-- Fresh APK launches to the main screen without `VerifyError`.
-- Existing 332 unit tests continue to pass.
+- [x] `./gradlew testDebugUnitTest assembleDebug` succeeds.
+- [x] Existing unit tests continue to pass (332 existing + 1 new regression guard = 333/333).
+- [x] Fresh APK launches to the main screen without `VerifyError` on a physical
+  device.
+
+### Beta.2 hardware and firmware validation
+
+- [x] LED Control hardware validation.
+- [x] Remote LED control hardware validation.
+- [x] Remote IR hardware validation, including remote configuration changes.
+- [x] Firmware capability gating validated (including ESP32-S2 `remote_*` exclusion).
+- [x] Firmware native tests: 43/43 passed across 10 suites.
+- [x] Firmware matrix builds: `esp32-s3`, `esp32-c3`, `esp32-c5`, `esp32-s2`, and `esp32-devkit` all succeeded.

@@ -63,6 +63,24 @@ class Pcap22000ConverterTest {
         assertEquals(1, withoutOverride.missingSsid)
     }
 
+    @Test
+    fun `exports PMKID candidates alongside handshakes`() {
+        val pmkid = CapturedPmkid(
+            pmkidHex = "00112233445566778899aabbccddeeff",
+            bssid = "10:01:02:03:04:05",
+            station = "20:01:02:03:04:05",
+            ssid = "Target",
+        )
+        val result = buildPcap22000Export(
+            candidates = emptyList(),
+            pmkidCandidates = listOf(WpaPmkidCandidate(pmkid, "Target")),
+        )
+
+        assertEquals(1, result.lines.size)
+        assertEquals(1, result.exportedPmkids.size)
+        org.junit.Assert.assertTrue(result.lines.single().startsWith("WPA*01*"))
+    }
+
     private fun handshake(
         bssid: ByteArray,
         station: ByteArray,

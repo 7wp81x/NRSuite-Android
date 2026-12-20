@@ -80,6 +80,58 @@ class WpaCrackerTest {
         assertEquals("correct-horse", found)
     }
 
+    @Test
+    fun `finds the known password by PMKID verification`() {
+        val bssid = byteArrayOf(
+            0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte(),
+            0xDD.toByte(), 0xEE.toByte(), 0xFF.toByte(),
+        )
+        val station = byteArrayOf(0x11, 0x22, 0x33, 0x44, 0x55, 0x66)
+        val ssid = "TestNetwork"
+        val password = "correct-horse"
+        val pmk = WpaHandshakeVerifier.derivePmk(password, ssid)
+        val pmkid = CapturedPmkid(
+            pmkidHex = PmkidVerifier.computePmkid(pmk, bssid, station)
+                .joinToString("") { "%02x".format(it.toInt() and 0xFF) },
+            bssid = bssid.joinToString(":") { "%02X".format(it.toInt() and 0xFF) },
+            station = station.joinToString(":") { "%02X".format(it.toInt() and 0xFF) },
+            ssid = ssid,
+        )
+        val wordlist = "wrong-password\nanother-wrong\n$password\n".reader().buffered()
+
+        val found = runBlocking {
+            WpaCracker.crackPmkid(
+                pmkid = pmkid,
+                ssid = ssid,
+                wordlist = wordlist,
+                shouldStop = { false },
+                onProgress = {},
+            )
+        }
+
+        assertEquals(password, found)
+    }
+
+    @Test
+    fun `does not crack an all-zero PMKID`() {
+        val pmkid = CapturedPmkid(
+            pmkidHex = "0".repeat(32),
+            bssid = "AA:BB:CC:DD:EE:FF",
+            station = "11:22:33:44:55:66",
+            ssid = "TestNetwork",
+        )
+        val found = runBlocking {
+            WpaCracker.crackPmkid(
+                pmkid = pmkid,
+                ssid = "TestNetwork",
+                wordlist = "correct-horse\n".reader().buffered(),
+                shouldStop = { false },
+                onProgress = {},
+            )
+        }
+        assertEquals(null, found)
+    }
+
     private fun knownHandshake(): WpaHandshake {
         val bssid = byteArrayOf(
             0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte(),

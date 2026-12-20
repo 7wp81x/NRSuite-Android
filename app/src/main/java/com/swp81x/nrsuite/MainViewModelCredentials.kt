@@ -14,6 +14,7 @@ import com.swp81x.nrsuite.core.log.LogLevel
 import com.swp81x.nrsuite.core.wordlist.MAX_COMPRESSED_WORDLIST_BYTES
 import com.swp81x.nrsuite.core.wordlist.openWordlistReader
 import com.swp81x.nrsuite.core.pcap.PcapReader
+import com.swp81x.nrsuite.core.wpa.CapturedPmkid
 import com.swp81x.nrsuite.core.wpa.CrackerSessionSnapshot
 import com.swp81x.nrsuite.core.wpa.CrackerSessionStatus
 import com.swp81x.nrsuite.core.wpa.CrackerSourceType
@@ -119,6 +120,13 @@ private fun ByteArray.toMacString(): String =
 private fun crackerTargetId(ssid: String, bssid: String?, station: String?): String =
     listOf(ssid, bssid.orEmpty(), station.orEmpty()).joinToString("|")
 
+private fun crackerPmkidTargetId(
+    ssid: String,
+    bssid: String?,
+    station: String?,
+    pmkidHex: String,
+): String = listOf("pmkid", ssid, bssid.orEmpty(), station.orEmpty(), pmkidHex).joinToString("|")
+
 private fun buildCrackerTargetsFromPcap(
     analysis: WpaPcapAnalysis,
     sourceLabel: String,
@@ -136,7 +144,7 @@ private fun buildCrackerTargetsFromPcap(
         )
     }
     val (deduped, _) = dedupeBestWpaCandidates(candidates)
-    return deduped.mapNotNull { candidate ->
+    val eapolTargets = deduped.mapNotNull { candidate ->
         val ssid = candidate.effectiveSsid?.trim()?.takeIf { it.isNotEmpty() }
             ?: return@mapNotNull null
         val bssid = candidate.bssidHex ?: return@mapNotNull null
@@ -156,6 +164,23 @@ private fun buildCrackerTargetsFromPcap(
             selected = true,
         )
     }
+    val pmkidTargets = analysis.pmkidCandidates.mapNotNull { candidate ->
+        val pmkid = candidate.pmkid
+        if (!pmkid.isValid) return@mapNotNull null
+        val ssid = (candidate.effectiveSsid ?: fallbackSsid)
+            ?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        val withSsid = pmkid.withSsid(ssid)
+        CrackerTargetSnapshot(
+            id = crackerPmkidTargetId(ssid, withSsid.bssid, withSsid.station, withSsid.pmkidHex),
+            ssid = ssid,
+            bssid = withSsid.bssid,
+            station = withSsid.station,
+            handshake = WpaHandshake(),
+            pmkid = withSsid,
+            selected = true,
+        )
+    }
+    return eapolTargets + pmkidTargets
 }
 
 private fun buildManualTarget(
@@ -193,7 +218,7 @@ private fun buildTargetsFrom22000(
         )
     }
     val (deduped, _) = dedupeBestWpaCandidates(candidates)
-    val targets = deduped.mapNotNull { candidate ->
+    val eapolTargets = deduped.mapNotNull { candidate ->
         val ssid = candidate.effectiveSsid ?: return@mapNotNull null
         val bssid = candidate.bssidHex ?: return@mapNotNull null
         val station = candidate.stationHex ?: return@mapNotNull null
@@ -206,9 +231,37 @@ private fun buildTargetsFrom22000(
             selected = true,
         )
     }
+    val pmkidTargets = parsed.crackablePmkids.mapNotNull { record ->
+        val ssid = record.ssid?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        val bssid = record.bssid ?: return@mapNotNull null
+        val station = record.station ?: return@mapNotNull null
+        val pmkidHex = record.pmkidHex ?: return@mapNotNull null
+        val pmkid = CapturedPmkid(
+            pmkidHex = pmkidHex,
+            bssid = bssid,
+            station = station,
+            ssid = ssid,
+            source = "imported",
+        )
+        CrackerTargetSnapshot(
+            id = crackerPmkidTargetId(ssid, bssid, station, pmkidHex),
+            ssid = ssid,
+            bssid = bssid,
+            station = station,
+            handshake = WpaHandshake(),
+            pmkid = pmkid,
+            selected = true,
+        )
+    }
+    val targets = eapolTargets + pmkidTargets
     val message = buildString {
-        append("${targets.size} crackable EAPOL target(s)")
-        if (parsed.pmkidCount > 0) append(" · ${parsed.pmkidCount} PMKID unsupported")
+        append("${eapolTargets.size} crackable EAPOL target(s)")
+        if (pmkidTargets.isNotEmpty()) {
+            append(" · ${pmkidTargets.size} valid PMKID target(s)")
+        }
+        if (parsed.pmkidCount > pmkidTargets.size) {
+            append(" · ${parsed.pmkidCount - pmkidTargets.size} invalid PMKID record(s)")
+        }
         if (parsed.malformedCount > 0) append(" · ${parsed.malformedCount} rejected line(s)")
     }
     return targets to message
@@ -737,6 +790,30 @@ internal fun MainViewModel.setCrackerManualSsidImpl(value: String) {
     )
 }
 
+internal fun MainViewModel.setCrackerPmkidTargetImpl(pmkid: CapturedPmkid) {
+    if (_crackerRunning.value) return
+    val ssid = pmkid.ssid.trim().takeIf { it.isNotEmpty() } ?: return
+    val withSsid = pmkid.withSsid(ssid)
+    _crackerSourceType.value = CrackerSourceType.IMPORTED_22000
+    _crackerImported22000Uri.value = null
+    _crackerImported22000Name.value = "PMKID_${withSsid.bssid.replace(":", "")}.22000"
+    _crackerCustomPcapUri.value = null
+    _crackerCustomPcapName.value = null
+    _crackerTargets.value = listOf(
+        CrackerTargetSnapshot(
+            id = crackerPmkidTargetId(ssid, withSsid.bssid, withSsid.station, withSsid.pmkidHex),
+            ssid = ssid,
+            bssid = withSsid.bssid,
+            station = withSsid.station,
+            handshake = WpaHandshake(),
+            pmkid = withSsid,
+            selected = true,
+        ),
+    )
+    _crackerTargetsLoading.value = false
+    _crackerTargetMessage.value = "1 valid PMKID target"
+}
+
 internal fun MainViewModel.toggleCrackerTargetImpl(id: String, selected: Boolean) {
     if (_crackerRunning.value) return
     _crackerTargets.update { targets ->
@@ -926,18 +1003,19 @@ internal fun MainViewModel.startCrackerImpl() {
                             "Resuming ${initialTarget.ssid} at ${initialTarget.tested} candidates..."
                         skipWordlistCandidates(stream.reader, initialTarget.tested)
                     }
-                    val found = WpaCracker.crack(
-                        handshake = initialTarget.handshake,
-                        ssid = initialTarget.ssid,
-                        wordlist = stream.reader,
-                        initialTested = initialTarget.tested,
-                        shouldStop = {
-                            crackerStopRequested || job?.isActive != true
-                        },
-                        shouldPause = { crackerPauseRequested },
-                        backend = _crackerBackend.value,
-                        workerCount = _crackerWorkers.value,
-                        onProgress = { progress ->
+                    val pmkidTarget = initialTarget.pmkid
+                    val found = if (pmkidTarget != null) {
+                        WpaCracker.crackPmkid(
+                            pmkid = pmkidTarget,
+                            ssid = initialTarget.ssid,
+                            wordlist = stream.reader,
+                            initialTested = initialTarget.tested,
+                            shouldStop = {
+                                crackerStopRequested || job?.isActive != true
+                            },
+                            shouldPause = { crackerPauseRequested },
+                            workerCount = _crackerWorkers.value,
+                            onProgress = { progress ->
                             val fraction = if (stream.totalBytes > 0) {
                                 (stream.countingInput.bytesRead.get().toDouble() /
                                     stream.totalBytes.toDouble()).coerceIn(0.0, 1.0)
@@ -976,7 +1054,60 @@ internal fun MainViewModel.startCrackerImpl() {
                                 persistCrackerSessionImpl(CrackerSessionStatus.PAUSED)
                             }
                         },
-                    )
+                        )
+                    } else {
+                        WpaCracker.crack(
+                            handshake = initialTarget.handshake,
+                            ssid = initialTarget.ssid,
+                            wordlist = stream.reader,
+                            initialTested = initialTarget.tested,
+                            shouldStop = {
+                                crackerStopRequested || job?.isActive != true
+                            },
+                            shouldPause = { crackerPauseRequested },
+                            backend = _crackerBackend.value,
+                            workerCount = _crackerWorkers.value,
+                            onProgress = { progress ->
+                                val fraction = if (stream.totalBytes > 0) {
+                                    (stream.countingInput.bytesRead.get().toDouble() /
+                                        stream.totalBytes.toDouble()).coerceIn(0.0, 1.0)
+                                } else {
+                                    null
+                                }
+                                _crackerProgressKnown.value = fraction != null
+                                if (fraction != null) {
+                                    _crackerProgressFraction.value =
+                                        ((index + fraction) / selected.size).toFloat()
+                                }
+                                _crackerTested.value = progress.tested
+                                _crackerSpeed.value = progress.candidatesPerSecond
+                                _crackerRecentSpeed.value = progress.recentCandidatesPerSecond
+                                _crackerEtaSeconds.value = estimateCrackerEtaSeconds(
+                                    tested = progress.tested,
+                                    targetFraction = fraction ?: 0.0,
+                                    currentTargetIndex = index,
+                                    targetCount = selected.size,
+                                    candidatesPerSecond = progress.recentCandidatesPerSecond
+                                        .takeIf { it > 0.0 } ?: progress.candidatesPerSecond,
+                                )
+                                updateCrackerTarget(initialTarget.id) {
+                                    it.copy(
+                                        tested = progress.tested,
+                                        status = CrackerTargetStatus.RUNNING,
+                                    )
+                                }
+                                val now = System.currentTimeMillis()
+                                if (now - lastNotificationAt >= 1_000L) {
+                                    lastNotificationAt = now
+                                    updateForegroundService()
+                                }
+                                if (now - lastCheckpointAt >= 5_000L) {
+                                    lastCheckpointAt = now
+                                    persistCrackerSessionImpl(CrackerSessionStatus.PAUSED)
+                                }
+                            },
+                        )
+                    }
 
                     if (job?.isActive != true || crackerStopRequested) {
                         updateCrackerTarget(initialTarget.id) {
@@ -1179,7 +1310,7 @@ private fun MainViewModel.saveCrackerCredentialResult(
         saveCrackedExternalSourceSessionImpl(
             displayName = sourceName,
             ssid = target.ssid,
-            bssid = target.handshake.bssid,
+            bssid = target.pmkid?.bssidBytes() ?: target.handshake.bssid,
             password = password,
         )
     }

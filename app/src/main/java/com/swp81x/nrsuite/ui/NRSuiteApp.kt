@@ -199,6 +199,7 @@ internal val WIFI_RECON_MODULE_IDS = listOf(
     "wifi",
     "channel_analyzer",
     "sniff",
+    "pmkid_capture",
     "handshake_capture_usb",
     "probe_monitor",
     "hidden_ap",
@@ -219,7 +220,7 @@ internal val WIFI_ALL_MODULE_IDS =
     WIFI_RECON_MODULE_IDS + WIFI_ATTACK_MODULE_IDS + WIFI_DEFEND_MODULE_IDS
 
 internal val WIFI_REMOTE_TAB_MODULE_IDS = listOf("remote_mode_config")
-internal val REMOTE_RECON_MODULE_IDS = listOf("remote_handshake_capture")
+internal val REMOTE_RECON_MODULE_IDS = listOf("remote_handshake_capture", "remote_pmkid_capture")
 internal val REMOTE_ATTACK_MODULE_IDS = listOf("remote_evil_twin", "remote_portal")
 internal val REMOTE_DEFEND_MODULE_IDS = listOf<String>()
 
@@ -232,7 +233,7 @@ internal fun moduleAccentCategory(moduleId: String?, fallback: String?): String?
 
 /** Radio-dependent modules that cannot run while the management AP/STA owns the radio. */
 internal val RADIO_CONFLICT_MODULE_IDS = setOf(
-    "wifi", "sniff", "handshake_capture_usb", "hidden_ap", "probe_monitor", "channel_analyzer",
+    "wifi", "sniff", "pmkid_capture", "handshake_capture_usb", "hidden_ap", "probe_monitor", "channel_analyzer",
     "beacon", "deauth", "portal", "evil_twin", "nrugochi", "wifi_auto_audit",
     "deauth_detector", "rogue_ap", "client_presence",
     "wps_lock_detector", "wps_attempt_detector", "wps_pixie_live",
@@ -298,6 +299,16 @@ internal val modules = listOf(
     ),
 
     ModuleCardSpec(
+        id = "remote_pmkid_capture",
+        title = "PMKID Capture",
+        description = "Capture a target AP's M1 PMKID over the Remote API.",
+        icon = Icons.Default.Key,
+        category = "WiFi",
+        radio = "2.4GHz",
+        available = true,
+    ),
+
+    ModuleCardSpec(
         id = "remote_evil_twin",
         title = "Evil Twin",
         description = "Run Evil Twin and capture handshakes over the authenticated Remote API.",
@@ -334,6 +345,16 @@ internal val modules = listOf(
         icon = Icons.Default.FilterCenterFocus,
         category = "WiFi Recon",
         radio = "2.4 / 5 GHz",
+        available = true,
+    ),
+
+    ModuleCardSpec(
+        id = "pmkid_capture",
+        title = "PMKID Capture",
+        description = "Capture a target AP's M1 PMKID and export WPA*01 .22000.",
+        icon = Icons.Default.Key,
+        category = "WiFi Recon",
+        radio = "2.4GHz",
         available = true,
     ),
 

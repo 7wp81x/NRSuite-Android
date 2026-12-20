@@ -243,6 +243,7 @@ enum class UsbCaptureMode {
     NONE,
     PACKET,
     HANDSHAKE,
+    PMKID,
 }
 
 internal const val PREF_EVIL_TWIN_SAVE_PCAP = "evil_twin_save_pcap"
@@ -905,6 +906,10 @@ class MainViewModel(internal val app: Application) {
     internal val _sniffHandshake = MutableStateFlow(EapolHandshake())
     val sniffHandshake: StateFlow<EapolHandshake> = _sniffHandshake.asStateFlow()
     internal val _sniffWpaHandshake = MutableStateFlow<WpaHandshake?>(null)
+    internal val _pmkidCaptureState = MutableStateFlow(PmkidCaptureUiState())
+    val pmkidCaptureState: StateFlow<PmkidCaptureUiState> = _pmkidCaptureState.asStateFlow()
+    internal val _autoPmkidState = MutableStateFlow(AutoPmkidUiState())
+    val autoPmkidState: StateFlow<AutoPmkidUiState> = _autoPmkidState.asStateFlow()
 
     /** Auto Audit uses the handshake captured by its own handshake stage for
      * Evil Twin password validation instead of relying on the portal's
@@ -1684,6 +1689,16 @@ class MainViewModel(internal val app: Application) {
     internal var pcapWriter: PcapWriter? = null
     internal var pcapJob: Job? = null
     internal var sniffDeauthJob: Job? = null
+    internal var pmkidCaptureTimeoutJob: Job? = null
+    internal var pmkidAssocTriggerJob: Job? = null
+    internal var pmkidPendingResult: com.swp81x.nrsuite.core.wpa.CapturedPmkid? = null
+    internal var pmkidPendingFrames: List<ByteArray> = emptyList()
+    internal var pmkidCombineArtifacts = false
+    internal val pmkidAutoCollectedFrames = mutableListOf<ByteArray>()
+    internal val pmkidAutoCollectedPmkids =
+        mutableListOf<com.swp81x.nrsuite.core.wpa.CapturedPmkid>()
+    internal var autoPmkidJob: Job? = null
+    internal var autoPmkidStopRequested = false
 
     private fun initSafely(name: String, block: () -> Unit) {
         runCatching(block).onFailure { error ->
@@ -1741,6 +1756,10 @@ class MainViewModel(internal val app: Application) {
                 if (moduleId == "deauth_detector" && !_deauthDetectorRunning.value) {
                     _deauthDetectorSelectedTarget.value = null
                 }
+            }
+
+            "pmkid_capture" -> {
+                _networks.value = emptyList()
             }
 
             "channel_analyzer" -> {
@@ -2319,6 +2338,7 @@ class MainViewModel(internal val app: Application) {
 
     fun scanWifi() = this.scanWifiImpl()
     fun scanWifiForTargets() = this.scanWifiForTargetsImpl()
+    fun clearPmkidScanResults() = this.clearPmkidScanResultsImpl()
 
     fun loadWifiAutoAuditSessions() = this.loadWifiAutoAuditSessionsImpl()
 
@@ -2346,6 +2366,8 @@ class MainViewModel(internal val app: Application) {
 
     fun setWifiAutoAuditCrackerEnabled(enabled: Boolean) =
         this.setWifiAutoAuditCrackerEnabledImpl(enabled)
+    fun setWifiAutoAuditPmkidEnabled(enabled: Boolean) =
+        this.setWifiAutoAuditPmkidEnabledImpl(enabled)
 
     fun setWifiAutoAuditEvilTwinEnabled(enabled: Boolean) =
         this.setWifiAutoAuditEvilTwinEnabledImpl(enabled)
@@ -2626,6 +2648,20 @@ class MainViewModel(internal val app: Application) {
         pcapJob = null
         sniffDeauthJob?.cancel()
         sniffDeauthJob = null
+        pmkidCaptureTimeoutJob?.cancel()
+        pmkidCaptureTimeoutJob = null
+        pmkidAssocTriggerJob?.cancel()
+        pmkidAssocTriggerJob = null
+        pmkidPendingResult = null
+        pmkidPendingFrames = emptyList()
+        autoPmkidJob?.cancel()
+        autoPmkidJob = null
+        autoPmkidStopRequested = false
+        pmkidCombineArtifacts = false
+        autoPmkidCombinedClearImpl()
+        _pmkidCaptureState.update {
+            it.copy(running = false, stopping = false, status = "PMKID capture stopped.")
+        }
         bleStatusJob?.cancel()
         bleStatusJob = null
         wpsLockScanJob?.cancel()
@@ -3190,6 +3226,18 @@ class MainViewModel(internal val app: Application) {
 
 
     fun startSniff(request: SniffRequest) = this.startSniffImpl(request)
+    fun startPmkidCapture(request: PmkidCaptureRequest) = this.startPmkidCaptureImpl(request)
+    fun stopPmkidCapture() = this.stopPmkidCaptureImpl()
+    fun setAutoPmkidEnabled(enabled: Boolean) = this.setAutoPmkidEnabledImpl(enabled)
+    fun startAutoPmkid() = this.startAutoPmkidImpl()
+    fun stopAutoPmkid() = this.stopAutoPmkidImpl()
+    fun clearPmkidCapture() {
+        if (!_sniffing.value) {
+            pmkidPendingResult = null
+            pmkidPendingFrames = emptyList()
+            _pmkidCaptureState.value = PmkidCaptureUiState()
+        }
+    }
 
     fun stopSniff() = this.stopSniffImpl()
 

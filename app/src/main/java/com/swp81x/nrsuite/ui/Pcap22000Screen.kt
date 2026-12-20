@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.Pcap22000UiState
 import com.swp81x.nrsuite.core.wpa.Pcap22000Candidate
+import com.swp81x.nrsuite.core.wpa.WpaPmkidCandidate
 import com.swp81x.nrsuite.ui.components.SavedItemDropdown
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
@@ -291,6 +292,17 @@ internal fun Pcap22000Screen(
                         CandidateRow(candidate)
                     }
                 }
+                if (state.exportPreview?.exportedPmkids?.isNotEmpty() == true) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "PMKID records",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = NrOnSurfaceVariant,
+                    )
+                    state.exportPreview.exportedPmkids.forEach { candidate ->
+                        PmkidCandidateRow(candidate)
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = onExport,
@@ -306,6 +318,27 @@ internal fun Pcap22000Screen(
 
         Spacer(Modifier.height(20.dp))
     }
+}
+
+@Composable
+private fun PmkidCandidateRow(candidate: WpaPmkidCandidate) {
+    val ssid = candidate.effectiveSsid ?: "(missing SSID)"
+    Text(
+        text = "${ssid} · ${if (candidate.pmkid.isAllZero) "all-zero PMKID" else "PMKID"}",
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = NrOnSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+    Text(
+        text = "${candidate.pmkid.bssid} → ${candidate.pmkid.station} · " +
+            candidate.pmkid.pmkidHex.take(16) + "…",
+        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+        color = NrOnSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable

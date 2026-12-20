@@ -76,6 +76,7 @@ class CrackerSessionStore(
                     put("tested", target.tested)
                     put("result", target.result ?: JSONObject.NULL)
                     put("handshake", target.handshake.toJson())
+                    put("pmkid", target.pmkid?.toJson() ?: JSONObject.NULL)
                 })
             }
         })
@@ -110,11 +111,32 @@ class CrackerSessionStore(
         bssid = if (isNull("bssid")) null else optString("bssid"),
         station = if (isNull("station")) null else optString("station"),
         handshake = optJSONObject("handshake")?.toHandshake()
-            ?: error("Missing handshake"),
+            ?: WpaHandshake(),
+        pmkid = if (isNull("pmkid")) null else optJSONObject("pmkid")?.toPmkid(),
         selected = optBoolean("selected", true),
         status = CrackerTargetStatus.valueOf(optString("status")),
         tested = optLong("tested", 0L),
         result = if (isNull("result")) null else optString("result"),
+    )
+
+    private fun CapturedPmkid.toJson(): JSONObject = JSONObject().apply {
+        put("pmkidHex", pmkidHex)
+        put("bssid", bssid)
+        put("station", station)
+        put("ssid", ssid)
+        put("keyDescriptorVersion", keyDescriptorVersion)
+        put("capturedAtMs", capturedAtMs)
+        put("source", source)
+    }
+
+    private fun JSONObject.toPmkid(): CapturedPmkid = CapturedPmkid(
+        pmkidHex = optString("pmkidHex"),
+        bssid = optString("bssid"),
+        station = optString("station"),
+        ssid = optString("ssid"),
+        keyDescriptorVersion = optInt("keyDescriptorVersion", 2),
+        capturedAtMs = optLong("capturedAtMs", 0L),
+        source = optString("source", "saved"),
     )
 
     private fun WpaHandshake.toJson(): JSONObject = JSONObject().apply {

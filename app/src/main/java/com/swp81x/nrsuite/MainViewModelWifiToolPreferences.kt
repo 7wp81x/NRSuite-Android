@@ -14,6 +14,7 @@ internal fun MainViewModel.restoreWifiToolDefaultsImpl() {
         state.copy(
             wpsPixiePreferenceEnabled = config.wpsPixiePreferenceEnabled,
             wpsPixieEnabled = config.wpsPixiePreferenceEnabled && state.target?.wps == true,
+            pmkidEnabled = config.pmkidEnabled,
             crackerEnabled = config.crackerEnabled,
             evilTwinEnabled = config.evilTwinEnabled,
             deauthAssistEnabled = config.deauthAssistEnabled,
@@ -40,6 +41,7 @@ internal fun MainViewModel.saveWifiAutoAuditConfigImpl() {
     wifiToolPreferences.saveAutoAuditConfig(
         StoredWifiAutoAuditConfig(
             wpsPixiePreferenceEnabled = state.wpsPixiePreferenceEnabled,
+            pmkidEnabled = state.pmkidEnabled,
             crackerEnabled = state.crackerEnabled,
             evilTwinEnabled = state.evilTwinEnabled,
             deauthAssistEnabled = state.deauthAssistEnabled,

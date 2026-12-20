@@ -181,6 +181,10 @@ internal fun MainViewModel.scanWifiForTargetsImpl() {
     scanWifiInternalImpl(WifiBand.AUTO, WifiScanDestination.TARGETS)
 }
 
+internal fun MainViewModel.clearPmkidScanResultsImpl() {
+    _networks.value = emptyList()
+}
+
 internal fun MainViewModel.scanChannelAnalyzerImpl() {
     scanWifiInternalImpl(WifiBand.AUTO, WifiScanDestination.CHANNEL_ANALYZER)
 }
@@ -1110,7 +1114,7 @@ internal fun MainViewModel.startSniffImpl(
     }
 }
 
-private fun MainViewModel.startSniffDeauthRetry(
+internal fun MainViewModel.startSniffDeauthRetry(
     activeSession: NrSession,
     request: SniffRequest,
     channel: Int,
@@ -1177,6 +1181,10 @@ private fun MainViewModel.startSniffDeauthRetry(
 }
 
 internal fun MainViewModel.stopSniffImpl() {
+    if (_usbCaptureMode.value == UsbCaptureMode.PMKID) {
+        stopPmkidCaptureImpl()
+        return
+    }
     if (!_sniffing.value) return
     _sniffing.value = false
     updateForegroundService()
