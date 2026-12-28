@@ -35,9 +35,15 @@ class AutoHandshakeSessionStore(
         return File(capturesDir, "HS_${bssidKey(bssid)}.pcap.part")
     }
 
+    fun pmkidCaptureFile(bssid: String): File {
+        ensureDirs()
+        return File(capturesDir, "PMKID_${bssidKey(bssid)}.pcap")
+    }
+
     fun deleteCaptureFile(bssid: String) {
         runCatching { captureFile(bssid).delete() }
         runCatching { partialCaptureFile(bssid).delete() }
+        runCatching { pmkidCaptureFile(bssid).delete() }
     }
 
     @Synchronized
@@ -125,6 +131,8 @@ class AutoHandshakeSessionStore(
     private fun AutoHandshakeConfig.toJson(): JSONObject = JSONObject().apply {
         put("allChannels", allChannels)
         put("scanTimeoutMs", scanTimeoutMs)
+        put("pmkidFirst", pmkidFirst)
+        put("pmkidWaitMs", pmkidWaitMs)
         put("deauthAssist", deauthAssist)
         put("skipCapturedMacs", skipCapturedMacs)
         put("maxApAttemptsPerCycle", maxApAttemptsPerCycle)
@@ -144,6 +152,9 @@ class AutoHandshakeSessionStore(
         put("deauthClient", deauthClient ?: JSONObject.NULL)
         put("score", score)
         put("status", status.name)
+        put("captureKind", captureKind?.name ?: JSONObject.NULL)
+        put("pmkidStatus", pmkidStatus.name)
+        put("pmkidHex", pmkidHex ?: JSONObject.NULL)
         put("inRange", inRange)
         put("lastSeenAtMs", lastSeenAtMs)
         put("attempts", JSONArray().apply {
@@ -178,6 +189,9 @@ class AutoHandshakeSessionStore(
         put("valid", valid)
         put("interrupted", interrupted)
         put("error", error ?: JSONObject.NULL)
+        put("captureKind", captureKind?.name ?: JSONObject.NULL)
+        put("pmkidStatus", pmkidStatus.name)
+        put("pmkidHex", pmkidHex ?: JSONObject.NULL)
     }
 
     private fun JSONObject.toSession(): AutoHandshakeSession {
@@ -205,6 +219,8 @@ class AutoHandshakeSessionStore(
     private fun JSONObject.toConfig(): AutoHandshakeConfig = AutoHandshakeConfig(
         allChannels = optBoolean("allChannels", true),
         scanTimeoutMs = optLong("scanTimeoutMs", 15_000L).coerceIn(5_000L, 60_000L),
+        pmkidFirst = optBoolean("pmkidFirst", true),
+        pmkidWaitMs = optLong("pmkidWaitMs", 8_000L).coerceIn(1_000L, 30_000L),
         deauthAssist = optBoolean("deauthAssist", true),
         skipCapturedMacs = optBoolean("skipCapturedMacs", true),
         maxApAttemptsPerCycle = optInt("maxApAttemptsPerCycle", 4).coerceIn(1, 20),
@@ -239,6 +255,14 @@ class AutoHandshakeSessionStore(
             deauthClient = optString("deauthClient").takeIf { it.isNotBlank() && it != "null" },
             score = optDouble("score", 0.0),
             status = enumValueOrDefault(optString("status"), AutoHandshakeTargetStatus.PENDING),
+            captureKind = optString("captureKind")
+                .takeIf { it.isNotBlank() && it != "null" }
+                ?.let { runCatching { AutoHandshakeCaptureKind.valueOf(it) }.getOrNull() },
+            pmkidStatus = enumValueOrDefault(
+                optString("pmkidStatus"),
+                AutoHandshakePmkidStatus.NOT_ATTEMPTED,
+            ),
+            pmkidHex = optString("pmkidHex").takeIf { it.isNotBlank() && it != "null" },
             attempts = attempts,
             inRange = optBoolean("inRange", true),
             lastSeenAtMs = optLong("lastSeenAtMs", 0L),
@@ -272,6 +296,14 @@ class AutoHandshakeSessionStore(
         valid = optBoolean("valid", false),
         interrupted = optBoolean("interrupted", false),
         error = optString("error").takeIf { it.isNotBlank() && it != "null" },
+        captureKind = optString("captureKind")
+            .takeIf { it.isNotBlank() && it != "null" }
+            ?.let { runCatching { AutoHandshakeCaptureKind.valueOf(it) }.getOrNull() },
+        pmkidStatus = enumValueOrDefault(
+            optString("pmkidStatus"),
+            AutoHandshakePmkidStatus.NOT_ATTEMPTED,
+        ),
+        pmkidHex = optString("pmkidHex").takeIf { it.isNotBlank() && it != "null" },
     )
 
     private inline fun <reified T : Enum<T>> enumValueOrDefault(value: String, default: T): T =

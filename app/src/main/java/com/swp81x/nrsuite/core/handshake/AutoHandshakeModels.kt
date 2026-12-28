@@ -7,6 +7,8 @@ enum class AutoHandshakePhase {
     IDLE,
     RECON,
     INTERACT,
+    PMKID_ASSIST,
+    PMKID_FOUND,
     SCANNING,
     SURVEYING,
     RANKING,
@@ -22,6 +24,18 @@ enum class AutoHandshakePhase {
     INTERRUPTED,
 }
 
+enum class AutoHandshakeCaptureKind {
+    HANDSHAKE,
+    PMKID,
+}
+
+enum class AutoHandshakePmkidStatus {
+    NOT_ATTEMPTED,
+    VULNERABLE,
+    NOT_VULNERABLE,
+    NO_RESPONSE,
+}
+
 enum class AutoHandshakeTargetStatus {
     PENDING,
     ACTIVE,
@@ -35,6 +49,8 @@ enum class AutoHandshakeTargetStatus {
 data class AutoHandshakeConfig(
     val allChannels: Boolean = true,
     val scanTimeoutMs: Long = 15_000L,
+    val pmkidFirst: Boolean = true,
+    val pmkidWaitMs: Long = 8_000L,
     val deauthAssist: Boolean = true,
     val skipCapturedMacs: Boolean = true,
     val maxApAttemptsPerCycle: Int = 4,
@@ -61,6 +77,9 @@ data class AutoHandshakeAttempt(
     val valid: Boolean = false,
     val interrupted: Boolean = false,
     val error: String? = null,
+    val captureKind: AutoHandshakeCaptureKind? = null,
+    val pmkidStatus: AutoHandshakePmkidStatus = AutoHandshakePmkidStatus.NOT_ATTEMPTED,
+    val pmkidHex: String? = null,
 )
 
 data class AutoHandshakeTarget(
@@ -69,6 +88,9 @@ data class AutoHandshakeTarget(
     val deauthClient: String? = null,
     val score: Double = 0.0,
     val status: AutoHandshakeTargetStatus = AutoHandshakeTargetStatus.PENDING,
+    val captureKind: AutoHandshakeCaptureKind? = null,
+    val pmkidStatus: AutoHandshakePmkidStatus = AutoHandshakePmkidStatus.NOT_ATTEMPTED,
+    val pmkidHex: String? = null,
     val attempts: List<AutoHandshakeAttempt> = emptyList(),
     val inRange: Boolean = true,
     val lastSeenAtMs: Long = 0L,

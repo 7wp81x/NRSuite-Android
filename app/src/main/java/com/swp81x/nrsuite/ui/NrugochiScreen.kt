@@ -67,13 +67,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import com.swp81x.nrsuite.core.handshake.AutoHandshakeCaptureKind
 import com.swp81x.nrsuite.core.handshake.AutoHandshakeConfig
 import com.swp81x.nrsuite.core.handshake.CapturedHandshakeEntry
+import com.swp81x.nrsuite.core.handshake.CapturedMaterialKind
 import com.swp81x.nrsuite.core.handshake.HandshakeCrackStatus
 import com.swp81x.nrsuite.core.handshake.PwnModeQueueUiState
 import com.swp81x.nrsuite.core.handshake.PwnModeState
 import com.swp81x.nrsuite.core.handshake.AutoHandshakeFeedEntry
 import com.swp81x.nrsuite.core.handshake.AutoHandshakePhase
+import com.swp81x.nrsuite.core.handshake.AutoHandshakePmkidStatus
 import com.swp81x.nrsuite.core.handshake.AutoHandshakeSession
 import com.swp81x.nrsuite.core.handshake.AutoHandshakeTarget
 import com.swp81x.nrsuite.core.handshake.AutoHandshakeTargetStatus
@@ -138,6 +141,8 @@ fun NrugochiScreen(
     var configExpanded by remember { mutableStateOf(true) }
 
     var allChannels by remember { mutableStateOf(true) }
+    var pmkidFirst by remember { mutableStateOf(true) }
+    var pmkidDelaySec by remember { mutableStateOf(8) }
     var deauthAssist by remember { mutableStateOf(true) }
     var skipCapturedMacs by remember { mutableStateOf(true) }
     var advancedExpanded by remember { mutableStateOf(false) }
@@ -158,6 +163,8 @@ fun NrugochiScreen(
 
     fun buildConfig(): AutoHandshakeConfig = AutoHandshakeConfig(
         allChannels = allChannels,
+        pmkidFirst = pmkidFirst,
+        pmkidWaitMs = pmkidDelaySec.coerceIn(1, 30) * 1_000L,
         deauthAssist = deauthAssist,
         skipCapturedMacs = skipCapturedMacs,
         maxApAttemptsPerCycle = maxApAttempts.coerceIn(1, 20),
@@ -236,6 +243,8 @@ fun NrugochiScreen(
                         state = state,
                         configExpanded = configExpanded,
                         allChannels = allChannels,
+                        pmkidFirst = pmkidFirst,
+                        pmkidDelaySec = pmkidDelaySec,
                         deauthAssist = deauthAssist,
                         skipCapturedMacs = skipCapturedMacs,
                         advancedExpanded = advancedExpanded,
@@ -247,6 +256,8 @@ fun NrugochiScreen(
                         rescanDelayMs = rescanDelayMs,
                         onToggleConfig = { configExpanded = !configExpanded },
                         onAllChannelsChange = { allChannels = it },
+                        onPmkidFirstChange = { pmkidFirst = it },
+                        onPmkidDelaySecChange = { pmkidDelaySec = it.coerceIn(1, 30) },
                         onDeauthAssistChange = { deauthAssist = it },
                         onSkipCapturedMacsChange = { skipCapturedMacs = it },
                         onToggleAdvanced = { advancedExpanded = !advancedExpanded },
@@ -461,6 +472,8 @@ private fun NrugochiConfigCard(
     state: AutoHandshakeUiState,
     configExpanded: Boolean,
     allChannels: Boolean,
+    pmkidFirst: Boolean,
+    pmkidDelaySec: Int,
     deauthAssist: Boolean,
     skipCapturedMacs: Boolean,
     advancedExpanded: Boolean,
@@ -472,6 +485,8 @@ private fun NrugochiConfigCard(
     rescanDelayMs: Int,
     onToggleConfig: () -> Unit,
     onAllChannelsChange: (Boolean) -> Unit,
+    onPmkidFirstChange: (Boolean) -> Unit,
+    onPmkidDelaySecChange: (Int) -> Unit,
     onDeauthAssistChange: (Boolean) -> Unit,
     onSkipCapturedMacsChange: (Boolean) -> Unit,
     onToggleAdvanced: () -> Unit,
@@ -509,10 +524,11 @@ private fun NrugochiConfigCard(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = if (deauthAssist) {
-                            "Channel hunting + deauth packets"
-                        } else {
-                            "Channel hunting + passive capture"
+                        text = when {
+                            pmkidFirst && deauthAssist -> "PMKID-first + handshake fallback + deauth"
+                            pmkidFirst -> "PMKID-first + passive handshake fallback"
+                            deauthAssist -> "Channel hunting + deauth packets"
+                            else -> "Channel hunting + passive capture"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = NrOnSurfaceVariant,
@@ -544,6 +560,25 @@ private fun NrugochiConfigCard(
                         checked = allChannels,
                         enabled = fieldsEnabled,
                         onCheckedChange = onAllChannelsChange,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("PMKID first", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Try PMKID, then fall back to handshake capture.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NrOnSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = pmkidFirst,
+                        enabled = fieldsEnabled,
+                        onCheckedChange = onPmkidFirstChange,
                     )
                 }
                 Spacer(Modifier.height(6.dp))
@@ -584,6 +619,13 @@ private fun NrugochiConfigCard(
                     Text(if (advancedExpanded) "Hide advanced" else "Advanced options")
                 }
                 NrAnimatedVisibility(visible = advancedExpanded) {
+                    NumberField(
+                        label = "PMKID channel delay (s)",
+                        value = pmkidDelaySec,
+                        enabled = fieldsEnabled && pmkidFirst,
+                        onValueChange = onPmkidDelaySecChange,
+                    )
+                    Spacer(Modifier.height(6.dp))
                     NumberField(
                         label = "Max AP attempts per cycle",
                         value = maxApAttempts,
@@ -891,19 +933,19 @@ private fun NrugochiCapturedTab(
     ) {
         Column(Modifier.padding(14.dp)) {
             Text(
-                text = "Captured handshakes",
+                text = "Captured material",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = "${captures.size} saved file(s)",
+                text = "${captures.size} saved file(s) · handshakes + PMKIDs",
                 style = MaterialTheme.typography.bodySmall,
                 color = NrOnSurfaceVariant,
             )
             Spacer(Modifier.height(8.dp))
             if (captures.isEmpty()) {
                 Text(
-                    text = "No captured handshakes yet.",
+                    text = "No captured material yet.",
                     style = MaterialTheme.typography.bodySmall,
                     color = NrOnSurfaceVariant,
                 )
@@ -923,11 +965,18 @@ private fun NrugochiCapturedTab(
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                     Text(
-                                        text = capture.bssid,
+                                        text = "${capture.bssid}  ·  " + when (capture.captureKind) {
+                                            CapturedMaterialKind.PMKID -> "PMKID"
+                                            CapturedMaterialKind.HANDSHAKE -> "HANDSHAKE"
+                                        },
                                         style = MaterialTheme.typography.bodySmall.copy(
                                             fontFamily = FontFamily.Monospace,
                                         ),
-                                        color = NrOnSurfaceVariant,
+                                        color = if (capture.captureKind == CapturedMaterialKind.PMKID) {
+                                            StatusAmber
+                                        } else {
+                                            NrOnSurfaceVariant
+                                        },
                                     )
                                 }
                                 OutlinedButton(
@@ -1101,6 +1150,12 @@ private fun NrugochiTargetsCard(
 
 @Composable
 private fun NrugochiTargetRow(target: AutoHandshakeTarget) {
+    val statusLabel = when {
+        target.status == AutoHandshakeTargetStatus.CAPTURED &&
+            target.captureKind == AutoHandshakeCaptureKind.PMKID -> "CAPTURED PMKID"
+        target.status == AutoHandshakeTargetStatus.CAPTURED -> "CAPTURED HANDSHAKE"
+        else -> target.status.name
+    }
     val statusColor = when (target.status) {
         AutoHandshakeTargetStatus.CAPTURED -> StatusGreen
         AutoHandshakeTargetStatus.ACTIVE -> StatusAmber
@@ -1132,7 +1187,7 @@ private fun NrugochiTargetRow(target: AutoHandshakeTarget) {
                         color = NrOnSurfaceVariant,
                     )
                 }
-                NetworkStatusBadge(text = target.status.name, color = statusColor)
+                NetworkStatusBadge(text = statusLabel, color = statusColor)
             }
             Spacer(Modifier.height(4.dp))
             Text(
@@ -1141,11 +1196,26 @@ private fun NrugochiTargetRow(target: AutoHandshakeTarget) {
                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                 color = signalTint,
             )
+            if (target.pmkidStatus != AutoHandshakePmkidStatus.NOT_ATTEMPTED) {
+                Text(
+                    text = "pmkid: ${target.pmkidStatus.name.lowercase().replace('_', ' ')}",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = when (target.pmkidStatus) {
+                        AutoHandshakePmkidStatus.VULNERABLE -> StatusGreen
+                        AutoHandshakePmkidStatus.NOT_VULNERABLE -> StatusAmber
+                        AutoHandshakePmkidStatus.NO_RESPONSE -> NrOnSurfaceVariant
+                        AutoHandshakePmkidStatus.NOT_ATTEMPTED -> NrOnSurfaceVariant
+                    },
+                )
+            }
             if (target.attempts.isNotEmpty()) {
                 val last = target.attempts.last()
                 Text(
-                    text = "last: ${if (last.valid) "captured" else "no handshake"}  " +
-                        "pkts=${last.packetCount}  deauth=${last.deauthBursts}",
+                    text = "last: ${when {
+                        last.valid && last.captureKind == AutoHandshakeCaptureKind.PMKID -> "PMKID captured"
+                        last.valid -> "handshake captured"
+                        else -> "no capture"
+                    }}  pkts=${last.packetCount}  deauth=${last.deauthBursts}",
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     color = securityTint,
                 )
@@ -1342,7 +1412,9 @@ private fun nrugochiSubtitle(connected: Boolean, state: AutoHandshakeUiState): S
     }
     return when (state.phase) {
         AutoHandshakePhase.RECON -> "Scanning channels..."
-        AutoHandshakePhase.INTERACT -> "Channel ${state.currentChannel ?: "--"} · hunting handshakes"
+        AutoHandshakePhase.INTERACT -> "Channel ${state.currentChannel ?: "--"} · hunting captures"
+        AutoHandshakePhase.PMKID_ASSIST -> "Channel ${state.currentChannel ?: "--"} · checking PMKIDs"
+        AutoHandshakePhase.PMKID_FOUND -> "PMKID captured."
         AutoHandshakePhase.SCANNING -> "Scanning..."
         AutoHandshakePhase.SURVEYING -> "Surveying..."
         AutoHandshakePhase.RANKING -> "Ranking..."

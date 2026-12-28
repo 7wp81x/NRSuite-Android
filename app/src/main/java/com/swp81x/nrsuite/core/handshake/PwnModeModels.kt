@@ -11,6 +11,11 @@ enum class CrackSource {
     WPA_CRACKER,
 }
 
+enum class CapturedMaterialKind {
+    HANDSHAKE,
+    PMKID,
+}
+
 data class PwnModeState(
     val enabled: Boolean = false,
     val passwords: List<String> = emptyList(),
@@ -23,7 +28,8 @@ data class PwnModeState(
 )
 
 data class PwnVerificationRequest(
-    val handshake: com.swp81x.nrsuite.core.wpa.WpaHandshake,
+    val handshake: com.swp81x.nrsuite.core.wpa.WpaHandshake? = null,
+    val pmkid: com.swp81x.nrsuite.core.wpa.CapturedPmkid? = null,
     val ssid: String,
     val entry: CapturedHandshakeEntry,
 )
@@ -49,6 +55,10 @@ data class CapturedHandshakeEntry(
     /** SAF document URI when the capture lives outside app-private storage. */
     val pcapUri: String? = null,
     val pcapDisplayName: String = "",
+    val captureKind: CapturedMaterialKind = CapturedMaterialKind.HANDSHAKE,
+    val station: String? = null,
+    val pmkidHex: String? = null,
+    val wpa22000Line: String? = null,
 ) {
     val storageKey: String
         get() = pcapUri?.takeIf { it.isNotBlank() } ?: pcapPath

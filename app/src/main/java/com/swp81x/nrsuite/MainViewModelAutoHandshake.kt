@@ -1,17 +1,21 @@
 package com.swp81x.nrsuite
 
 import com.swp81x.nrsuite.core.handshake.AutoHandshakeAttempt
+import com.swp81x.nrsuite.core.handshake.AutoHandshakeCaptureKind
 import com.swp81x.nrsuite.core.handshake.CapturedHandshakeEntry
+import com.swp81x.nrsuite.core.handshake.CapturedMaterialKind
 import com.swp81x.nrsuite.core.handshake.CrackSource
 import com.swp81x.nrsuite.core.handshake.HandshakeCrackStatus
 import com.swp81x.nrsuite.core.handshake.PwnModeState
 import com.swp81x.nrsuite.core.handshake.PwnModeQueueUiState
 import com.swp81x.nrsuite.core.handshake.PwnModeStore
 import com.swp81x.nrsuite.core.handshake.PwnVerificationRequest
+import com.swp81x.nrsuite.core.handshake.selectNrugochiPmkidTargets
 import com.swp81x.nrsuite.core.handshake.slicePwnWordlist
 import com.swp81x.nrsuite.core.handshake.AutoHandshakeConfig
 import com.swp81x.nrsuite.core.handshake.AutoHandshakeFeedEntry
 import com.swp81x.nrsuite.core.handshake.AutoHandshakePhase
+import com.swp81x.nrsuite.core.handshake.AutoHandshakePmkidStatus
 import com.swp81x.nrsuite.core.handshake.AutoHandshakeRanker
 import com.swp81x.nrsuite.core.handshake.AutoHandshakeSession
 import com.swp81x.nrsuite.core.handshake.AutoHandshakeSessionStore
@@ -28,10 +32,14 @@ import com.swp81x.nrsuite.core.session.NrSession
 import com.swp81x.nrsuite.core.wifi.bandForWifiChannel
 import com.swp81x.nrsuite.core.wifi.normalizeWifiChannel
 import com.swp81x.nrsuite.core.wifi.NetworkTarget
+import com.swp81x.nrsuite.core.wpa.CapturedPmkid
+import com.swp81x.nrsuite.core.wpa.PwnMode22000
+import com.swp81x.nrsuite.core.wpa.Wpa22000Exporter
 import com.swp81x.nrsuite.core.wpa.WpaCracker
 import com.swp81x.nrsuite.core.wpa.WpaCrackerBackend
 import com.swp81x.nrsuite.core.wpa.WpaHandshake
 import com.swp81x.nrsuite.core.wpa.WpaHandshakeTracker
+import com.swp81x.nrsuite.core.capture.targetHandshake22000FileName
 import com.swp81x.nrsuite.core.wordlist.MAX_COMPRESSED_WORDLIST_BYTES
 import com.swp81x.nrsuite.core.wordlist.openWordlistReader
 import android.net.Uri
@@ -103,6 +111,8 @@ internal class AutoHandshakeRuntime {
 private val AUTOHANDSHAKE_ACTIVE_PHASES = setOf(
     AutoHandshakePhase.RECON,
     AutoHandshakePhase.INTERACT,
+    AutoHandshakePhase.PMKID_ASSIST,
+    AutoHandshakePhase.PMKID_FOUND,
     AutoHandshakePhase.SCANNING,
     AutoHandshakePhase.SURVEYING,
     AutoHandshakePhase.RANKING,
@@ -114,10 +124,10 @@ private val AUTOHANDSHAKE_ACTIVE_PHASES = setOf(
     AutoHandshakePhase.STOPPING,
 )
 
-private fun MainViewModel.autoHandshakeStore(): AutoHandshakeSessionStore =
+internal fun MainViewModel.autoHandshakeStore(): AutoHandshakeSessionStore =
     AutoHandshakeSessionStore(File(app.filesDir, "AutoHandshake"))
 
-private fun MainViewModel.pwnModeStore(): PwnModeStore =
+internal fun MainViewModel.pwnModeStore(): PwnModeStore =
     PwnModeStore(File(app.filesDir, "AutoHandshake"))
 
 internal fun MainViewModel.loadAutoHandshakeSessionsImpl() {
@@ -158,7 +168,7 @@ internal fun MainViewModel.loadAutoHandshakeSessionsImpl() {
     autoHandshake.captures.value = runCatching { pwnStore.loadCaptures() }.getOrDefault(emptyList())
 }
 
-private fun MainViewModel.addAutoHandshakeFeed(message: String, level: LogLevel = LogLevel.INFO) {
+internal fun MainViewModel.addAutoHandshakeFeed(message: String, level: LogLevel = LogLevel.INFO) {
     val entry = AutoHandshakeFeedEntry(
         timestampMs = System.currentTimeMillis(),
         level = level,
@@ -200,8 +210,11 @@ private fun nrugochiMood(
         phase == AutoHandshakePhase.INTERRUPTED -> lookCenter("!_!") to "Needs attention."
     phase == AutoHandshakePhase.RECON ||
         phase == AutoHandshakePhase.SCANNING -> lookRight("o_o") to "Scanning channels..."
+    phase == AutoHandshakePhase.PMKID_FOUND ||
+        phase == AutoHandshakePhase.HANDSHAKE_FOUND -> lookCenter("*_*") to "Material captured."
+    phase == AutoHandshakePhase.PMKID_ASSIST -> lookLeft(">_<") to "Checking PMKIDs..."
     phase == AutoHandshakePhase.INTERACT && cycleHandshakeCount > 0 ->
-        lookCenter("*_*") to "Handshake locked."
+        lookCenter("*_*") to "Capture locked."
     phase == AutoHandshakePhase.INTERACT ||
         phase == AutoHandshakePhase.CAPTURING ||
         phase == AutoHandshakePhase.DEAUTH_ASSIST -> {
@@ -212,13 +225,12 @@ private fun nrugochiMood(
         }
         face to "Hunting handshakes..."
     }
-    phase == AutoHandshakePhase.HANDSHAKE_FOUND ||
-        phase == AutoHandshakePhase.SAVING -> lookCenter("*_*") to "Handshake captured."
+    phase == AutoHandshakePhase.SAVING -> lookCenter("*_*") to "Saving capture..."
     phase == AutoHandshakePhase.TARGET_READY -> lookLeft("-_-") to "Selecting next target..."
     else -> lookCenter("-_-") to "Ready."
 }
 
-private fun MainViewModel.publishAutoHandshake(
+internal fun MainViewModel.publishAutoHandshake(
     phase: AutoHandshakePhase,
     session: AutoHandshakeSession? = autoHandshake.currentSession,
     target: AutoHandshakeTarget? = autoHandshake.currentTarget,
@@ -253,7 +265,7 @@ private fun MainViewModel.publishAutoHandshake(
     }
 }
 
-private fun MainViewModel.saveAutoHandshakeSession(session: AutoHandshakeSession) {
+internal fun MainViewModel.saveAutoHandshakeSession(session: AutoHandshakeSession) {
     autoHandshake.currentSession = session
     val current = autoHandshake.sessions.value.toMutableList()
     val index = current.indexOfFirst { it.id == session.id }
@@ -269,7 +281,7 @@ private fun MainViewModel.saveAutoHandshakeSession(session: AutoHandshakeSession
     }
 }
 
-private fun MainViewModel.replaceAutoHandshakeTarget(
+internal fun MainViewModel.replaceAutoHandshakeTarget(
     session: AutoHandshakeSession,
     target: AutoHandshakeTarget,
 ): AutoHandshakeSession = session.copy(
@@ -279,7 +291,7 @@ private fun MainViewModel.replaceAutoHandshakeTarget(
     updatedAt = timestampNow(),
 )
 
-private fun MainViewModel.recordAutoHandshakeCapture(bssid: String) {
+internal fun MainViewModel.recordAutoHandshakeCapture(bssid: String) {
     val today = LocalDate.now().toString()
     val current = autoHandshake.uiState.value.stats
     val base = if (current.statsDate == today) {
@@ -434,7 +446,7 @@ internal fun MainViewModel.clearPwnPasswordsImpl() {
 }
 
 
-private fun MainViewModel.refreshCapturedHandshakes() {
+internal fun MainViewModel.refreshCapturedHandshakes() {
     autoHandshake.captures.value = runCatching {
         pwnModeStore().loadCaptures()
     }.getOrDefault(emptyList())
@@ -459,16 +471,17 @@ internal fun MainViewModel.resetNrugochiStatsImpl() {
     addAutoHandshakeFeed("Capture statistics reset.")
 }
 
-private fun MainViewModel.enqueuePwnModeVerification(
-    handshake: WpaHandshake?,
+internal fun MainViewModel.enqueuePwnModeVerification(
+    handshake: WpaHandshake? = null,
+    pmkid: CapturedPmkid? = null,
     ssid: String,
     entry: CapturedHandshakeEntry,
 ) {
     val state = autoHandshake.pwnMode.value
     if (!state.enabled || state.passwords.isEmpty()) return
-    if (handshake == null || ssid.isBlank()) {
+    if ((handshake == null && pmkid == null) || ssid.isBlank()) {
         addAutoHandshakeFeed(
-            "Pwn Mode skipped ${entry.bssid}: missing handshake material or SSID.",
+            "Pwn Mode skipped ${entry.bssid}: missing capture material or SSID.",
             LogLevel.INFO,
         )
         return
@@ -481,6 +494,7 @@ private fun MainViewModel.enqueuePwnModeVerification(
     }
     val request = PwnVerificationRequest(
         handshake = handshake,
+        pmkid = pmkid,
         ssid = ssid,
         entry = entry,
     )
@@ -525,32 +539,63 @@ private suspend fun MainViewModel.processPwnVerificationRequest(request: PwnVeri
             queuedBssids = autoHandshake.pwnPendingBssids.toSet(),
         )
         val reader = BufferedReader(StringReader(passwords.joinToString("\n")))
-        val match = WpaCracker.crack(
-            handshake = request.handshake,
-            ssid = request.ssid,
-            wordlist = reader,
-            shouldStop = {
-                !autoHandshake.pwnMode.value.enabled || job?.isActive != true
-            },
-            shouldPause = { false },
-            backend = if (crackerNativeAvailable) {
-                WpaCrackerBackend.NATIVE
-            } else {
-                WpaCrackerBackend.KOTLIN
-            },
-            workerCount = pwnVerificationWorkers,
-            onProgress = { progress ->
-                checked = progress.tested
-                autoHandshake.pwnQueueState.value = PwnModeQueueUiState(
-                    active = true,
-                    queued = autoHandshake.pwnPendingBssids.size,
-                    currentCandidate = progress.tested.toInt().coerceAtMost(passwords.size),
-                    totalCandidates = passwords.size,
-                    currentBssid = request.entry.bssid,
-                    queuedBssids = autoHandshake.pwnPendingBssids.toSet(),
+        val shouldStop = {
+            !autoHandshake.pwnMode.value.enabled || job?.isActive != true
+        }
+        val onProgress: (WpaCracker.Progress) -> Unit = { progress ->
+            checked = progress.tested
+            autoHandshake.pwnQueueState.value = PwnModeQueueUiState(
+                active = true,
+                queued = autoHandshake.pwnPendingBssids.size,
+                currentCandidate = progress.tested.toInt().coerceAtMost(passwords.size),
+                totalCandidates = passwords.size,
+                currentBssid = request.entry.bssid,
+                queuedBssids = autoHandshake.pwnPendingBssids.toSet(),
+            )
+        }
+        val match = when {
+            request.pmkid != null -> {
+                val material = PwnMode22000.buildPmkidMaterial(
+                    request.pmkid.withSsid(request.ssid),
                 )
-            },
-        )
+                if (material == null) {
+                    null
+                } else {
+                    WpaCracker.crackPmkid(
+                        pmkid = material.pmkid,
+                        ssid = material.ssid,
+                        wordlist = reader,
+                        shouldStop = shouldStop,
+                        shouldPause = { false },
+                        workerCount = pwnVerificationWorkers,
+                        onProgress = onProgress,
+                    )
+                }
+            }
+            request.handshake != null -> {
+                // Prefer the Hashcat .22000 round-trip when the handshake can
+                // be represented; fall back to the in-memory handshake.
+                val crackHandshake = PwnMode22000.roundTripHandshake(
+                    request.handshake,
+                    request.ssid,
+                ) ?: request.handshake
+                WpaCracker.crack(
+                    handshake = crackHandshake,
+                    ssid = request.ssid,
+                    wordlist = reader,
+                    shouldStop = shouldStop,
+                    shouldPause = { false },
+                    backend = if (crackerNativeAvailable) {
+                        WpaCrackerBackend.NATIVE
+                    } else {
+                        WpaCrackerBackend.KOTLIN
+                    },
+                    workerCount = pwnVerificationWorkers,
+                    onProgress = onProgress,
+                )
+            }
+            else -> null
+        }
 
         val updated = if (match != null) {
             request.entry.copy(
@@ -906,7 +951,7 @@ private suspend fun MainViewModel.runNrugochiLoop(
                     deauthEnabled = model.config.deauthAssist,
                 )
                 model = result.session
-                cycleHandshakes += result.handshakes
+                cycleHandshakes += result.captures
                 if (model.state == AutoHandshakePhase.INTERRUPTED ||
                     model.state == AutoHandshakePhase.FAILED
                 ) {
@@ -1034,7 +1079,7 @@ private data class NrugochiScanResult(
 
 private data class NrugochiChannelResult(
     val session: AutoHandshakeSession,
-    val handshakes: Int,
+    val captures: Int,
 )
 
 private suspend fun MainViewModel.interactNrugochiChannel(
@@ -1058,14 +1103,44 @@ private suspend fun MainViewModel.interactNrugochiChannel(
     }
 
     if (eligible.isEmpty()) {
-        return NrugochiChannelResult(model, autoHandshake.cycleHandshakeCount)
+        return NrugochiChannelResult(model, 0)
     }
 
+    var activeModel = model
+    var handshakeEligible = eligible
+    var pmkidCapturedCount = 0
+
+    if (model.config.pmkidFirst) {
+        val pmkidCandidates = selectNrugochiPmkidTargets(eligible)
+        if (pmkidCandidates.isNotEmpty()) {
+            val outcome = runNrugochiPmkidStage(
+                activeSession = activeSession,
+                session = activeModel,
+                channel = channel,
+                candidates = pmkidCandidates,
+                waitMs = model.config.pmkidWaitMs,
+            )
+            activeModel = outcome.session
+            pmkidCapturedCount = outcome.capturedCount
+            if (autoHandshake.stopRequested) {
+                return NrugochiChannelResult(activeModel, pmkidCapturedCount)
+            }
+            val updatedByKey = activeModel.targets.associateBy { it.bssidKey }
+            handshakeEligible = eligible
+                .filterNot { it.bssidKey in outcome.capturedBssids }
+                .map { updatedByKey[it.bssidKey] ?: it }
+            if (handshakeEligible.isEmpty()) {
+                return NrugochiChannelResult(activeModel, pmkidCapturedCount)
+            }
+        }
+    }
+
+    val currentModel = activeModel
     autoHandshake.currentChannel = channel
-    autoHandshake.cycleTargetCount = eligible.size
+    autoHandshake.cycleTargetCount = handshakeEligible.size
     autoHandshake.currentPacketCount = AtomicLong(0L)
     autoHandshake.currentEapolCount = AtomicLong(0L)
-    autoHandshake.currentDeauthBursts = if (deauthEnabled) model.config.deauthFramesPerAp else 0
+    autoHandshake.currentDeauthBursts = if (deauthEnabled) currentModel.config.deauthFramesPerAp else 0
     autoHandshake.currentM1 = false
     autoHandshake.currentM2 = false
     autoHandshake.currentValid = false
@@ -1076,7 +1151,7 @@ private suspend fun MainViewModel.interactNrugochiChannel(
     val store = autoHandshakeStore()
     store.ensureDirs()
     val knownBssids = channelAps.map { it.bssid.uppercase() }.toSet()
-    val eligibleBssids = eligible.map { it.target.bssid.uppercase() }.toSet()
+    val eligibleBssids = handshakeEligible.map { it.target.bssid.uppercase() }.toSet()
     val writers = mutableMapOf<String, PcapWriter>()
     val packetCounts = mutableMapOf<String, Long>()
     val validBssids = ConcurrentHashMap.newKeySet<String>()
@@ -1085,17 +1160,17 @@ private suspend fun MainViewModel.interactNrugochiChannel(
 
     publishAutoHandshake(
         phase = AutoHandshakePhase.INTERACT,
-        session = model,
-        target = eligible.first(),
+        session = currentModel,
+        target = handshakeEligible.first(),
         currentChannel = channel,
-        cycleHandshakeCount = validBssids.size,
-        cycleTargetCount = eligible.size,
+        cycleHandshakeCount = pmkidCapturedCount + validBssids.size,
+        cycleTargetCount = handshakeEligible.size,
     )
     addAutoHandshakeFeed(
         if (deauthEnabled) {
-            "Channel $channel: deauthing ${eligible.size} AP(s), then capturing EAPOL."
+            "Channel $channel: deauthing ${handshakeEligible.size} fallback AP(s), then capturing EAPOL."
         } else {
-            "Channel $channel: passive EAPOL capture for ${eligible.size} AP(s)."
+            "Channel $channel: passive EAPOL fallback for ${handshakeEligible.size} AP(s)."
         },
     )
 
@@ -1124,14 +1199,14 @@ private suspend fun MainViewModel.interactNrugochiChannel(
                 autoHandshake.currentM1 = true
                 autoHandshake.currentM2 = true
                 autoHandshake.currentBssid = validKey
-                autoHandshake.cycleHandshakeCount = validBssids.size
+                autoHandshake.cycleHandshakeCount = pmkidCapturedCount + validBssids.size
                 publishAutoHandshake(
                     phase = AutoHandshakePhase.INTERACT,
                     session = autoHandshake.currentSession,
                     target = autoHandshake.currentTarget,
                     currentChannel = channel,
-                    cycleHandshakeCount = validBssids.size,
-                    cycleTargetCount = eligible.size,
+                    cycleHandshakeCount = pmkidCapturedCount + validBssids.size,
+                    cycleTargetCount = handshakeEligible.size,
                 )
             }
         }
@@ -1141,7 +1216,7 @@ private suspend fun MainViewModel.interactNrugochiChannel(
     autoHandshake.activeWriters = writers
 
     val captureStart = if (deauthEnabled) {
-        sendNrugochiDeauthCapture(activeSession, channel, eligible, model.config)
+        sendNrugochiDeauthCapture(activeSession, channel, handshakeEligible, currentModel.config)
     } else {
         sendNrugochiPassiveCapture(activeSession, channel)
     }
@@ -1153,8 +1228,8 @@ private suspend fun MainViewModel.interactNrugochiChannel(
         autoHandshake.activeWriters = null
         closeNrugochiWriters(writers)
         val failedSession = applyNrugochiChannelResults(
-            model = model,
-            eligible = eligible,
+            model = currentModel,
+            eligible = handshakeEligible,
             validBssids = validBssids,
             completedHandshakes = completedHandshakes,
             packetCounts = packetCounts,
@@ -1162,10 +1237,10 @@ private suspend fun MainViewModel.interactNrugochiChannel(
             store = store,
             attemptsThisCycle = attemptsThisCycle,
             channel = channel,
-            deauthCount = if (deauthEnabled) model.config.deauthFramesPerAp else 0,
+            deauthCount = if (deauthEnabled) currentModel.config.deauthFramesPerAp else 0,
             failure = captureStart.message ?: "Capture could not start",
         )
-        return NrugochiChannelResult(failedSession, validBssids.size)
+        return NrugochiChannelResult(failedSession, pmkidCapturedCount + validBssids.size)
     }
 
     if (deauthEnabled) {
@@ -1186,9 +1261,9 @@ private suspend fun MainViewModel.interactNrugochiChannel(
     }
 
     val waitMs = if (deauthEnabled) {
-        model.config.channelWaitMs
+        currentModel.config.channelWaitMs
     } else {
-        model.config.channelWaitNoDeauthMs
+        currentModel.config.channelWaitNoDeauthMs
     }
     val deadline = System.currentTimeMillis() + waitMs
     while (!autoHandshake.stopRequested && System.currentTimeMillis() < deadline) {
@@ -1210,8 +1285,8 @@ private suspend fun MainViewModel.interactNrugochiChannel(
     closeNrugochiWriters(writers)
 
     val updatedSession = applyNrugochiChannelResults(
-        model = model,
-        eligible = eligible,
+        model = currentModel,
+        eligible = handshakeEligible,
         validBssids = validBssids,
         completedHandshakes = completedHandshakes,
         packetCounts = packetCounts,
@@ -1219,20 +1294,20 @@ private suspend fun MainViewModel.interactNrugochiChannel(
         store = store,
         attemptsThisCycle = attemptsThisCycle,
         channel = channel,
-        deauthCount = if (deauthEnabled) model.config.deauthFramesPerAp else 0,
+        deauthCount = if (deauthEnabled) currentModel.config.deauthFramesPerAp else 0,
         failure = null,
     )
 
     val handshakeCount = validBssids.size
     addAutoHandshakeFeed(
         if (handshakeCount > 0) {
-            "Channel $channel complete: $handshakeCount handshake(s) saved."
+            "Channel $channel complete: $handshakeCount fallback handshake(s) saved."
         } else {
-            "Channel $channel complete: no complete handshake."
+            "Channel $channel complete: no fallback handshake."
         },
         if (handshakeCount > 0) LogLevel.SUCCESS else LogLevel.INFO,
     )
-    return NrugochiChannelResult(updatedSession, handshakeCount)
+    return NrugochiChannelResult(updatedSession, pmkidCapturedCount + handshakeCount)
 }
 
 private data class NrugochiCaptureStart(
@@ -1344,17 +1419,33 @@ private suspend fun MainViewModel.applyNrugochiChannelResults(
                 handshakeCount++
                 exportPcapToRootIfConfigured(finalFile, force = true, subdirectory = "NRuGochi")
                 recordAutoHandshakeCapture(bssid)
+                val handshake = completedHandshakes[key] ?: completedHandshakes[bssid.uppercase()]
+                val line = handshake?.let {
+                    Wpa22000Exporter.buildLine(it, target.target.ssid)
+                }
+                if (line != null) {
+                    exportNrugochi22000IfConfigured(
+                        fileName = nrugochiHandshake22000FileName(
+                            target.target.ssid,
+                            bssid,
+                        ),
+                        line = line,
+                    )
+                }
                 val captureEntry = CapturedHandshakeEntry(
                     bssid = bssid,
                     ssid = target.target.ssid,
                     channel = channel,
                     pcapPath = finalFile.absolutePath,
                     capturedAt = timestampNow(),
+                    captureKind = CapturedMaterialKind.HANDSHAKE,
+                    wpa22000Line = line,
                 )
                 runCatching { pwnModeStore().upsertCapture(captureEntry) }
                 refreshCapturedHandshakes()
                 enqueuePwnModeVerification(
-                    handshake = completedHandshakes[key] ?: completedHandshakes[bssid.uppercase()],
+                    handshake = handshake,
+                    pmkid = null,
                     ssid = target.target.ssid,
                     entry = captureEntry,
                 )
@@ -1384,6 +1475,9 @@ private suspend fun MainViewModel.applyNrugochiChannelResults(
             m2 = attemptValid,
             valid = attemptValid,
             error = attemptError,
+            captureKind = if (attemptValid) AutoHandshakeCaptureKind.HANDSHAKE else null,
+            pmkidStatus = target.pmkidStatus,
+            pmkidHex = target.pmkidHex,
         )
 
         val finalTarget = target.copy(
@@ -1391,6 +1485,11 @@ private suspend fun MainViewModel.applyNrugochiChannelResults(
                 AutoHandshakeTargetStatus.CAPTURED
             } else {
                 AutoHandshakeTargetStatus.NO_HANDSHAKE
+            },
+            captureKind = if (attemptValid) {
+                AutoHandshakeCaptureKind.HANDSHAKE
+            } else {
+                target.captureKind
             },
             attempts = target.attempts + attempt,
         )
@@ -1416,17 +1515,20 @@ private suspend fun MainViewModel.applyNrugochiChannelResults(
                 handshakeCount++
                 exportPcapToRootIfConfigured(finalFile, force = true, subdirectory = "NRuGochi")
                 recordAutoHandshakeCapture(bssid)
+                val handshake = completedHandshakes[bssid.uppercase()]
                 val captureEntry = CapturedHandshakeEntry(
                     bssid = bssid,
                     ssid = "",
                     channel = channel,
                     pcapPath = finalFile.absolutePath,
                     capturedAt = timestampNow(),
+                    captureKind = CapturedMaterialKind.HANDSHAKE,
                 )
                 runCatching { pwnModeStore().upsertCapture(captureEntry) }
                 refreshCapturedHandshakes()
                 enqueuePwnModeVerification(
-                    handshake = completedHandshakes[bssid.uppercase()],
+                    handshake = handshake,
+                    pmkid = null,
                     ssid = "",
                     entry = captureEntry,
                 )

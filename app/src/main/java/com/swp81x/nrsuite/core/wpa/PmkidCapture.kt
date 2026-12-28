@@ -30,8 +30,16 @@ data class CapturedPmkid(
     fun bssidBytes(): ByteArray? = decodeMacBytes(bssid)
     fun stationBytes(): ByteArray? = decodeMacBytes(station)
 
-    fun withSsid(value: String): CapturedPmkid = copy(ssid = value.trim().take(32))
+    /** Preserves SSID bytes exactly; PMK derivation is byte-sensitive. */
+    fun withSsid(value: String): CapturedPmkid = copy(ssid = value)
 }
+
+data class PmkidM1Inspection(
+    val bssid: String,
+    val station: String,
+    val keyDescriptorVersion: Int,
+    val hasPmkid: Boolean,
+)
 
 /** Extracts PMKID KDEs from radiotap + 802.11 EAPOL-Key M1 frames. */
 object PmkidParser {
@@ -50,6 +58,21 @@ object PmkidParser {
             bssid = m1.bssid,
             station = m1.station,
             keyDescriptorVersion = m1.keyDescriptorVersion,
+        )
+    }
+
+    /**
+     * Returns M1 identity even when the frame does not carry a PMKID, so
+     * multi-target hunters can classify M1-without-PMKID as a definitive
+     * non-leaking result for the correct BSSID.
+     */
+    fun inspectM1(frame: ByteArray): PmkidM1Inspection? {
+        val m1 = parseM1(frame) ?: return null
+        return PmkidM1Inspection(
+            bssid = m1.bssid,
+            station = m1.station,
+            keyDescriptorVersion = m1.keyDescriptorVersion,
+            hasPmkid = m1.pmkid != null,
         )
     }
 
@@ -225,10 +248,10 @@ class PmkidCaptureCollector {
 
         val parsed = PmkidParser.parse(frame) ?: return null
         val resolvedSsid = ssidByBssid[parsed.bssid.uppercase()]
-            ?: fallbackSsid.trim().takeIf { it.isNotEmpty() }
+            ?: fallbackSsid.takeIf { it.isNotEmpty() }
             ?: parsed.ssid
         val existing = latestPmkid
-        val resolved = resolvedSsid.orEmpty().take(32)
+        val resolved = resolvedSsid.orEmpty()
         if (existing != null &&
             existing.pmkidHex == parsed.pmkidHex &&
             existing.bssid.equals(parsed.bssid, ignoreCase = true) &&

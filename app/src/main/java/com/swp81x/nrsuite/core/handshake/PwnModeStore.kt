@@ -182,6 +182,10 @@ class PwnModeStore(
         put("status", status.name)
         put("password", password ?: JSONObject.NULL)
         put("crackSource", crackSource?.name ?: JSONObject.NULL)
+        put("captureKind", captureKind.name)
+        put("station", station ?: JSONObject.NULL)
+        put("pmkidHex", pmkidHex ?: JSONObject.NULL)
+        put("wpa22000Line", wpa22000Line ?: JSONObject.NULL)
     }
 
     private fun JSONObject.toCaptureEntry(): CapturedHandshakeEntry {
@@ -202,6 +206,12 @@ class PwnModeStore(
             status = status,
             password = optString("password").takeIf { it.isNotBlank() && it != "null" },
             crackSource = source,
+            captureKind = runCatching {
+                CapturedMaterialKind.valueOf(optString("captureKind", "HANDSHAKE"))
+            }.getOrDefault(CapturedMaterialKind.HANDSHAKE),
+            station = optString("station").takeIf { it.isNotBlank() && it != "null" },
+            pmkidHex = optString("pmkidHex").takeIf { it.isNotBlank() && it != "null" },
+            wpa22000Line = optString("wpa22000Line").takeIf { it.isNotBlank() && it != "null" },
         )
     }
 

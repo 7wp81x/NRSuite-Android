@@ -75,6 +75,7 @@ object AutoHandshakeRanker {
                 else -> AutoHandshakeTargetStatus.PENDING
             }
 
+            val resetCapture = status == AutoHandshakeTargetStatus.PENDING
             byBssid[key] = (previous ?: AutoHandshakeTarget(ap)).copy(
                 target = ap,
                 observedClients = observed.map { it.mac }.distinct().take(32),
@@ -83,6 +84,13 @@ object AutoHandshakeRanker {
                 }?.mac,
                 score = score(ap, observed),
                 status = status,
+                captureKind = if (resetCapture) null else previous?.captureKind,
+                pmkidStatus = if (resetCapture) {
+                    AutoHandshakePmkidStatus.NOT_ATTEMPTED
+                } else {
+                    previous?.pmkidStatus ?: AutoHandshakePmkidStatus.NOT_ATTEMPTED
+                },
+                pmkidHex = if (resetCapture) null else previous?.pmkidHex,
                 inRange = true,
                 lastSeenAtMs = nowMs,
             )

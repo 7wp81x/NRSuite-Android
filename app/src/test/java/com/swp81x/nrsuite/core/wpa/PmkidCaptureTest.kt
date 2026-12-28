@@ -57,6 +57,16 @@ class PmkidCaptureTest {
     }
 
     @Test
+    fun `inspectM1 reports BSSID even without a PMKID`() {
+        val inspection = PmkidParser.inspectM1(buildM1Frame(pmkid = null))
+
+        assertNotNull(inspection)
+        assertEquals("10:01:02:03:04:05", inspection!!.bssid)
+        assertEquals("20:01:02:03:04:05", inspection.station)
+        assertFalse(inspection.hasPmkid)
+    }
+
+    @Test
     fun `reports M1 detection separately from PMKID extraction`() {
         val beacon = buildBeaconFrame(byteArrayOf(0x10, 1, 2, 3, 4, 5), "LabNetwork")
         val m1WithPmkid = buildM1Frame(pmkid = ByteArray(16) { 7 })

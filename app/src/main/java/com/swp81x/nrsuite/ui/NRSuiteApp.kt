@@ -451,7 +451,7 @@ internal val modules = listOf(
     ModuleCardSpec(
         id = "nrugochi",
         title = "NRuGochi",
-        description = "Pwnagotchi-style channel hunting and automatic WPA2 handshake capture.",
+        description = "Pwnagotchi-style channel hunting with PMKID-first capture and handshake fallback.",
         icon = Icons.Default.TravelExplore,
         category = "WiFi Attacks",
         radio = "2.4GHz",

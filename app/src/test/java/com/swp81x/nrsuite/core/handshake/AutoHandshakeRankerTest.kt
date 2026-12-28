@@ -32,6 +32,9 @@ class AutoHandshakeRankerTest {
         val captured = AutoHandshakeTarget(
             target = ap,
             status = AutoHandshakeTargetStatus.CAPTURED,
+            captureKind = AutoHandshakeCaptureKind.PMKID,
+            pmkidStatus = AutoHandshakePmkidStatus.VULNERABLE,
+            pmkidHex = "00112233445566778899aabbccddeeff",
             inRange = true,
         )
 
@@ -76,6 +79,11 @@ class AutoHandshakeRankerTest {
         )
 
         assertEquals(AutoHandshakeTargetStatus.PENDING, history.single().status)
+        assertEquals(null, history.single().captureKind)
+        assertEquals(
+            AutoHandshakePmkidStatus.NOT_ATTEMPTED,
+            history.single().pmkidStatus,
+        )
         assertEquals(1, AutoHandshakeRanker.eligibleTargets(history, 8).size)
     }
 

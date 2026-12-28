@@ -21,10 +21,19 @@ class CaptureFileNameTest {
     }
 
     @Test
+    fun handshake22000NameIsSanitizedAndPrefixed() {
+        assertEquals(
+            "HS_Lab_AP_AABBCC.22000",
+            targetHandshake22000FileName("Lab AP", "AA:BB:CC:DD:EE:FF"),
+        )
+    }
+
+    @Test
     fun globalCaptureNameIsTimestamped() {
         assertEquals(
             "nrsuite_capture_123456789.pcap",
             globalCaptureFileName(123456789L),
         )
     }
+
 }
