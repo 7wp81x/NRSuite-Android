@@ -97,7 +97,7 @@ See [nrsuite-firmware](https://github.com/7wp81x/nrsuite-firmware) for the autho
 - USB-OTG cable or adapter
 - ESP32 board flashed with NRSuite firmware
 
-### Option A — Prebuilt APK (recommended)
+### Prebuilt APK (recommended)
 
 1. Download the latest signed `.apk` asset from [Releases](../../releases).
 2. Enable **Install from unknown sources** on your device if needed — Settings → Security.
