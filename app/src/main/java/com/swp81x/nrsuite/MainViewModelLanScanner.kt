@@ -4,6 +4,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.util.Log
 import com.swp81x.nrsuite.core.lanscan.LAN_SCAN_MAX_TIMEOUT_MS
 import com.swp81x.nrsuite.core.lanscan.LAN_SCAN_MIN_PREFIX
 import com.swp81x.nrsuite.core.lanscan.LAN_SCAN_MIN_TIMEOUT_MS
@@ -34,9 +35,40 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val LAN_SCAN_LOG_TAG = "NRSuiteLan"
+
 internal fun MainViewModel.loadLanScanHistoryImpl() {
     val history = runCatching { lanScanHistoryStore.load() }.getOrDefault(emptyList())
     _lanScanState.update { it.copy(history = history) }
+}
+
+internal fun MainViewModel.clearLanScanHistoryImpl() {
+    runCatching { lanScanHistoryStore.clear() }
+        .onFailure { Log.e(LAN_SCAN_LOG_TAG, "Failed to clear scan history", it) }
+    _lanScanState.update {
+        it.copy(
+            history = emptyList(),
+            statusMessage = if (it.running) it.statusMessage else "Recent scan history cleared.",
+        )
+    }
+}
+
+internal fun MainViewModel.clearLanScanResultImpl() {
+    if (_lanScanState.value.running) return
+    _lanScanState.update {
+        it.copy(
+            totalHosts = 0,
+            totalProbes = 0,
+            completedProbes = 0,
+            hosts = emptyList(),
+            startedAtMs = 0L,
+            finishedAtMs = 0L,
+            cancelled = false,
+            error = "",
+            activeResult = null,
+            statusMessage = "",
+        )
+    }
 }
 
 internal fun MainViewModel.updateLanScanConfigImpl(
@@ -142,6 +174,7 @@ internal fun MainViewModel.startLanScanImpl() {
     )
     val basePlan = planResult.plan
     if (basePlan == null) {
+        Log.w(LAN_SCAN_LOG_TAG, "Scan not started: ${planResult.error}")
         _lanScanState.update { it.copy(error = planResult.error, statusMessage = "") }
         return
     }
@@ -163,6 +196,13 @@ internal fun MainViewModel.startLanScanImpl() {
         return
     }
     val plan = basePlan.copy(hosts = hosts)
+    Log.i(
+        LAN_SCAN_LOG_TAG,
+        "Starting scan subnet=${plan.subnet.cidr} hosts=${plan.hosts.size} " +
+            "ports=${plan.ports.size} probes=${plan.totalProbes} " +
+            "timeoutMs=${plan.timeoutMs} concurrency=${plan.maxConcurrent} " +
+            "rate=${plan.rateLimitPerSecond}/s",
+    )
     val startedAtMs = System.currentTimeMillis()
     _lanScanState.update {
         it.copy(
@@ -202,6 +242,11 @@ private suspend fun MainViewModel.executeLanScanImpl(
     var failure = ""
     val native = NativeLanScanner.open(plan)
     lanScanNativeSession = native
+    if (native != null) {
+        Log.i(LAN_SCAN_LOG_TAG, "Native TCP scanner session started")
+    } else {
+        Log.w(LAN_SCAN_LOG_TAG, "Native scanner unavailable; using Kotlin fallback")
+    }
     try {
         if (native != null) {
             while (currentCoroutineContext().isActive && !native.isDone()) {
@@ -259,6 +304,7 @@ private suspend fun MainViewModel.executeLanScanImpl(
         native?.cancel()
     } catch (error: Throwable) {
         failure = error.message ?: error.javaClass.simpleName
+        Log.e(LAN_SCAN_LOG_TAG, "LAN scan failed", error)
     } finally {
         runCatching { native?.close() }
         lanScanNativeSession = null
@@ -292,6 +338,12 @@ private suspend fun MainViewModel.executeLanScanImpl(
             cancelled -> "Scan cancelled after ${completed.coerceIn(0, plan.totalProbes)} probes."
             else -> "Scan complete: ${hosts.size} host${if (hosts.size == 1) "" else "s"} found."
         }
+        Log.i(
+            LAN_SCAN_LOG_TAG,
+            "Scan finished cancelled=$cancelled completed=$completed/${plan.totalProbes} " +
+                "hosts=${hosts.size} openPorts=${hosts.sumOf { it.openPorts.size }} " +
+                "failure=${failure.ifBlank { "none" }}",
+        )
         _lanScanState.update {
             it.copy(
                 running = false,

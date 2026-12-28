@@ -129,7 +129,7 @@ data class LanScanUiState(
 internal const val DEFAULT_TIMEOUT_MS = 400
 internal const val DEFAULT_MAX_CONCURRENT = 64
 internal const val DEFAULT_RATE_LIMIT_PER_SECOND = 200
-internal const val DEFAULT_CUSTOM_PORTS = "22,80,443,445,554,8000,8080,8443,8554"
+internal const val DEFAULT_CUSTOM_PORTS = ""
 internal const val LAN_SCAN_MAX_HOSTS = 1024
 internal const val LAN_SCAN_MAX_PORTS = 128
 internal const val LAN_SCAN_MAX_PROBES = 65_536

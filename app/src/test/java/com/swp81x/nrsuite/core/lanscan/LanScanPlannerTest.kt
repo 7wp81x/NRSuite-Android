@@ -256,4 +256,10 @@ class LanScanPlannerTest {
         assertEquals(0.5f, LanScanUiState(totalProbes = 10, completedProbes = 5).progressFraction)
         assertEquals(1f, LanScanUiState(totalProbes = 10, completedProbes = 20).progressFraction)
     }
+    @Test
+    fun `custom profile starts without seeded default ports`() {
+        assertEquals("", DEFAULT_CUSTOM_PORTS)
+        assertNull(resolveLanPorts(LanScanProfile.CUSTOM, ""))
+    }
+
 }

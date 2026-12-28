@@ -58,19 +58,19 @@ internal object NativeLanScanner {
     ): Boolean
 
     @Suppress("unused")
-    internal external fun nativePoll(handle: Long, maxEvents: Int): IntArray
+    external fun nativePoll(handle: Long, maxEvents: Int): IntArray
 
     @Suppress("unused")
-    internal external fun nativeProgress(handle: Long): LongArray
+    external fun nativeProgress(handle: Long): LongArray
 
     @Suppress("unused")
-    internal external fun nativeIsDone(handle: Long): Boolean
+    external fun nativeIsDone(handle: Long): Boolean
 
     @Suppress("unused")
-    internal external fun nativeCancel(handle: Long)
+    external fun nativeCancel(handle: Long)
 
     @Suppress("unused")
-    internal external fun nativeDestroy(handle: Long)
+    external fun nativeDestroy(handle: Long)
 }
 
 internal class NativeLanScanSession(
@@ -81,8 +81,7 @@ internal class NativeLanScanSession(
 
     fun poll(maxEvents: Int = 512): List<LanProbeEvent> {
         if (closed.get() || handle == 0L) return emptyList()
-        val raw = runCatching { NativeLanScanner.nativePoll(handle, maxEvents.coerceIn(1, 2048)) }
-            .getOrDefault(IntArray(0))
+        val raw = NativeLanScanner.nativePoll(handle, maxEvents.coerceIn(1, 2048))
         if (raw.size < 4) return emptyList()
         val count = raw.size / 4
         return List(count) { index ->
@@ -109,8 +108,7 @@ internal class NativeLanScanSession(
         if (closed.get() || handle == 0L) {
             return LanNativeProgress(0, totalProbes, 0, 0, 0)
         }
-        val raw = runCatching { NativeLanScanner.nativeProgress(handle) }
-            .getOrDefault(LongArray(0))
+        val raw = NativeLanScanner.nativeProgress(handle)
         return LanNativeProgress(
             completed = raw.getOrNull(0)?.toInt()?.coerceAtLeast(0) ?: 0,
             total = raw.getOrNull(1)?.toInt()?.coerceAtLeast(0) ?: totalProbes,
@@ -122,7 +120,7 @@ internal class NativeLanScanSession(
 
     fun isDone(): Boolean {
         if (closed.get() || handle == 0L) return true
-        return runCatching { NativeLanScanner.nativeIsDone(handle) }.getOrDefault(true)
+        return NativeLanScanner.nativeIsDone(handle)
     }
 
     fun cancel() {

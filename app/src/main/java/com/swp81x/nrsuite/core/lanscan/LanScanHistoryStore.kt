@@ -21,6 +21,13 @@ class LanScanHistoryStore(
         }.take(maxEntries)
     }.getOrDefault(emptyList())
 
+    fun clear() {
+        runCatching {
+            file.parentFile?.mkdirs()
+            file.writeText("[]")
+        }
+    }
+
     fun save(result: LanScanResult): List<LanScanResult> {
         val updated = (listOf(result) + load().filterNot { it.id == result.id })
             .take(maxEntries)

@@ -67,4 +67,12 @@ class LanScanHistoryStoreTest {
         assertEquals(1, loaded.size)
         assertEquals(2, loaded.first().hostCount)
     }
+    @Test
+    fun `clears persisted history`() {
+        val store = LanScanHistoryStore(file)
+        store.save(result("a"))
+        store.clear()
+        assertTrue(store.load().isEmpty())
+    }
+
 }
