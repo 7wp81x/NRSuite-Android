@@ -3,9 +3,9 @@
 Screenshot gallery for the NRSuite Android app. See the main [README](../README.md)
 for feature documentation and release notes.
 
-Release-specific screenshot sets are stored in subdirectories, such as
-[`1.1.0-beta.1/`](1.1.0-beta.1/). Top-level screenshots are retained from
-earlier release cycles and may show older UI or module layouts.
+Additional screenshot sets may be stored in subdirectories. The main
+[README](../README.md) uses the current release showcase images; some legacy
+top-level screenshots may show older UI or module layouts.
 
 | Home | Devices | Logs |
 |---|---|---|

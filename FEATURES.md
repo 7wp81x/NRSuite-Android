@@ -1,11 +1,11 @@
 # NRSuite - Features & Roadmap
 
-> **Current development snapshot:** Reflects the Android/firmware `1.1.0-beta.2` development line (protocol `1.0 / proto_minor 6`). The latest published beta is `1.1.0-beta.1`; beta behavior and capabilities remain subject to change before the 1.1.0 stable release.
+> **Current release reference:** Reflects the NRSuite Android/firmware release line (wire protocol `1.0 / proto_minor 6`). Capabilities vary by board and firmware build.
 
 This document lists all current and planned features across the NRSuite ecosystem (Android app + ESP32 firmware + mesh network). Status legend:
 
 - [x] Implemented
-- [ ] Planned / in progress
+- [ ] Planned / not yet implemented
 - [~] Experimental concept; not release-ready
 
 ---
@@ -69,7 +69,7 @@ This document lists all current and planned features across the NRSuite ecosyste
 ## 4. Tools & Firmware Utilities
 
 - [x] **LAN Scanner and Logical Topology** - Network category app-only scanner with automatic Wi-Fi/Ethernet IPv4 subnet and gateway detection, manual CIDR override, Quick/Common/custom TCP port profiles, native C worker-pool connect engine with rate limiting/timeouts/cancellation plus Kotlin fallback, host role heuristics, logical phone-to-gateway-to-host topology graph, bounded history, and JSON/CSV export. MAC/vendor/hostname enrichment and ESP32 ARP helper remain planned
-- [x] **LED Control** - persistent GPIO/WS2812 configuration with auto-apply, safe-GPIO and pixel-count validation, board built-in RGB pin defaults, color order, brightness/current caps, RGB presets and custom `#RRGGBB`, power `Off` mode, Solid/Breathing/Blink/Chase/Rainbow/Color-Cycle effects, opt-in Enable on boot, reconnect-safe status refresh, and USB/Remote API target selection (1.1.0-beta.2 development)
+- [x] **LED Control** - persistent GPIO/WS2812 configuration with auto-apply, safe-GPIO and pixel-count validation, board built-in RGB pin defaults, color order, brightness/current caps, RGB presets and custom `#RRGGBB`, power `Off` mode, Solid/Breathing/Blink/Chase/Rainbow/Color-Cycle effects, opt-in Enable on boot, reconnect-safe status refresh, and USB/Remote API target selection
 - [x] **ESP32 Flasher** - Merged firmware flashing for ESP32, S2, S3, S3 PSRAM, C3, and C5; esptool-aligned reset timing, C5 SYNC/SPI-attach handling, TinyUSB-to-ROM bootloader restart, automatic manual-recovery fallback, C5 local chip review, background foreground-service progress notification with firmware-specific icon, distinct `ESP32-S3 (PSRAM)` target selection, and target-chip validation
 - [x] **BSSID Geolocation** - Offline OUI/vendor lookup combined with approximate Wi-Fi AP location, persistent `Overview / Lookup History` tabs, retry/cache fallback, embedded Leaflet map, and external Google Maps link
 - [x] **MAC Lookup** - Separate offline-only OUI/vendor lookup with a bundled OUI snapshot, locally-administered/multicast indicators, and copy/share actions; no map, geolocation, or lookup network request
@@ -136,15 +136,15 @@ This document lists all current and planned features across the NRSuite ecosyste
 ## 10. Peripheral Radios (planned expansion modules)
 
 - [x] **IR** - Capture/Replay - Flipper `.ir` import/library, Flipper-IRDB download/rescan card on the Home > IR category screen with NRSuite-root guard/picker, direct extraction without large SAF directory renames, parallel SAF indexing, ESP32 GPIO defaults and save-state UI, raw TX/RX, and phone IR support
-- [x] **Remote IR Transmit and GPIO Config** - explicit `Remote API (ESP32)` output target, quick TX backend pill dropdown, authenticated JSON-body transmit endpoint, USB/Remote IR GPIO source selector, authenticated remote IR status/config endpoints, and `remote_ir_tx`/`remote_ir_config` capability gating (1.1.0-beta.2 development)
+- [x] **Remote IR Transmit and GPIO Config** - explicit `Remote API (ESP32)` output target, quick TX backend pill dropdown, authenticated JSON-body transmit endpoint, USB/Remote IR GPIO source selector, authenticated remote IR status/config endpoints, and `remote_ir_tx`/`remote_ir_config` capability gating
 - [ ] **IR** - Universal Remote DB - Common protocol library (NEC, SIRC, RC5)
 - [ ] **IR** - TV-off Brute-force - TV-B-Gone style
-- [~] **Sub-GHz (CC1101)** - Config and 425–450 MHz RSSI spectrum implemented behind `EXTERNAL_RADIO_MODULES_ENABLED=false`; hidden in the 1.1.0-beta.1 release UI
+- [~] **Sub-GHz (CC1101)** - Config and 425–450 MHz RSSI spectrum implemented behind `EXTERNAL_RADIO_MODULES_ENABLED=false`; hidden in the current release UI
 - [ ] **Sub-GHz** - Capture/Replay - Fixed-code devices; rolling-code explicitly not supported/replayable
 - [ ] **Sub-GHz** - Protocol Decoder - Identifies fixed vs. rolling code
 - [ ] **nRF24** - RC/Device Scanner - Detect nearby nRF24-based peripherals
 - [ ] **nRF24** - MouseJack-style Analysis - Detection/analysis of known-vulnerable wireless HID dongles
-- [~] **nRF24** - Config and 2.4 GHz Spectrum Analyzer implemented behind `EXTERNAL_RADIO_MODULES_ENABLED=false`; hidden in the 1.1.0-beta.1 release UI, with Jammer Detection marked Upcoming
+- [~] **nRF24** - Config and 2.4 GHz Spectrum Analyzer implemented behind `EXTERNAL_RADIO_MODULES_ENABLED=false`; hidden in the current release UI, with Jammer Detection marked Upcoming
 - [ ] **RFID/NFC** - Read (125kHz + 13.56MHz) - RC522 + LF reader modules
 - [ ] **RFID/NFC** - Emulate - Replay previously-read tag
 - [ ] **RFID/NFC** - Write/Clone - To blank/magic tags
@@ -159,7 +159,7 @@ This document lists all current and planned features across the NRSuite ecosyste
 
 ## Experimental Concepts
 
-- [~] **Half Handshake capture** - Active probe-response/SoftAP experiment intended to elicit WPA2 M1+M2 from an authorized auto-connecting client for offline `.22000` analysis. Requires explicit authorization, compatible RSN/WPA2 security, client auto-join, temporary-AP cleanup, and hardware validation. Not beta.3.1 release scope unless separately approved.
+- [~] **Half Handshake capture** - Active probe-response/SoftAP experiment intended to elicit WPA2 M1+M2 from an authorized auto-connecting client for offline `.22000` analysis. Requires explicit authorization, compatible RSN/WPA2 security, client auto-join, temporary-AP cleanup, and hardware validation. Not part of the current release scope unless separately approved.
 
 ## Explicitly Out of Scope
 
@@ -170,7 +170,7 @@ This document lists all current and planned features across the NRSuite ecosyste
 ## Roadmap Phasing
 
 ### v1 - Near-term
-Builds on existing offense infrastructure (sniff/pcap/frame codec). Rogue AP Detector, Deauth Detector, and Tracker Detector shipped in beta.2 - remaining:
+Builds on existing offense infrastructure (sniff/pcap/frame codec). Rogue AP Detector, Deauth Detector, and Tracker Detector shipped in earlier releases - remaining:
 - Mesh Chat (single-hop, basic)
 
 ### v2 - Mesh & Camera
