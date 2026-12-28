@@ -81,3 +81,15 @@ LOCAL_SRC_FILES := wordlist_counter.c
 LOCAL_CFLAGS := -O2 -Wall -Wextra -Wno-unused-parameter
 
 include $(BUILD_SHARED_LIBRARY)
+
+# ---------------------------------------------------------------------------
+# App-only LAN TCP connect scanner
+# ---------------------------------------------------------------------------
+include $(CLEAR_VARS)
+
+LOCAL_MODULE := nrsuitelan
+LOCAL_SRC_FILES := lan_scanner.c
+LOCAL_CFLAGS := -O3 -pthread -Wall -Wextra -Wno-unused-parameter
+LOCAL_LDLIBS := -llog
+
+include $(BUILD_SHARED_LIBRARY)

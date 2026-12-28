@@ -540,7 +540,7 @@ internal fun HomeScreen(
                     name = "Network",
                     icon = Icons.Default.Router,
                     iconTint = categoryColor("Network"),
-                    moduleIds = listOf("client_mode_config") + CLIENT_MODE_FEATURE_MODULE_IDS,
+                    moduleIds = NETWORK_MODULE_IDS,
                     available = true,
                 ),
                 CategorySpec(
@@ -675,6 +675,9 @@ private fun categoryActivityFor(
     if (categoryName == "Network") {
         if (remoteStatus.clientModeActive) {
             return ModuleActivityState.ACTIVE to "Client"
+        }
+        if (modules.firstOrNull { it.id == "lan_scanner" }?.isRunning == true) {
+            return ModuleActivityState.ACTIVE to "Scanning"
         }
         return ModuleActivityState.IDLE to null
     }

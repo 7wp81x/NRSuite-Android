@@ -244,6 +244,8 @@ internal val RADIO_CONFLICT_MODULE_IDS = setOf(
 
 /** Feature cards shown under Network > Client Mode. Expand as AP+STA tools land. */
 internal val CLIENT_MODE_FEATURE_MODULE_IDS = listOf<String>()
+internal val NETWORK_MODULE_IDS =
+    listOf("lan_scanner", "client_mode_config") + CLIENT_MODE_FEATURE_MODULE_IDS
 internal const val EXTERNAL_RADIO_MODULES_ENABLED = false
 internal val EXTERNAL_RADIO_MODULE_IDS = setOf(
     "nrf24",
@@ -276,6 +278,16 @@ internal val modules = listOf(
         icon = Icons.Default.Cloud,
         category = "WiFi",
         radio = "2.4GHz",
+        available = true,
+    ),
+
+    ModuleCardSpec(
+        id = "lan_scanner",
+        title = "LAN Scanner",
+        description = "Discover hosts, open TCP services, and a logical topology map on the local network.",
+        icon = Icons.Default.Router,
+        category = "Network",
+        radio = "Phone LAN",
         available = true,
     ),
 

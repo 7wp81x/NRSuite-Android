@@ -163,6 +163,7 @@ internal fun resolveModuleAvailability(
     val runsWithoutDevice = module.id == "ducky" ||
         module.id == "remote_mode_config" ||
         module.id == "client_mode_config" ||
+        module.id == "lan_scanner" ||
         module.id == "remote_handshake_capture" ||
         module.id == "remote_pmkid_capture" ||
         module.id == "remote_portal" ||
@@ -305,6 +306,7 @@ internal data class ModuleActivitySnapshot(
     val serialMonitorConnected: Boolean,
     val serialMonitorConnecting: Boolean,
     val firmwareFlashing: Boolean,
+    val lanScanRunning: Boolean = false,
 )
 
 @Composable
@@ -341,6 +343,7 @@ internal fun rememberModuleActivitySnapshot(viewModel: MainViewModel): ModuleAct
     val serialMonitorConnected by viewModel.serialMonitorConnected.collectAsState()
     val serialMonitorConnecting by viewModel.serialMonitorConnecting.collectAsState()
     val firmwareFlashing by viewModel.firmwareFlashing.collectAsState()
+    val lanScanState by viewModel.lanScanState.collectAsState()
     return ModuleActivitySnapshot(
         scanning = scanning,
         sniffing = sniffing,
@@ -377,6 +380,7 @@ internal fun rememberModuleActivitySnapshot(viewModel: MainViewModel): ModuleAct
         serialMonitorConnected = serialMonitorConnected,
         serialMonitorConnecting = serialMonitorConnecting,
         firmwareFlashing = firmwareFlashing,
+        lanScanRunning = lanScanState.running,
     )
 }
 
@@ -430,6 +434,7 @@ private fun isModuleRunning(moduleId: String, activity: ModuleActivitySnapshot):
         "rfid" -> activity.rfidRunning
         "serial_monitor" -> activity.serialMonitorConnected || activity.serialMonitorConnecting
         "firmware" -> activity.firmwareFlashing
+        "lan_scanner" -> activity.lanScanRunning
         else -> false
     }
 }

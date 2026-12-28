@@ -106,6 +106,9 @@ import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
 import com.swp81x.nrsuite.core.network.NetworkApiCheckResult
 import com.swp81x.nrsuite.core.network.RemotePortalEventEntry
 import com.swp81x.nrsuite.core.network.RemotePortalStatus
+import com.swp81x.nrsuite.core.lanscan.LanScanHistoryStore
+import com.swp81x.nrsuite.core.lanscan.LanScanUiState
+import com.swp81x.nrsuite.core.lanscan.NativeLanScanSession
 import com.swp81x.nrsuite.core.network.RemoteCaptureOperationState
 import com.swp81x.nrsuite.core.network.RemoteHandshakeArtifact
 import com.swp81x.nrsuite.core.network.RemoteHandshakeCaptureStatus
@@ -1137,6 +1140,14 @@ class MainViewModel(internal val app: Application) {
     internal val _remoteWifiScan = MutableStateFlow(RemoteWifiScanState())
     val remoteWifiScan: StateFlow<RemoteWifiScanState> = _remoteWifiScan.asStateFlow()
 
+    internal val lanScanHistoryStore = LanScanHistoryStore(
+        File(app.filesDir, "NetworkScanner/history.json"),
+    )
+    internal val _lanScanState = MutableStateFlow(LanScanUiState())
+    val lanScanState: StateFlow<LanScanUiState> = _lanScanState.asStateFlow()
+    internal var lanScanJob: Job? = null
+    internal var lanScanNativeSession: NativeLanScanSession? = null
+
     internal val _remoteWifiScanBusy = MutableStateFlow(false)
     val remoteWifiScanBusy: StateFlow<Boolean> = _remoteWifiScanBusy.asStateFlow()
     internal var remoteWifiScanJob: Job? = null
@@ -1774,6 +1785,7 @@ class MainViewModel(internal val app: Application) {
         initSafely("usbDevices") { this.refreshDevicesImpl() }
         initSafely("updateChecks") { this.initUpdateChecksImpl() }
         initSafely("networkApiKeyPresence") { this.refreshNetworkApiKeyPresenceImpl() }
+        initSafely("lanScanHistory") { this.loadLanScanHistoryImpl() }
         initSafely("remoteConnectivity") { this.refreshRemoteManagementApConnectivityImpl() }
     }
 

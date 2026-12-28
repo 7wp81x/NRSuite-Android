@@ -57,6 +57,9 @@ internal fun ModuleRouteHost(
                             modifier = Modifier,
                         )
                     }
+                    activeModuleId == "lan_scanner" -> {
+                        LanScannerRoute(viewModel = viewModel)
+                    }
                     activeModuleId == "remote_handshake_capture" -> {
                         RemoteHandshakeCaptureModuleRoute(onNavigateModule = onNavigateModule)
                     }
