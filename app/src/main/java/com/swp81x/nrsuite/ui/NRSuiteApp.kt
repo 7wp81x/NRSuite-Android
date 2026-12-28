@@ -242,7 +242,7 @@ internal val RADIO_CONFLICT_MODULE_IDS = setOf(
     "ble_pin_bruteforce",
 )
 
-/** Feature cards shown under Networking > Client Mode. Expand as AP+STA tools land. */
+/** Feature cards shown under Network > Client Mode. Expand as AP+STA tools land. */
 internal val CLIENT_MODE_FEATURE_MODULE_IDS = listOf<String>()
 internal const val EXTERNAL_RADIO_MODULES_ENABLED = false
 internal val EXTERNAL_RADIO_MODULE_IDS = setOf(
@@ -284,7 +284,7 @@ internal val modules = listOf(
         title = "Client Mode Config",
         description = "Connect the ESP32 to an existing Wi-Fi network for USB-controlled AP+STA workflows.",
         icon = Icons.Default.Devices,
-        category = "Networking",
+        category = "Network",
         radio = "2.4GHz",
         available = true,
     ),

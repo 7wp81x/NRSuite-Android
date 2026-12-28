@@ -537,17 +537,17 @@ internal fun HomeScreen(
                     available = true,
                 ),
                 CategorySpec(
+                    name = "Network",
+                    icon = Icons.Default.Router,
+                    iconTint = categoryColor("Network"),
+                    moduleIds = listOf("client_mode_config") + CLIENT_MODE_FEATURE_MODULE_IDS,
+                    available = true,
+                ),
+                CategorySpec(
                     name = "BLE",
                     icon = Icons.Default.Bluetooth,
                     iconTint = categoryColor("BLE"),
                     moduleIds = listOf("ble_scanner", "ble_profile", "tracker_detector"),
-                    available = true,
-                ),
-                CategorySpec(
-                    name = "Networking",
-                    icon = Icons.Default.Router,
-                    iconTint = categoryColor("Networking"),
-                    moduleIds = listOf("client_mode_config") + CLIENT_MODE_FEATURE_MODULE_IDS,
                     available = true,
                 ),
                 CategorySpec(
@@ -642,9 +642,8 @@ internal fun HomeScreen(
                     statusLabel = "Unavailable",
                 ),
             ).filterNot { category ->
-                category.name == "Networking" ||
-                    (!EXTERNAL_RADIO_MODULES_ENABLED &&
-                        category.name in setOf("NRF24", "CC1101"))
+                !EXTERNAL_RADIO_MODULES_ENABLED &&
+                    category.name in setOf("NRF24", "CC1101")
             }
             val remoteStatus = LocalRemoteStatus.current
             val categoriesWithActivity = categories.map { category ->
@@ -673,7 +672,7 @@ private fun categoryActivityFor(
     modules: List<ModuleCardSpec>,
     remoteStatus: RemoteStatusUi,
 ): Pair<ModuleActivityState, String?> {
-    if (categoryName == "Networking") {
+    if (categoryName == "Network") {
         if (remoteStatus.clientModeActive) {
             return ModuleActivityState.ACTIVE to "Client"
         }

@@ -164,6 +164,7 @@ private fun CategoryModulesHost(
         showIrInfo = selectedCategory == "IR",
         configAccent = when (selectedCategory) {
             "WiFi" -> categoryColor("WiFi")
+            "Network" -> categoryColor("Network")
             "IR" -> categoryColor("IR")
             "RFID" -> categoryColor("RFID")
             "Sensors" -> categoryColor("Sensors")
