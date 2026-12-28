@@ -13,11 +13,15 @@ import com.swp81x.nrsuite.selectNetworkTargetImpl
 import com.swp81x.nrsuite.currentNetworkDeviceIdImpl
 import com.swp81x.nrsuite.ensureNetworkProfileForDeviceImpl
 import com.swp81x.nrsuite.core.network.NetworkModeSelection
+import com.swp81x.nrsuite.core.network.buildRemoteReadinessInput
+import com.swp81x.nrsuite.core.network.resolveRemoteReadiness
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.core.wifi.WIFI_2G_CHANNELS
 import com.swp81x.nrsuite.clearNetworkApiKeyImpl
 import com.swp81x.nrsuite.networkApiTokenImpl
+import com.swp81x.nrsuite.refreshNetworkApiKeyPresenceImpl
 import com.swp81x.nrsuite.refreshNetworkModeStatusImpl
+import com.swp81x.nrsuite.refreshRemoteManagementApConnectivityImpl
 import com.swp81x.nrsuite.rebootRemoteDeviceImpl
 import com.swp81x.nrsuite.rotateNetworkApiKeyImpl
 import com.swp81x.nrsuite.saveNetworkProfileImpl
@@ -51,6 +55,11 @@ internal fun NetworkModeRoute(
     val remoteRebooting by viewModel.remoteDeviceRebooting.collectAsState()
     val networkApiCheck by viewModel.networkApiCheck.collectAsState()
     val apiKeyId by viewModel.networkApiKeyId.collectAsState()
+    val apiKeyPresent by viewModel.networkApiKeyPresent.collectAsState()
+    val remoteOperation by viewModel.remoteCaptureOperation.collectAsState()
+    val connectivity by viewModel.remoteManagementApConnectivity.collectAsState()
+    val activeRemoteFeature by viewModel.remotePortalActiveFeature.collectAsState()
+    val remoteCaptureStatus by viewModel.remoteHandshakeCapture.collectAsState()
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
 
@@ -62,6 +71,8 @@ internal fun NetworkModeRoute(
                 }
                 viewModel.refreshNetworkModeStatusImpl()
             }
+            viewModel.refreshRemoteManagementApConnectivityImpl()
+            viewModel.refreshNetworkApiKeyPresenceImpl()
             delay(3_000)
         }
     }
@@ -78,6 +89,20 @@ internal fun NetworkModeRoute(
         }
     }
 
+    val readiness = resolveRemoteReadiness(
+        buildRemoteReadinessInput(
+            profile = profile,
+            activeTargetDeviceId = activeNetworkDeviceId,
+            networkStatus = status,
+            apiCheck = networkApiCheck,
+            apiKeyAvailable = apiKeyPresent,
+            connectivity = connectivity,
+            activeRemoteFeature = activeRemoteFeature != null,
+            operation = remoteOperation,
+            captureStatusReachable = remoteCaptureStatus.reachable,
+        ),
+    )
+
     NetworkModeScreen(
         connected = connected,
         mode = mode,
@@ -87,8 +112,13 @@ internal fun NetworkModeRoute(
         starting = starting,
         stopping = stopping,
         remoteRebooting = remoteRebooting,
-        remoteApiReady = networkApiCheck.kind == com.swp81x.nrsuite.core.network.NetworkApiCheckKind.READY,
+        remoteApiReady = readiness == com.swp81x.nrsuite.core.network.RemoteReadiness.READY,
         apiKeyId = apiKeyId,
+        apiKeyAvailable = apiKeyPresent,
+        remoteReadiness = readiness,
+        remoteOperation = remoteOperation,
+        managementApConnected = connectivity.wifiConnected,
+        remoteApiDetail = networkApiCheck.detail,
         targetDeviceIds = networkProfiles.keys.sorted(),
         activeTargetDeviceId = activeNetworkDeviceId,
         onSelectTarget = viewModel::selectNetworkTargetImpl,

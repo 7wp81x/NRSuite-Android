@@ -1,11 +1,16 @@
 package com.swp81x.nrsuite
 
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.swp81x.nrsuite.core.history.HistoryLevel
 import com.swp81x.nrsuite.core.log.LogLevel
 import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
 import com.swp81x.nrsuite.core.network.NetworkApiCheckResult
 import com.swp81x.nrsuite.core.network.NetworkApiCredential
 import com.swp81x.nrsuite.core.network.NetworkModeSelection
+import com.swp81x.nrsuite.core.network.RemoteManagementApConnectivity
+import com.swp81x.nrsuite.core.network.ipv4Slash24Prefix
+import com.swp81x.nrsuite.core.network.managementSubnetPrefix
 import com.swp81x.nrsuite.core.network.NetworkModeStatus
 import com.swp81x.nrsuite.core.network.NetworkProfile
 import com.swp81x.nrsuite.core.network.networkApiIdentityUrl
@@ -112,6 +117,7 @@ internal fun MainViewModel.ensureNetworkProfileForDeviceImpl(
     networkSettingsStore.save(key, profile)
     networkSettingsStore.setSelectedDeviceId(key)
     if (legacy != null) networkSettingsStore.clearLegacy()
+    refreshNetworkApiKeyPresenceImpl()
     return profile
 }
 
@@ -132,6 +138,7 @@ internal fun MainViewModel.selectNetworkTargetImpl(deviceId: String) {
     _selectedNetworkMode.value = profile.mode
     networkSettingsStore.setSelectedDeviceId(key)
     _networkApiCheck.value = NetworkApiCheckResult()
+    refreshNetworkApiKeyPresenceImpl()
 }
 
 internal fun MainViewModel.saveNetworkProfileImpl(profile: NetworkProfile) {
@@ -152,6 +159,7 @@ internal fun MainViewModel.saveNetworkProfileImpl(profile: NetworkProfile) {
     _networkModeProfile.value = updated
     networkSettingsStore.save(key, updated)
     networkSettingsStore.setSelectedDeviceId(key)
+    refreshNetworkApiKeyPresenceImpl()
 }
 
 internal fun MainViewModel.refreshNetworkModeStatusImpl() {
@@ -223,13 +231,16 @@ private fun MainViewModel.applyNetworkModeStatusImpl(
     _networkModeStatus.value = status
     if (status.apiKeyId.isNotBlank()) _networkApiKeyId.value = status.apiKeyId
 
+    // Never let periodic USB status polling overwrite the API URL the user is
+    // editing. Only fill it when this device/profile has no URL yet.
     val updated = profile.copy(
-        apiUrl = status.apiUrl.ifBlank { profile.apiUrl },
+        apiUrl = profile.apiUrl.ifBlank { status.apiUrl },
         expectedDeviceId = deviceId.ifBlank { profile.expectedDeviceId },
         autoStart = status.autoStart,
         hiddenSsid = status.hiddenSsid,
     )
     if (updated != profile) saveNetworkProfileImpl(updated)
+    refreshNetworkApiKeyPresenceImpl()
 }
 
 internal fun MainViewModel.startNetworkModeImpl(profile: NetworkProfile) {
@@ -545,6 +556,7 @@ private suspend fun MainViewModel.ensureApiKeyAfterStart(
     saveNetworkProfileImpl(profile.copy(apiUrl = rotatedUrl, expectedDeviceId = key))
     _networkApiKeyId.value = keyId
     applyNetworkModeStatusImpl(response, connected = true)
+    refreshNetworkApiKeyPresenceImpl()
     return true
 }
 
@@ -589,6 +601,7 @@ private suspend fun MainViewModel.repairRemoteApiCredentialIfNeeded(
     saveNetworkProfileImpl(refreshedProfile)
     _networkApiKeyId.value = keyId
     applyNetworkModeStatusImpl(response, connected = true)
+    refreshNetworkApiKeyPresenceImpl()
     appendLog("Re-paired Remote API key $keyId for $key after an authentication mismatch.", tag = "network")
     return networkApiCheckRequest(
         baseUrl = apiUrl,
@@ -604,6 +617,9 @@ internal fun MainViewModel.manualCheckNetworkTargetsImpl() {
 
 internal fun MainViewModel.autoCheckNetworkTargetsImpl(manual: Boolean = false) {
     if (_networkAutoChecking.value) return
+    // The management AP is intentionally offline during a remote capture.
+    // Do not turn that expected outage into a failed API check.
+    if (_remoteCaptureOperation.value.isInProgress) return
     val targets = _networkProfiles.value.entries
         .sortedByDescending { it.value.lastSuccessAtMs }
         .map { it.key to it.value }
@@ -787,6 +803,7 @@ internal fun MainViewModel.rotateNetworkApiKeyImpl() {
         saveNetworkProfileImpl(updatedProfile)
         _networkApiKeyId.value = keyId
         applyNetworkModeStatusImpl(response, connected = true)
+        refreshNetworkApiKeyPresenceImpl()
         appendLog("Generated persistent API key $keyId for $deviceId.", tag = "network")
         _toastMessage.value = "API key generated and stored."
     }
@@ -808,6 +825,7 @@ internal fun MainViewModel.clearNetworkApiKeyImpl() {
             _networkApiKeyId.value = ""
             _networkApiCheck.value = NetworkApiCheckResult()
             applyNetworkModeStatusImpl(response, connected = true)
+            refreshNetworkApiKeyPresenceImpl()
             appendLog("Persistent API key cleared.", tag = "network")
             _toastMessage.value = "API key cleared."
         } else {
@@ -1066,5 +1084,85 @@ private suspend fun networkApiRebootRequest(
         false to (error.message ?: error.javaClass.simpleName)
     } finally {
         connection?.disconnect()
+    }
+}
+
+
+internal fun MainViewModel.refreshNetworkApiKeyPresenceImpl() {
+    val deviceId = _networkModeProfile.value.expectedDeviceId
+        .ifBlank { _activeNetworkDeviceId.value.orEmpty() }
+        .trim()
+    _networkApiKeyPresent.value = deviceId.isNotBlank() &&
+        runCatching { networkApiCredentialStore.load(deviceId) != null }.getOrDefault(false)
+}
+
+/**
+ * Refreshes whether the phone currently has a Wi-Fi transport and whether its
+ * IPv4 /24 matches the configured management-AP endpoint. No SSID access is
+ * required (and no location permission is requested).
+ */
+internal fun MainViewModel.refreshRemoteManagementApConnectivityImpl() {
+    val previous = _remoteManagementApConnectivity.value
+    val snapshot = runCatching {
+        val connectivity = app.getSystemService(ConnectivityManager::class.java)
+        if (connectivity == null) {
+            RemoteManagementApConnectivity(
+                wifiConnected = false,
+                onExpectedManagementNetwork = null,
+                updatedAtMs = System.currentTimeMillis(),
+            )
+        } else {
+            val active = connectivity.activeNetwork
+            val activeCaps = active?.let { connectivity.getNetworkCapabilities(it) }
+            val wifiNetwork = active?.takeIf {
+                activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            } ?: connectivity.allNetworks.firstOrNull { network ->
+                connectivity.getNetworkCapabilities(network)
+                    ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
+            if (wifiNetwork == null) {
+                RemoteManagementApConnectivity(
+                    wifiConnected = false,
+                    onExpectedManagementNetwork = null,
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+            } else {
+                val linkProperties = connectivity.getLinkProperties(wifiNetwork)
+                val localIpv4 = linkProperties?.linkAddresses
+                    ?.mapNotNull { link ->
+                        (link.address as? java.net.Inet4Address)?.hostAddress
+                    }
+                    ?.firstOrNull { !it.startsWith("127.") }
+                    .orEmpty()
+                val expectedPrefix = managementSubnetPrefix(
+                    _networkModeProfile.value.apiUrl,
+                )
+                val actualPrefix = ipv4Slash24Prefix(localIpv4)
+                val expectedMatch = if (expectedPrefix != null && actualPrefix != null) {
+                    expectedPrefix == actualPrefix
+                } else {
+                    null
+                }
+                RemoteManagementApConnectivity(
+                    wifiConnected = true,
+                    onExpectedManagementNetwork = expectedMatch,
+                    localIpv4 = localIpv4,
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+            }
+        }
+    }.getOrElse {
+        RemoteManagementApConnectivity(updatedAtMs = System.currentTimeMillis())
+    }
+    _remoteManagementApConnectivity.value = snapshot
+    // A Wi-Fi transition from disconnected to connected is the earliest
+    // reliable hint that the management AP is back. Fetch the result now
+    // instead of waiting for the next polling backoff interval.
+    if (snapshot.wifiConnected == true &&
+        previous.wifiConnected != true &&
+        _remoteCaptureOperation.value.phase ==
+        com.swp81x.nrsuite.core.network.RemoteCaptureOperationPhase.WAITING_FOR_MANAGEMENT_AP
+    ) {
+        refreshRemoteHandshakeCaptureImpl()
     }
 }

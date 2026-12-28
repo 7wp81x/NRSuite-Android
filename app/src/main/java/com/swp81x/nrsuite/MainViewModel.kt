@@ -106,8 +106,12 @@ import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
 import com.swp81x.nrsuite.core.network.NetworkApiCheckResult
 import com.swp81x.nrsuite.core.network.RemotePortalEventEntry
 import com.swp81x.nrsuite.core.network.RemotePortalStatus
+import com.swp81x.nrsuite.core.network.RemoteCaptureOperationState
 import com.swp81x.nrsuite.core.network.RemoteHandshakeArtifact
 import com.swp81x.nrsuite.core.network.RemoteHandshakeCaptureStatus
+import com.swp81x.nrsuite.core.network.RemoteManagementApConnectivity
+import com.swp81x.nrsuite.core.network.RemotePollingPolicy
+import com.swp81x.nrsuite.core.network.RemoteScanPolicy
 import com.swp81x.nrsuite.core.network.RemotePortalSubmissionEntry
 import com.swp81x.nrsuite.core.network.RemoteWifiScanState
 import com.swp81x.nrsuite.core.network.NetworkApiCredential
@@ -1113,6 +1117,14 @@ class MainViewModel(internal val app: Application) {
     internal val _networkApiKeyId = MutableStateFlow("")
     val networkApiKeyId: StateFlow<String> = _networkApiKeyId.asStateFlow()
 
+    internal val _networkApiKeyPresent = MutableStateFlow(false)
+    val networkApiKeyPresent: StateFlow<Boolean> = _networkApiKeyPresent.asStateFlow()
+
+    internal val _remoteManagementApConnectivity =
+        MutableStateFlow(RemoteManagementApConnectivity())
+    val remoteManagementApConnectivity: StateFlow<RemoteManagementApConnectivity> =
+        _remoteManagementApConnectivity.asStateFlow()
+
     internal val _remotePortalStatus = MutableStateFlow(RemotePortalStatus())
     val remotePortalStatus: StateFlow<RemotePortalStatus> = _remotePortalStatus.asStateFlow()
     internal val _remotePortalActiveFeature = MutableStateFlow<RemotePortalFeature?>(null)
@@ -1127,6 +1139,15 @@ class MainViewModel(internal val app: Application) {
 
     internal val _remoteWifiScanBusy = MutableStateFlow(false)
     val remoteWifiScanBusy: StateFlow<Boolean> = _remoteWifiScanBusy.asStateFlow()
+    internal var remoteWifiScanJob: Job? = null
+    internal var remoteWifiScanGeneration: Long = 0L
+    internal val remoteScanPolicy = RemoteScanPolicy()
+    internal val remoteCapturePollingPolicy = RemotePollingPolicy()
+
+    internal val _remoteCaptureOperation =
+        MutableStateFlow(RemoteCaptureOperationState())
+    val remoteCaptureOperation: StateFlow<RemoteCaptureOperationState> =
+        _remoteCaptureOperation.asStateFlow()
 
     internal val _remoteHandshakeCapture = MutableStateFlow(RemoteHandshakeCaptureStatus())
     val remoteHandshakeCapture: StateFlow<RemoteHandshakeCaptureStatus> =
@@ -1141,6 +1162,8 @@ class MainViewModel(internal val app: Application) {
     val remoteHandshakeArtifact: StateFlow<RemoteHandshakeArtifact?> =
         _remoteHandshakeArtifact.asStateFlow()
     internal var remoteHandshakePollJob: Job? = null
+    internal var remoteCaptureStartJob: Job? = null
+    internal var remoteCaptureStatusRefreshJob: Job? = null
     internal var remoteHandshakeAutoDownloadArmed = false
     internal var expectedRemoteHandshakeSessionId = 0L
     internal var pendingRemoteHandshakeSsid = ""
@@ -1750,6 +1773,8 @@ class MainViewModel(internal val app: Application) {
         initSafely("meshHealthSweep") { this.startMeshHealthSweepImpl() }
         initSafely("usbDevices") { this.refreshDevicesImpl() }
         initSafely("updateChecks") { this.initUpdateChecksImpl() }
+        initSafely("networkApiKeyPresence") { this.refreshNetworkApiKeyPresenceImpl() }
+        initSafely("remoteConnectivity") { this.refreshRemoteManagementApConnectivityImpl() }
     }
 
     fun onModuleOpened(moduleId: String) {

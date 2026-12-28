@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
@@ -52,6 +53,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -60,6 +62,11 @@ import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.core.network.NetworkModeSelection
 import com.swp81x.nrsuite.core.network.NetworkModeStatus
 import com.swp81x.nrsuite.core.network.NetworkProfile
+import com.swp81x.nrsuite.core.network.RemoteCaptureOperationState
+import com.swp81x.nrsuite.core.network.RemoteModeLifecycle
+import com.swp81x.nrsuite.core.network.RemoteModeLifecycleSeverity
+import com.swp81x.nrsuite.core.network.RemoteReadiness
+import com.swp81x.nrsuite.core.network.resolveRemoteModeLifecycle
 import com.swp81x.nrsuite.core.wifi.WIFI_AUTO_CHANNELS
 import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.components.StatusIndicator
@@ -69,6 +76,7 @@ import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.StatusAmber
 import com.swp81x.nrsuite.ui.theme.StatusGreen
+import com.swp81x.nrsuite.ui.theme.StatusInfo
 import com.swp81x.nrsuite.ui.theme.StatusNeutral
 import com.swp81x.nrsuite.ui.theme.StatusRed
 
@@ -84,6 +92,11 @@ fun NetworkModeScreen(
     remoteRebooting: Boolean = false,
     remoteApiReady: Boolean = false,
     apiKeyId: String,
+    apiKeyAvailable: Boolean = false,
+    remoteReadiness: RemoteReadiness = RemoteReadiness.NOT_PAIRED,
+    remoteOperation: RemoteCaptureOperationState = RemoteCaptureOperationState(),
+    managementApConnected: Boolean? = null,
+    remoteApiDetail: String = "",
     targetDeviceIds: List<String> = emptyList(),
     activeTargetDeviceId: String? = null,
     onSelectTarget: (String) -> Unit = {},
@@ -98,6 +111,7 @@ fun NetworkModeScreen(
     embedded: Boolean = false,
 ) {
     val channels = allowedChannels.ifEmpty { WIFI_AUTO_CHANNELS }
+    val context = LocalContext.current
     var ssid by rememberSaveable { mutableStateOf(profile.ssid) }
     var password by rememberSaveable { mutableStateOf(profile.password) }
     var channel by rememberSaveable { mutableStateOf(profile.channel.coerceIn(1, 14)) }
@@ -136,7 +150,23 @@ fun NetworkModeScreen(
     }
 
     val openAp = mode == NetworkModeSelection.ACCESS_POINT && password.isEmpty()
-    val hasDeviceContext = connected || status.running || status.apiUp || remoteApiReady
+    val lifecycle = resolveRemoteModeLifecycle(
+        profile = profile,
+        status = status,
+        apiKeyAvailable = apiKeyAvailable,
+        apiKeyId = apiKeyId,
+        readiness = remoteReadiness,
+        operation = remoteOperation,
+        starting = starting,
+        managementApConnected = managementApConnected,
+        activeTargetDeviceId = activeTargetDeviceId,
+    )
+    val hasDeviceContext = connected ||
+        status.running ||
+        status.apiUp ||
+        remoteApiReady ||
+        profile.expectedDeviceId.isNotBlank() ||
+        remoteReadiness != RemoteReadiness.NOT_PAIRED
 
     Box(modifier = if (embedded) modifier.fillMaxWidth() else modifier.fillMaxSize()) {
     Column(
@@ -152,6 +182,84 @@ fun NetworkModeScreen(
     ) {
         if (embedded) {
             WebModeStatusCard(status = LocalRemoteStatus.current)
+        }
+        if (mode == NetworkModeSelection.ACCESS_POINT && hasDeviceContext) {
+            val lifecycleColor = when (lifecycle.severity) {
+                RemoteModeLifecycleSeverity.OK -> StatusGreen
+                RemoteModeLifecycleSeverity.WARNING -> StatusAmber
+                RemoteModeLifecycleSeverity.ERROR -> StatusRed
+                RemoteModeLifecycleSeverity.INFO -> StatusInfo
+                RemoteModeLifecycleSeverity.NEUTRAL -> StatusNeutral
+            }
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = lifecycleColor.copy(alpha = 0.09f),
+                ),
+                border = BorderStroke(0.6.dp, lifecycleColor.copy(alpha = 0.42f)),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = when (lifecycle.severity) {
+                                RemoteModeLifecycleSeverity.OK -> Icons.Default.CheckCircle
+                                RemoteModeLifecycleSeverity.WARNING,
+                                RemoteModeLifecycleSeverity.ERROR -> Icons.Default.WarningAmber
+                                else -> Icons.Default.Wifi
+                            },
+                            contentDescription = null,
+                            tint = lifecycleColor,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = lifecycle.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = lifecycleColor,
+                        )
+                    }
+                    Text(
+                        text = lifecycle.detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NrOnSurfaceVariant,
+                    )
+                    if (remoteApiDetail.isNotBlank() &&
+                        remoteOperation.phase == com.swp81x.nrsuite.core.network.RemoteCaptureOperationPhase.READY
+                    ) {
+                        Text(
+                            text = remoteApiDetail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NrOnSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = "Paired remote device: ${lifecycle.pairedDeviceLabel}",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                        ),
+                        color = NrOnSurfaceVariant,
+                    )
+                    if (lifecycle.showWifiSettings) {
+                        OutlinedButton(
+                            onClick = { openRemoteWifiSettings(context) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Wifi,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Open Wi-Fi settings")
+                        }
+                    }
+                }
+            }
         }
         if (!hasDeviceContext) {
             Card(
@@ -179,9 +287,16 @@ fun NetworkModeScreen(
             shape = RoundedCornerShape(12.dp),
         ) {
             Column(Modifier.padding(14.dp)) {
-                Text("Mode setup", fontWeight = FontWeight.SemiBold)
                 Text(
-                    text = "Device: ${profile.expectedDeviceId.ifBlank { "not paired" }}",
+                    text = if (mode == NetworkModeSelection.ACCESS_POINT) {
+                        "Remote Mode configuration"
+                    } else {
+                        "Client Mode configuration"
+                    },
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "Paired remote device: ${lifecycle.pairedDeviceLabel}",
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     color = NrOnSurfaceVariant,
                 )
@@ -192,7 +307,7 @@ fun NetworkModeScreen(
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                         ) {
                             Text(
-                                text = "Remote target: " +
+                                text = "Change paired remote device: " +
                                     (activeTargetDeviceId?.takeIf { it.isNotBlank() }
                                         ?: profile.expectedDeviceId.ifBlank { "Select device" }),
                                 style = MaterialTheme.typography.bodySmall.copy(
@@ -331,10 +446,31 @@ fun NetworkModeScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Network mode: ${status.mode.ifBlank { "off" }} · " +
-                        "API ${if (status.apiUp) "up" else "not listening"}",
+                    text = "API key: " + when {
+                        apiKeyAvailable && apiKeyId.isNotBlank() -> "stored · $apiKeyId"
+                        apiKeyAvailable -> "stored on this phone"
+                        else -> "missing — connect over USB and select Change key"
+                    },
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = NrOnSurfaceVariant,
+                    color = if (apiKeyAvailable) NrOnSurfaceVariant else StatusAmber,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Management AP: ${status.ssid.ifBlank { profile.ssid }.ifBlank { "—" }} · " +
+                        when (managementApConnected) {
+                            false -> "phone not connected"
+                            true -> "phone on Wi-Fi transport"
+                            null -> "phone Wi-Fi state unknown"
+                        },
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = if (managementApConnected == false) StatusAmber else NrOnSurfaceVariant,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Remote Mode: ${status.mode.ifBlank { "off" }} · " +
+                        "API ${if (status.apiUp) "listening" else "not listening"}",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = if (status.running && !status.apiUp) StatusAmber else NrOnSurfaceVariant,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(

@@ -1,8 +1,5 @@
 package com.swp81x.nrsuite.ui
 
-import android.content.Context
-import android.content.Intent
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -22,19 +19,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -55,23 +52,30 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import com.swp81x.nrsuite.MainViewModel
+import com.swp81x.nrsuite.cancelRemoteCaptureWaitImpl
+import com.swp81x.nrsuite.cancelRemoteWifiScanImpl
 import com.swp81x.nrsuite.clearRemoteWifiScanImpl
 import com.swp81x.nrsuite.core.capture.targetPmkid22000FileName
-import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
-import com.swp81x.nrsuite.core.network.RemoteHandshakeArtifact
+import com.swp81x.nrsuite.core.network.RemoteCaptureKind
+import com.swp81x.nrsuite.core.network.RemoteCaptureOperationPhase
+import com.swp81x.nrsuite.core.network.RemoteCaptureOperationState
 import com.swp81x.nrsuite.core.network.RemoteHandshakeCaptureStatus
+import com.swp81x.nrsuite.core.network.buildRemoteReadinessInput
+import com.swp81x.nrsuite.core.network.resolveRemoteCaptureActionGate
+import com.swp81x.nrsuite.core.network.resolveRemoteReadiness
+import com.swp81x.nrsuite.core.network.toTargetSelection
 import com.swp81x.nrsuite.core.wpa.CapturedPmkid
 import com.swp81x.nrsuite.core.wpa.Wpa22000Exporter
 import com.swp81x.nrsuite.downloadRemoteHandshakeCaptureImpl
 import com.swp81x.nrsuite.refreshRemoteHandshakeCaptureImpl
+import com.swp81x.nrsuite.refreshRemoteManagementApConnectivityImpl
+import com.swp81x.nrsuite.refreshRemoteWifiScanImpl
+import com.swp81x.nrsuite.setCrackerPmkidTargetImpl
 import com.swp81x.nrsuite.startRemoteHandshakeCaptureImpl
 import com.swp81x.nrsuite.startRemoteWifiScanImpl
-import com.swp81x.nrsuite.ui.components.NrAnimatedVisibility
 import com.swp81x.nrsuite.ui.components.NrFilterChip
-import com.swp81x.nrsuite.ui.components.ScanButtonContent
-import com.swp81x.nrsuite.ui.components.ScanTargetList
+import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrOutline
@@ -83,17 +87,22 @@ import com.swp81x.nrsuite.ui.theme.StatusInfo
 import com.swp81x.nrsuite.ui.theme.StatusNeutral
 import com.swp81x.nrsuite.ui.theme.StatusRed
 import com.swp81x.nrsuite.ui.util.copyWithToast
-import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 
 @Composable
-internal fun RemotePmkidCaptureRoute(viewModel: MainViewModel) {
+internal fun RemotePmkidCaptureRoute(
+    viewModel: MainViewModel,
+    onOpenCracker: () -> Unit = {},
+) {
     val context = LocalContext.current
+    val appContext = context.applicationContext
     val clipboard = LocalClipboardManager.current
     val profile by viewModel.networkModeProfile.collectAsState()
+    val activeDeviceId by viewModel.activeNetworkDeviceId.collectAsState()
     val networkModeStatus by viewModel.networkModeStatus.collectAsState()
     val networkApiCheck by viewModel.networkApiCheck.collectAsState()
+    val apiKeyPresent by viewModel.networkApiKeyPresent.collectAsState()
     val scanState by viewModel.remoteWifiScan.collectAsState()
     val scanBusy by viewModel.remoteWifiScanBusy.collectAsState()
     val status by viewModel.remoteHandshakeCapture.collectAsState()
@@ -101,46 +110,65 @@ internal fun RemotePmkidCaptureRoute(viewModel: MainViewModel) {
     val downloading by viewModel.remoteHandshakeDownloading.collectAsState()
     val artifact by viewModel.remoteHandshakeArtifact.collectAsState()
     val activeRemoteFeature by viewModel.remotePortalActiveFeature.collectAsState()
+    val operation by viewModel.remoteCaptureOperation.collectAsState()
+    val connectivity by viewModel.remoteManagementApConnectivity.collectAsState()
 
-    var targetBssid by rememberSaveable { mutableStateOf("") }
-    var targetSsid by rememberSaveable { mutableStateOf("") }
-    var targetChannel by rememberSaveable { mutableIntStateOf(6) }
+    val targetSelection = rememberRemoteTargetSelectionState()
     var targetExpanded by rememberSaveable { mutableStateOf(true) }
     var timeoutSeconds by rememberSaveable { mutableIntStateOf(60) }
+    var confirmStart by rememberSaveable { mutableStateOf(false) }
+    var confirmRedownload by rememberSaveable { mutableStateOf(false) }
 
-    val remoteApiReady = profile.expectedDeviceId.isNotBlank() &&
-        profile.apiUrl.isNotBlank() &&
-        (networkModeStatus.running || networkModeStatus.apiUp ||
-            networkApiCheck.kind == NetworkApiCheckKind.READY)
-    val scanJson = remember(scanState.networks) {
-        scanState.networks.map { network ->
-            JSONObject().apply {
-                put("ssid", network.ssid)
-                put("bssid", network.bssid)
-                put("channel", network.channel)
-                put("rssi", network.rssi)
-                put("security", network.security)
-            }
-        }
-    }
-    val validTarget = targetBssid.isNotBlank()
-    val canStart = remoteApiReady && validTarget && !busy && !scanState.scanning &&
-        !downloading && !status.captureActive && activeRemoteFeature == null
+    val artifactFileExists = artifact?.localPath
+        ?.takeIf { it.isNotBlank() }
+        ?.let { File(it).isFile } == true
+    val readinessInput = buildRemoteReadinessInput(
+        profile = profile,
+        activeTargetDeviceId = activeDeviceId,
+        networkStatus = networkModeStatus,
+        apiCheck = networkApiCheck,
+        apiKeyAvailable = apiKeyPresent,
+        connectivity = connectivity,
+        activeRemoteFeature = activeRemoteFeature != null,
+        operation = operation,
+        captureStatusReachable = status.reachable,
+    )
+    val readiness = resolveRemoteReadiness(readinessInput)
+    val gate = resolveRemoteCaptureActionGate(
+        readiness = readiness,
+        operation = operation,
+        scanning = scanState.scanning,
+        scanBusy = scanBusy,
+        captureBusy = busy,
+        downloading = downloading,
+        hasTarget = targetSelection.value.hasTarget,
+        apiCheckDetail = networkApiCheck.detail,
+    )
+    val canStart = gate.canStart && !status.captureActive
+
     val statusPmkid = if (status.pmkidReady && status.pmkidHex.length == 32) {
         CapturedPmkid(
             pmkidHex = status.pmkidHex.lowercase(Locale.US),
-            bssid = status.bssid.ifBlank { targetBssid },
+            bssid = status.bssid.ifBlank { targetSelection.value.bssid },
             station = status.station,
-            ssid = status.ssid.ifBlank { targetSsid },
+            ssid = status.ssid.ifBlank { targetSelection.value.ssid },
             source = "remote",
         )
     } else {
         null
     }
     val pmkid = artifact?.pmkid ?: statusPmkid
-    val pmkidArtifact = artifact?.takeIf { it.pmkid != null }
+    val validPmkid = pmkid?.takeIf { it.hasPmkid && !it.isAllZero }
+    val wpaLine = validPmkid?.let { Wpa22000Exporter.buildPmkidLine(it) }
+    val pmkid22000Path = validPmkid?.let {
+        File(
+            appContext.filesDir,
+            "Pcap/22000/" + targetPmkid22000FileName(it.ssid, it.bssid),
+        ).absolutePath
+    }
 
     LaunchedEffect(Unit) {
+        viewModel.refreshRemoteManagementApConnectivityImpl()
         viewModel.clearRemoteWifiScanImpl()
         viewModel.refreshRemoteHandshakeCaptureImpl()
     }
@@ -159,157 +187,28 @@ internal fun RemotePmkidCaptureRoute(viewModel: MainViewModel) {
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            activeRemoteFeature?.let { active ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Text(
-                        text = "A Remote ${active.label} session is active. " +
-                            "Stop it before starting PMKID Capture.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = StatusAmber,
-                        modifier = Modifier.padding(12.dp),
-                    )
-                }
-            }
+            RemoteCaptureOperationCard(
+                operation = operation,
+                onOpenWifiSettings = { openRemoteWifiSettings(context) },
+                onCancelWait = viewModel::cancelRemoteCaptureWaitImpl,
+            )
 
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = NrSurface),
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Column(Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Key,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp),
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = "Target access point",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = targetBssid.uppercase(Locale.US)
-                                    .ifBlank { "No target selected" },
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                ),
-                                color = NrOnSurfaceVariant,
-                            )
-                        }
-                        IconButton(onClick = { targetExpanded = !targetExpanded }) {
-                            Icon(
-                                imageVector = if (targetExpanded) {
-                                    Icons.Default.ExpandLess
-                                } else {
-                                    Icons.Default.ExpandMore
-                                },
-                                contentDescription = if (targetExpanded) {
-                                    "Collapse target access point selection"
-                                } else {
-                                    "Expand target access point selection"
-                                },
-                            )
-                        }
-                    }
-
-                    NrAnimatedVisibility(visible = targetExpanded) {
-                        Column {
-                            Spacer(Modifier.height(10.dp))
-                            OutlinedButton(
-                                onClick = viewModel::startRemoteWifiScanImpl,
-                                enabled = remoteApiReady && !scanBusy && !status.captureActive,
-                            ) {
-                                ScanButtonContent(
-                                    scanning = scanState.scanning || scanBusy,
-                                    idleLabel = "Scan remote WiFi",
-                                )
-                            }
-                            scanState.error.takeIf { it.isNotBlank() }?.let { error ->
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = error,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = StatusRed,
-                                )
-                            }
-                            if (scanJson.isNotEmpty()) {
-                                Spacer(Modifier.height(6.dp))
-                                ScanTargetList(
-                                    networks = scanJson,
-                                    selectedBssids = setOf(targetBssid.uppercase(Locale.US)),
-                                    onToggle = { network ->
-                                        targetBssid = network.optString("bssid")
-                                        targetSsid = network.optString("ssid")
-                                        targetChannel = network.optInt("channel", 6).coerceIn(1, 177)
-                                    },
-                                    enabled = !busy && !scanBusy && !status.captureActive,
-                                )
-                            }
-                            if (targetBssid.isNotBlank()) {
-                                Spacer(Modifier.height(8.dp))
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(NrSurfaceVariant, RoundedCornerShape(10.dp))
-                                        .border(0.5.dp, NrOutline, RoundedCornerShape(10.dp))
-                                        .padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = targetSsid.ifBlank { "(selected target)" },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Text(
-                                        text = "${targetBssid.uppercase(Locale.US)} · " +
-                                            "channel $targetChannel",
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            fontFamily = FontFamily.Monospace,
-                                        ),
-                                        color = NrOnSurface,
-                                    )
-                                }
-                            }
-                            if (!remoteApiReady) {
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = "Connect to the NRSuite Management AP to use Remote PMKID Capture.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = StatusAmber,
-                                )
-                            }
-                            if (activeRemoteFeature != null) {
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = "Stop the active Remote Portal/Evil Twin session first.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = StatusAmber,
-                                )
-                            } else if (!validTarget) {
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = "Select a remote target AP before starting.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = StatusAmber,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            RemoteTargetPicker(
+                readiness = readiness,
+                scanning = scanState.scanning,
+                scanBusy = scanBusy,
+                scanError = scanState.error,
+                networks = scanState.networks,
+                selection = targetSelection.value,
+                expanded = targetExpanded,
+                disabledReason = gate.disabledReason,
+                canInitiateScan = gate.canScan,
+                onToggleExpanded = { targetExpanded = !targetExpanded },
+                onScan = viewModel::startRemoteWifiScanImpl,
+                onCancelScan = viewModel::cancelRemoteWifiScanImpl,
+                onRefreshScan = viewModel::refreshRemoteWifiScanImpl,
+                onSelect = { targetSelection.value = it.toTargetSelection() },
+            )
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -325,7 +224,8 @@ internal fun RemotePmkidCaptureRoute(viewModel: MainViewModel) {
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = "Automatically sends an authentication and association " +
-                            "request with a randomized MAC to elicit the target AP's M1 PMKID.",
+                            "request with a randomized MAC to elicit the target AP's M1 PMKID. " +
+                            "The management AP will be taken offline during capture.",
                         style = MaterialTheme.typography.bodySmall,
                         color = NrOnSurfaceVariant,
                     )
@@ -349,84 +249,172 @@ internal fun RemotePmkidCaptureRoute(viewModel: MainViewModel) {
                 }
             }
 
-            if (status.captureActive || busy || downloading || pmkid != null ||
-                status.handshakeReady || status.error.isNotBlank() || pmkidArtifact != null
-            ) {
-                RemotePmkidResultCard(
-                    status = status,
-                    artifact = pmkidArtifact,
-                    pmkid = pmkid,
-                    downloading = downloading,
-                    canDownload = status.handshakeReady && status.sessionId != 0L && !downloading,
-                    onCopyWpa22000 = { line ->
-                        clipboard.copyWithToast(context, line, "WPA*01 line copied")
-                    },
-                    onSharePcap = { path -> shareRemotePmkidPcap(context, path) },
-                    onRefresh = viewModel::refreshRemoteHandshakeCaptureImpl,
-                    onDownload = { force ->
-                        viewModel.downloadRemoteHandshakeCaptureImpl(force = force)
-                    },
-                )
-            }
+            RemotePmkidResultCard(
+                status = status,
+                operation = operation,
+                pmkid = pmkid,
+                downloading = downloading,
+                onRefresh = viewModel::refreshRemoteHandshakeCaptureImpl,
+                onOpenWifiSettings = { openRemoteWifiSettings(context) },
+            )
+
+            RemoteCaptureArtifactPanel(
+                kind = RemoteCaptureKind.PMKID,
+                artifact = artifact,
+                fileExists = artifactFileExists,
+                captureReady = status.handshakeReady,
+                sessionId = status.sessionId,
+                downloading = downloading,
+                pmkid = validPmkid,
+                pmkid22000Path = pmkid22000Path,
+                onDownload = {
+                    if (artifactFileExists) {
+                        confirmRedownload = true
+                    } else {
+                        viewModel.downloadRemoteHandshakeCaptureImpl()
+                    }
+                },
+                onSharePcap = {
+                    artifact?.localPath?.let { path ->
+                        shareRemoteCaptureFile(
+                            context = context,
+                            path = path,
+                            chooserTitle = "Share PMKID PCAP",
+                        )
+                    }
+                },
+                onOpenCracker = {
+                    if (validPmkid != null) {
+                        val withSsid = validPmkid.withSsid(
+                            validPmkid.ssid.ifBlank {
+                                status.ssid.ifBlank { targetSelection.value.ssid }
+                            },
+                        )
+                        viewModel.setCrackerPmkidTargetImpl(withSsid)
+                        onOpenCracker()
+                    }
+                },
+                onCopy22000 = wpaLine?.let { line ->
+                    { clipboard.copyWithToast(context, line, "WPA*01 .22000 copied") }
+                },
+                onShare22000 = pmkid22000Path?.let { path ->
+                    {
+                        shareRemoteCaptureFile(
+                            context = context,
+                            path = path,
+                            chooserTitle = "Share PMKID .22000",
+                            mimeType = "text/plain",
+                            missingMessage = "No .22000 file has been saved yet.",
+                        )
+                    }
+                },
+            )
+
+            Spacer(Modifier.height(80.dp))
         }
 
-        ModuleActionFab(
-            onClick = {
-                if (canStart) {
-                    viewModel.startRemoteHandshakeCaptureImpl(
-                        ssid = targetSsid,
-                        bssid = targetBssid,
-                        channel = targetChannel,
-                        active = false,
-                        timeoutMs = timeoutSeconds * 1_000,
-                        pmkidMode = true,
+        if (profile.expectedDeviceId.isNotBlank() || activeDeviceId != null) {
+            ModuleActionFab(
+                onClick = {
+                    if (canStart) confirmStart = true
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(20.dp),
+                enabled = canStart && !status.captureActive && activeRemoteFeature == null,
+                statusAction = NrStatusAction.START,
+            ) {
+                if (busy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        strokeWidth = 2.5.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = "Start remote PMKID capture",
                     )
                 }
-            },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(20.dp),
-            enabled = canStart,
-        ) {
-            Icon(
-                imageVector = Icons.Default.PlayArrow,
-                contentDescription = "Start remote PMKID capture",
-            )
+            }
         }
+    }
+
+    if (confirmStart) {
+        val selection = targetSelection.value
+        AlertDialog(
+            onDismissRequest = { confirmStart = false },
+            title = { Text("Start remote PMKID capture?") },
+            text = {
+                Text(
+                    "The device will take its management AP offline, send association triggers " +
+                        "to ${selection.ssid.ifBlank { "(hidden)" }} (${selection.bssid}) for up to " +
+                        "${timeoutSeconds}s, then restore the AP.\n\n" +
+                        "Your phone may disconnect while capture runs. The app waits for the AP " +
+                        "to return and then fetches the PMKID result automatically.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmStart = false
+                        viewModel.startRemoteHandshakeCaptureImpl(
+                            ssid = selection.ssid,
+                            bssid = selection.bssid,
+                            channel = selection.channel,
+                            active = false,
+                            timeoutMs = timeoutSeconds * 1_000,
+                            pmkidMode = true,
+                        )
+                    },
+                ) { Text("Start") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmStart = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (confirmRedownload) {
+        RemoteRedownloadConfirmDialog(
+            kind = RemoteCaptureKind.PMKID,
+            onConfirm = {
+                confirmRedownload = false
+                viewModel.downloadRemoteHandshakeCaptureImpl(force = true)
+            },
+            onDismiss = { confirmRedownload = false },
+        )
     }
 }
 
 @Composable
 private fun RemotePmkidResultCard(
     status: RemoteHandshakeCaptureStatus,
-    artifact: RemoteHandshakeArtifact?,
+    operation: RemoteCaptureOperationState,
     pmkid: CapturedPmkid?,
     downloading: Boolean,
-    canDownload: Boolean,
-    onCopyWpa22000: (String) -> Unit,
-    onSharePcap: (String) -> Unit,
     onRefresh: () -> Unit,
-    onDownload: (force: Boolean) -> Unit,
+    onOpenWifiSettings: () -> Unit,
 ) {
+    val expectedOffline = operation.isExpectedOffline
     val allZero = pmkid?.isAllZero == true
     val hasUsablePmkid = pmkid != null && !allZero
     val m1Seen = status.m1Seen || pmkid != null
     val notVulnerable = (pmkid != null && allZero) ||
         (pmkid == null && status.m1Seen && !status.captureActive && !downloading)
-    val artifactPath = artifact?.localPath?.takeIf { File(it).isFile }
-    val wpaLine = if (hasUsablePmkid) {
-        pmkid?.let { Wpa22000Exporter.buildPmkidLine(it) }
-    } else {
-        null
-    }
     val statusColor = when {
+        operation.phase == RemoteCaptureOperationPhase.WAITING_FOR_MANAGEMENT_AP -> StatusAmber
         status.captureActive || downloading -> StatusInfo
         hasUsablePmkid -> StatusRed
         notVulnerable -> StatusNeutral
-        status.error.isNotBlank() -> StatusAmber
+        expectedOffline -> StatusAmber
+        status.error.isNotBlank() && !expectedOffline -> StatusAmber
         else -> StatusNeutral
     }
     val statusLabel = when {
+        operation.phase == RemoteCaptureOperationPhase.WAITING_FOR_MANAGEMENT_AP ->
+            "Waiting for AP"
+        operation.isExpectedOffline -> "Capture offline"
         downloading -> "Downloading"
         status.captureActive -> "Listening"
         hasUsablePmkid -> "Vulnerable"
@@ -435,6 +423,10 @@ private fun RemotePmkidResultCard(
         else -> "Idle"
     }
     val verdictMessage = when {
+        operation.phase == RemoteCaptureOperationPhase.WAITING_FOR_MANAGEMENT_AP ->
+            "Waiting for the management AP to return. PMKID status will refresh automatically."
+        operation.isExpectedOffline ->
+            "Capture is running on the device while the management AP is intentionally offline."
         hasUsablePmkid ->
             "PMKID leaked. The target AP is vulnerable to PMKID capture."
         pmkid != null && allZero ->
@@ -443,16 +435,26 @@ private fun RemotePmkidResultCard(
             "PMKID not leaked. The target AP's M1 frame did not include a PMKID KDE."
         status.captureActive -> "Listening for the target AP's M1 response…"
         status.error.isNotBlank() -> "No M1 response was received; PMKID status is unknown."
-        else -> "No PMKID result."
+        else -> "No PMKID result yet."
     }
     val verdictColor = when {
         hasUsablePmkid -> StatusRed
+        operation.isExpectedOffline -> StatusAmber
         notVulnerable -> NrOnSurfaceVariant
         status.captureActive -> StatusInfo
         else -> NrOnSurfaceVariant
     }
     val targetBssid = pmkid?.bssid?.takeIf { it.isNotBlank() } ?: status.bssid
     val targetSsid = pmkid?.ssid?.takeIf { it.isNotBlank() } ?: status.ssid
+    val technicalError = status.error.takeIf {
+        !expectedOffline &&
+            it.isNotBlank() &&
+            it !in setOf(
+                "no_pmkid_captured",
+                "no_m1_m2_captured",
+                "pmkid_not_leaked",
+            )
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -473,14 +475,6 @@ private fun RemotePmkidResultCard(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = NrOnSurface,
-                )
-            }
-
-            if (!status.reachable && status.message.isNotBlank()) {
-                Text(
-                    text = status.message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = StatusAmber,
                 )
             }
 
@@ -530,58 +524,6 @@ private fun RemotePmkidResultCard(
                 if (pmkid.station.isNotBlank()) {
                     RemoteValueRow("STATION", pmkid.station)
                 }
-                if (wpaLine != null) {
-                    Text(
-                        text = "WPA*01 .22000",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = NrOnSurfaceVariant,
-                    )
-                    Text(
-                        text = wpaLine,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                        ),
-                        color = NrOnSurface,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            if ((hasUsablePmkid && wpaLine != null) || artifactPath != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (hasUsablePmkid && wpaLine != null) {
-                        OutlinedButton(
-                            onClick = { onCopyWpa22000(wpaLine) },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ContentCopy,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("Copy .22000", maxLines = 1)
-                        }
-                    }
-                    if (artifactPath != null) {
-                        OutlinedButton(
-                            onClick = { onSharePcap(artifactPath) },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Share,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("Share PCAP", maxLines = 1)
-                        }
-                    }
-                }
             }
 
             if (targetBssid.isNotBlank()) {
@@ -596,37 +538,12 @@ private fun RemotePmkidResultCard(
                         Text(
                             text = targetSsid,
                             style = MaterialTheme.typography.bodySmall,
-                            color = NrOnSurface,
+                            color = NrOnSurfaceVariant,
                         )
                     }
                 }
             }
 
-            if (artifactPath != null || (hasUsablePmkid && pmkid != null && pmkid.ssid.isNotBlank())) {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = "CAPTURE FILES",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = NrOnSurfaceVariant,
-                    )
-                    artifactPath?.let { RemoteValueRow("PCAP", File(it).name) }
-                    if (hasUsablePmkid && pmkid != null && pmkid.ssid.isNotBlank()) {
-                        RemoteValueRow(
-                            "22000",
-                            "Pcap/22000/" + targetPmkid22000FileName(pmkid.ssid, pmkid.bssid),
-                        )
-                    }
-                }
-            }
-
-            val technicalError = status.error.takeIf {
-                it.isNotBlank() &&
-                    it !in setOf(
-                        "no_pmkid_captured",
-                        "no_m1_m2_captured",
-                        "pmkid_not_leaked",
-                    )
-            }
             if (technicalError != null) {
                 Text(
                     text = technicalError,
@@ -644,15 +561,26 @@ private fun RemotePmkidResultCard(
                     enabled = !downloading,
                     modifier = Modifier.weight(1f),
                 ) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
                     Text("Refresh status")
                 }
-                if (canDownload) {
+                if (!status.reachable && !operation.isExpectedOffline) {
                     OutlinedButton(
-                        onClick = { onDownload(artifact != null) },
-                        enabled = !downloading,
+                        onClick = onOpenWifiSettings,
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text(if (artifact == null) "Download PCAP" else "Download again")
+                        Icon(
+                            imageVector = Icons.Default.Wifi,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Wi-Fi settings", maxLines = 1)
                     }
                 }
             }
@@ -716,11 +644,7 @@ private fun RemotePmkidStatusLabel(label: String, color: Color) {
 }
 
 @Composable
-private fun RemoteValueRow(
-    label: String,
-    value: String,
-    valueColor: Color = NrOnSurface,
-) {
+private fun RemoteValueRow(label: String, value: String) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             text = label,
@@ -730,29 +654,7 @@ private fun RemoteValueRow(
         Text(
             text = value,
             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-            color = valueColor,
+            color = NrOnSurface,
         )
-    }
-}
-
-private fun shareRemotePmkidPcap(context: Context, path: String) {
-    val file = File(path)
-    if (!file.isFile) return
-    val uri = runCatching {
-        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    }.getOrNull()
-    if (uri == null) {
-        Toast.makeText(context, "Could not prepare the PCAP for sharing.", Toast.LENGTH_SHORT).show()
-        return
-    }
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "application/vnd.tcpdump.pcap"
-        putExtra(Intent.EXTRA_STREAM, uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    runCatching {
-        context.startActivity(Intent.createChooser(intent, "Share PMKID PCAP"))
-    }.onFailure {
-        Toast.makeText(context, "No app could share this PCAP.", Toast.LENGTH_SHORT).show()
     }
 }

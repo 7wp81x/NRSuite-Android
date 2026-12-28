@@ -61,7 +61,10 @@ internal fun ModuleRouteHost(
                         RemoteHandshakeCaptureModuleRoute(onNavigateModule = onNavigateModule)
                     }
                     activeModuleId == "remote_pmkid_capture" -> {
-                        RemotePmkidCaptureRoute(viewModel)
+                        RemotePmkidCaptureRoute(
+                            viewModel = viewModel,
+                            onOpenCracker = { onNavigateModule("wpa_cracker") },
+                        )
                     }
                     activeModuleId == "remote_portal" -> {
                         RemotePortalDemoModuleRoute()

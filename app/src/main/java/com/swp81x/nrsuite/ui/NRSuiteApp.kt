@@ -157,6 +157,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.swp81x.nrsuite.MainViewModel
 import com.swp81x.nrsuite.autoCheckNetworkTargetsImpl
+import com.swp81x.nrsuite.refreshRemoteManagementApConnectivityImpl
 import com.swp81x.nrsuite.manualCheckNetworkTargetsImpl
 import com.swp81x.nrsuite.checkNetworkApiImpl
 import com.swp81x.nrsuite.selectNetworkTargetImpl
@@ -858,6 +859,7 @@ fun NRSuiteApp() {
     }
     val connectionState by viewModel.connectionState.collectAsState()
     val networkApiCheck by viewModel.networkApiCheck.collectAsState()
+    val remoteCaptureOperation by viewModel.remoteCaptureOperation.collectAsState()
     val networkAutoChecking by viewModel.networkAutoChecking.collectAsState()
     val networkManualChecking by viewModel.networkManualChecking.collectAsState()
     val networkLastSuccessAtMs by viewModel.networkLastSuccessAtMs.collectAsState()
@@ -868,6 +870,7 @@ fun NRSuiteApp() {
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(1_000)
         while (true) {
+            viewModel.refreshRemoteManagementApConnectivityImpl()
             viewModel.autoCheckNetworkTargetsImpl()
             kotlinx.coroutines.delay(15_000)
         }
@@ -881,10 +884,12 @@ fun NRSuiteApp() {
     val connected = connectionState as? ConnectionState.Connected
     val usbWebModeActive = connected?.networkRunning == true && connected.networkMode == "ap"
     val clientModeActive = connected?.networkRunning == true && connected.networkMode == "sta"
+    val captureOfflineExpected = remoteCaptureOperation.isExpectedOffline
     val remoteRecentlyReady = networkApiCheck.kind == NetworkApiCheckKind.READY &&
         networkLastSuccessAtMs > 0L &&
         remoteClockMs - networkLastSuccessAtMs <= 30_000L
     val remoteKind = when {
+        captureOfflineExpected -> RemoteStatusKind.CHECKING
         remoteRecentlyReady -> RemoteStatusKind.READY
         networkManualChecking || networkApiCheck.kind == NetworkApiCheckKind.CHECKING ->
             RemoteStatusKind.CHECKING
@@ -893,6 +898,8 @@ fun NRSuiteApp() {
     val remoteStatus = RemoteStatusUi(
         kind = remoteKind,
         detail = when {
+            captureOfflineExpected ->
+                "Management AP temporarily offline while capture runs. Status syncs after reconnect."
             networkApiCheck.detail.isNotBlank() -> networkApiCheck.detail
             networkProfiles.isEmpty() && !usbWebModeActive ->
                 "Pair an NRSuite device over USB to configure the remote API."
@@ -914,9 +921,11 @@ fun NRSuiteApp() {
         heapMaxAllocBytes = networkApiCheck.heapMaxAllocBytes,
         lastCheckedAtMs = networkLastSuccessAtMs,
         apiUrl = activeNetworkProfile.apiUrl,
-        canCheck = networkProfiles.isNotEmpty() && !networkManualChecking,
-        canStopUsb = usbWebModeActive,
-        canStopRemote = remoteRecentlyReady,
+        canCheck = networkProfiles.isNotEmpty() &&
+            !networkManualChecking &&
+            !captureOfflineExpected,
+        canStopUsb = usbWebModeActive && !captureOfflineExpected,
+        canStopRemote = remoteRecentlyReady && !captureOfflineExpected,
         onCheck = { viewModel.manualCheckNetworkTargetsImpl() },
         onStopUsb = { viewModel.stopNetworkModeImpl() },
         onStopRemote = { viewModel.stopRemoteWebModeImpl() },

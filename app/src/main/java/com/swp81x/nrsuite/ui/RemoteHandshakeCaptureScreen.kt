@@ -1,9 +1,5 @@
 package com.swp81x.nrsuite.ui
 
-import android.content.Intent
-import android.provider.Settings
-import android.widget.Toast
-import androidx.core.content.FileProvider
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,24 +18,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -62,22 +50,27 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.NrSuiteApplication
-import com.swp81x.nrsuite.takePendingRemoteHandshakeTarget
+import com.swp81x.nrsuite.cancelRemoteCaptureWaitImpl
+import com.swp81x.nrsuite.cancelRemoteWifiScanImpl
 import com.swp81x.nrsuite.clearRemoteWifiScanImpl
 import com.swp81x.nrsuite.core.handshake.CapturedHandshakeEntry
-import com.swp81x.nrsuite.core.network.RemoteHandshakeArtifact
-import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
+import com.swp81x.nrsuite.core.network.RemoteCaptureKind
+import com.swp81x.nrsuite.core.network.RemoteCaptureOperationPhase
+import com.swp81x.nrsuite.core.network.RemoteCaptureOperationState
 import com.swp81x.nrsuite.core.network.RemoteHandshakeCaptureStatus
-import com.swp81x.nrsuite.core.network.RemoteWifiNetwork
+import com.swp81x.nrsuite.core.network.buildRemoteReadinessInput
+import com.swp81x.nrsuite.core.network.resolveRemoteCaptureActionGate
+import com.swp81x.nrsuite.core.network.resolveRemoteReadiness
+import com.swp81x.nrsuite.core.network.toTargetSelection
 import com.swp81x.nrsuite.downloadRemoteHandshakeCaptureImpl
 import com.swp81x.nrsuite.refreshRemoteHandshakeCaptureImpl
+import com.swp81x.nrsuite.refreshRemoteManagementApConnectivityImpl
 import com.swp81x.nrsuite.refreshRemoteWifiScanImpl
 import com.swp81x.nrsuite.startRemoteHandshakeCaptureImpl
 import com.swp81x.nrsuite.startRemoteWifiScanImpl
-import com.swp81x.nrsuite.ui.components.NrAnimatedVisibility
+import com.swp81x.nrsuite.takePendingRemoteHandshakeTarget
 import com.swp81x.nrsuite.ui.components.NrFilterChip
-import com.swp81x.nrsuite.ui.components.ScanButtonContent
-import com.swp81x.nrsuite.ui.components.ScanTargetList
+import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
@@ -85,7 +78,6 @@ import com.swp81x.nrsuite.ui.theme.StatusAmber
 import com.swp81x.nrsuite.ui.theme.StatusGreen
 import com.swp81x.nrsuite.ui.theme.StatusNeutral
 import com.swp81x.nrsuite.ui.theme.StatusRed
-import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 
@@ -101,79 +93,70 @@ internal fun RemoteHandshakeCaptureScreen(
         (appContext as NrSuiteApplication).controller
     }
     val profile by viewModel.networkModeProfile.collectAsState()
+    val activeDeviceId by viewModel.activeNetworkDeviceId.collectAsState()
     val status by viewModel.remoteHandshakeCapture.collectAsState()
     val busy by viewModel.remoteHandshakeCaptureBusy.collectAsState()
     val downloading by viewModel.remoteHandshakeDownloading.collectAsState()
     val artifact by viewModel.remoteHandshakeArtifact.collectAsState()
     val scanState by viewModel.remoteWifiScan.collectAsState()
     val scanBusy by viewModel.remoteWifiScanBusy.collectAsState()
-    val autoOpenWifiSettings by viewModel.remoteAutoOpenWifiSettings.collectAsState()
     val activeRemoteFeature by viewModel.remotePortalActiveFeature.collectAsState()
     val networkModeStatus by viewModel.networkModeStatus.collectAsState()
     val networkApiCheck by viewModel.networkApiCheck.collectAsState()
-    val remoteApiReady = profile.expectedDeviceId.isNotBlank() &&
-        profile.apiUrl.isNotBlank() &&
-        (networkModeStatus.running || networkModeStatus.apiUp ||
-            networkApiCheck.kind == NetworkApiCheckKind.READY)
+    val apiKeyPresent by viewModel.networkApiKeyPresent.collectAsState()
+    val operation by viewModel.remoteCaptureOperation.collectAsState()
+    val connectivity by viewModel.remoteManagementApConnectivity.collectAsState()
 
-    var targetBssid by rememberSaveable { mutableStateOf("") }
-    var targetSsid by rememberSaveable { mutableStateOf("") }
-    var targetChannel by rememberSaveable { mutableIntStateOf(6) }
+    val targetSelection = rememberRemoteTargetSelectionState()
     var activeCapture by rememberSaveable { mutableStateOf(false) }
     var timeoutSeconds by rememberSaveable { mutableIntStateOf(30) }
     var confirmStart by rememberSaveable { mutableStateOf(false) }
     var confirmRedownload by rememberSaveable { mutableStateOf(false) }
-    var showLoadMenu by rememberSaveable { mutableStateOf(false) }
-    var hasSeenRemoteReachable by rememberSaveable { mutableStateOf(false) }
-    var autoOpenedWifiSettings by rememberSaveable { mutableStateOf(false) }
     var targetExpanded by rememberSaveable { mutableStateOf(true) }
-    val hasSavedArtifact = artifact?.localPath
+
+    val artifactFileExists = artifact?.localPath
         ?.takeIf { it.isNotBlank() }
         ?.let { File(it).isFile } == true
-
-    val scanJson = remember(scanState.networks) {
-        scanState.networks.map { network ->
-            JSONObject().apply {
-                put("ssid", network.ssid)
-                put("bssid", network.bssid)
-                put("channel", network.channel)
-                put("rssi", network.rssi)
-                put("security", network.security)
-            }
-        }
-    }
-    val canStart = remoteApiReady && status.reachable &&
-        targetBssid.isNotBlank() && !busy && !scanState.scanning &&
-        activeRemoteFeature == null
+    val readinessInput = buildRemoteReadinessInput(
+        profile = profile,
+        activeTargetDeviceId = activeDeviceId,
+        networkStatus = networkModeStatus,
+        apiCheck = networkApiCheck,
+        apiKeyAvailable = apiKeyPresent,
+        connectivity = connectivity,
+        activeRemoteFeature = activeRemoteFeature != null,
+        operation = operation,
+        captureStatusReachable = status.reachable,
+    )
+    val readiness = resolveRemoteReadiness(readinessInput)
+    val gate = resolveRemoteCaptureActionGate(
+        readiness = readiness,
+        operation = operation,
+        scanning = scanState.scanning,
+        scanBusy = scanBusy,
+        captureBusy = busy,
+        downloading = downloading,
+        hasTarget = targetSelection.value.hasTarget,
+        apiCheckDetail = networkApiCheck.detail,
+    )
+    val canStart = gate.canStart && !status.captureActive
 
     LaunchedEffect(Unit) {
         // Consume a one-shot target passed from the Evil Twin screen.
         viewModel.takePendingRemoteHandshakeTarget()?.let { (prefillSsid, prefillBssid, prefillChannel) ->
-            targetSsid = prefillSsid
-            targetBssid = prefillBssid
-            targetChannel = prefillChannel
+            targetSelection.value = targetSelection.value.copy(
+                ssid = prefillSsid,
+                bssid = prefillBssid.uppercase(Locale.US),
+                channel = prefillChannel.coerceIn(1, 14),
+            )
         }
-        // Do not fetch a stale previous scan list on entry. Results appear only
-        // after the user explicitly runs a scan.
+        viewModel.refreshRemoteManagementApConnectivityImpl()
+        // Never reuse a stale scan list from a previous visit.
         viewModel.clearRemoteWifiScanImpl()
         viewModel.refreshRemoteHandshakeCaptureImpl()
     }
     LaunchedEffect(status.captureActive) {
         if (status.captureActive) targetExpanded = false
-    }
-    LaunchedEffect(status.reachable, autoOpenWifiSettings) {
-        if (status.reachable) {
-            hasSeenRemoteReachable = true
-            autoOpenedWifiSettings = false
-        } else if (hasSeenRemoteReachable && autoOpenWifiSettings && !autoOpenedWifiSettings) {
-            autoOpenedWifiSettings = true
-            runCatching {
-                activityContext.startActivity(
-                    Intent(Settings.ACTION_WIFI_SETTINGS)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
-            }
-        }
     }
     DisposableEffect(Unit) {
         onDispose { viewModel.clearRemoteWifiScanImpl() }
@@ -187,45 +170,27 @@ internal fun RemoteHandshakeCaptureScreen(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            activeRemoteFeature?.let { active ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant.copy(alpha = 0.55f)),
-                    border = BorderStroke(0.5.dp, StatusAmber.copy(alpha = 0.35f)),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Text(
-                        text = "A Remote ${active.label} session is active. " +
-                            "Stop it before starting Handshake Capture.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = StatusAmber,
-                        modifier = Modifier.padding(12.dp),
-                    )
-                }
-            }
-            CaptureTargetCard(
+            RemoteCaptureOperationCard(
+                operation = operation,
+                onOpenWifiSettings = { openRemoteWifiSettings(activityContext) },
+                onCancelWait = viewModel::cancelRemoteCaptureWaitImpl,
+            )
+
+            RemoteTargetPicker(
+                readiness = readiness,
                 scanning = scanState.scanning,
                 scanBusy = scanBusy,
-                scanEnabled = remoteApiReady && activeRemoteFeature == null,
-                scanDisabledMessage = if (!remoteApiReady) {
-                    "Connect to the NRSuite Management AP to use Remote Handshake Capture."
-                } else if (activeRemoteFeature != null) {
-                    "Another Remote session is active. Stop it before scanning."
-                } else {
-                    null
-                },
-                networks = scanJson,
-                error = scanState.error,
-                targetBssid = targetBssid,
+                scanError = scanState.error,
+                networks = scanState.networks,
+                selection = targetSelection.value,
                 expanded = targetExpanded,
+                disabledReason = gate.disabledReason,
+                canInitiateScan = gate.canScan,
                 onToggleExpanded = { targetExpanded = !targetExpanded },
                 onScan = viewModel::startRemoteWifiScanImpl,
+                onCancelScan = viewModel::cancelRemoteWifiScanImpl,
                 onRefreshScan = viewModel::refreshRemoteWifiScanImpl,
-                onSelect = { network ->
-                    targetBssid = network.optString("bssid")
-                    targetSsid = network.optString("ssid")
-                    targetChannel = network.optInt("channel", 6).coerceIn(1, 14)
-                },
+                onSelect = { targetSelection.value = it.toTargetSelection() },
             )
 
             CaptureModeCard(
@@ -237,67 +202,72 @@ internal fun RemoteHandshakeCaptureScreen(
 
             RemoteHandshakeStatusCard(
                 status = status,
+                operation = operation,
                 downloading = downloading,
-                artifactPath = artifact?.localPath.orEmpty(),
-                savedArtifact = artifact,
-                hasSavedArtifact = hasSavedArtifact,
-                artifactValid = artifact?.valid ?: true,
-                artifactValidationMessage = artifact?.validationMessage.orEmpty(),
                 onRefresh = viewModel::refreshRemoteHandshakeCaptureImpl,
+                onOpenWifiSettings = { openRemoteWifiSettings(activityContext) },
+            )
+
+            RemoteCaptureArtifactPanel(
+                kind = RemoteCaptureKind.HANDSHAKE,
+                artifact = artifact,
+                fileExists = artifactFileExists,
+                captureReady = status.handshakeReady,
+                sessionId = status.sessionId,
+                downloading = downloading,
                 onDownload = {
-                    if (hasSavedArtifact) {
+                    if (artifactFileExists) {
                         confirmRedownload = true
                     } else {
                         viewModel.downloadRemoteHandshakeCaptureImpl()
                     }
                 },
-                onOpenWifiSettings = {
-                    runCatching {
-                        activityContext.startActivity(
-                            Intent(Settings.ACTION_WIFI_SETTINGS)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                onSharePcap = {
+                    artifact?.localPath?.let { path ->
+                        shareRemoteCaptureFile(
+                            context = activityContext,
+                            path = path,
+                            chooserTitle = "Share handshake PCAP",
                         )
                     }
                 },
-                onShare = {
-                    artifact?.localPath?.takeIf { File(it).isFile }?.let { path ->
-                        shareRemoteHandshakePcap(activityContext, path)
-                    }
-                },
                 onOpenCracker = {
-                    artifact?.let { saved ->
+                    artifact?.localPath?.takeIf { File(it).isFile }?.let { path ->
+                        val saved = artifact ?: return@let
                         val entry = CapturedHandshakeEntry(
                             bssid = saved.bssid,
                             ssid = saved.ssid.ifBlank { status.ssid },
                             channel = status.channel,
-                            pcapPath = saved.localPath,
+                            pcapPath = path,
                             capturedAt = java.time.Instant.now().toString(),
+                            station = saved.station.takeIf { it.isNotBlank() },
                         )
                         viewModel.openCaptureInCracker(entry)
                         onOpenCracker()
                     }
                 },
-                onOpenEvilTwin = {
-                    if (artifact != null) onOpenEvilTwin()
-                },
-                onLoadMenuChange = { showLoadMenu = it },
-                showLoadMenu = showLoadMenu,
             )
+
+            if (artifact != null && artifactFileExists) {
+                OutlinedButton(
+                    onClick = { if (artifact != null) onOpenEvilTwin() },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Use handshake in Evil Twin")
+                }
+            }
 
             Spacer(Modifier.height(80.dp))
         }
 
-        if (profile.expectedDeviceId.isNotBlank() &&
-            profile.apiUrl.isNotBlank() &&
-            status.reachable
-        ) {
+        if (profile.expectedDeviceId.isNotBlank() || activeDeviceId != null) {
             ModuleActionFab(
                 onClick = { if (canStart) confirmStart = true },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(16.dp),
                 enabled = canStart && !status.captureActive && activeRemoteFeature == null,
-                statusAction = com.swp81x.nrsuite.ui.components.NrStatusAction.START,
+                statusAction = NrStatusAction.START,
             ) {
                 if (busy) {
                     CircularProgressIndicator(
@@ -313,14 +283,15 @@ internal fun RemoteHandshakeCaptureScreen(
     }
 
     if (confirmStart) {
+        val selection = targetSelection.value
         AlertDialog(
             onDismissRequest = { confirmStart = false },
             title = { Text("Start remote handshake capture?") },
             text = {
                 Text(
-                    "The device will hide its management AP, run a ${timeoutSeconds}s " +
-                        "capture for $targetSsid ($targetBssid), then restore the AP. " +
-                        "Your phone may disconnect during this operation.\n\n" +
+                    "The device will take its management AP offline, run a ${timeoutSeconds}s " +
+                        "capture for ${selection.ssid.ifBlank { "(hidden)" }} (${selection.bssid}), " +
+                        "then restore the AP. Your phone may disconnect during this operation.\n\n" +
                         if (activeCapture) {
                             "Active mode sends broadcast deauth frames to force a handshake."
                         } else {
@@ -333,9 +304,9 @@ internal fun RemoteHandshakeCaptureScreen(
                     onClick = {
                         confirmStart = false
                         viewModel.startRemoteHandshakeCaptureImpl(
-                            ssid = targetSsid,
-                            bssid = targetBssid,
-                            channel = targetChannel,
+                            ssid = selection.ssid,
+                            bssid = selection.bssid,
+                            channel = selection.channel,
                             active = activeCapture,
                             timeoutMs = timeoutSeconds * 1000,
                         )
@@ -349,145 +320,14 @@ internal fun RemoteHandshakeCaptureScreen(
     }
 
     if (confirmRedownload) {
-        AlertDialog(
-            onDismissRequest = { confirmRedownload = false },
-            title = { Text("Handshake already saved") },
-            text = {
-                Text(
-                    "A PCAP for this remote handshake is already saved in the app. " +
-                        "Downloading again will overwrite that saved file.",
-                )
+        RemoteRedownloadConfirmDialog(
+            kind = RemoteCaptureKind.HANDSHAKE,
+            onConfirm = {
+                confirmRedownload = false
+                viewModel.downloadRemoteHandshakeCaptureImpl(force = true)
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmRedownload = false
-                        viewModel.downloadRemoteHandshakeCaptureImpl(force = true)
-                    },
-                ) { Text("Overwrite") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmRedownload = false }) { Text("Keep existing") }
-            },
+            onDismiss = { confirmRedownload = false },
         )
-    }
-}
-
-private fun shareRemoteHandshakePcap(context: android.content.Context, path: String) {
-    val file = File(path)
-    if (!file.isFile) return
-    val uri = runCatching {
-        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    }.getOrNull()
-    if (uri == null) {
-        Toast.makeText(context, "Could not prepare the PCAP for sharing.", Toast.LENGTH_SHORT).show()
-        return
-    }
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "application/vnd.tcpdump.pcap"
-        putExtra(Intent.EXTRA_STREAM, uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    runCatching {
-        context.startActivity(Intent.createChooser(intent, "Share handshake PCAP"))
-    }.onFailure {
-        Toast.makeText(context, "No app could share this PCAP.", Toast.LENGTH_SHORT).show()
-    }
-}
-
-@Composable
-private fun CaptureTargetCard(
-    scanning: Boolean,
-    scanBusy: Boolean,
-    scanEnabled: Boolean,
-    scanDisabledMessage: String? = null,
-    networks: List<JSONObject>,
-    error: String,
-    targetBssid: String,
-    expanded: Boolean,
-    onToggleExpanded: () -> Unit,
-    onScan: () -> Unit,
-    onRefreshScan: () -> Unit,
-    onSelect: (JSONObject) -> Unit,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(12.dp),
-    ) {
-        Column(Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Default.Wifi,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(24.dp),
-                )
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Target access point", fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = targetBssid.ifBlank { "No target selected" },
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = NrOnSurfaceVariant,
-                    )
-                }
-                IconButton(onClick = onToggleExpanded) {
-                    Icon(
-                        imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = if (expanded) {
-                            "Collapse target access point selection"
-                        } else {
-                            "Expand target access point selection"
-                        },
-                    )
-                }
-            }
-            NrAnimatedVisibility(visible = expanded) {
-                Column {
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = onScan,
-                        enabled = scanEnabled && !scanning && !scanBusy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        ScanButtonContent(scanning = scanning, idleLabel = "Scan WiFi networks")
-                    }
-                    if (scanDisabledMessage != null) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = scanDisabledMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = StatusAmber,
-                        )
-                    }
-                    if (error.isNotBlank()) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(error, style = MaterialTheme.typography.bodySmall, color = StatusRed)
-                    }
-                    if (networks.isNotEmpty()) {
-                        Spacer(Modifier.height(6.dp))
-                        ScanTargetList(
-                            networks = networks,
-                            selectedBssids = setOf(targetBssid),
-                            onToggle = onSelect,
-                            enabled = scanEnabled && !scanning && !scanBusy,
-                        )
-                    }
-                    if (networks.isNotEmpty()) {
-                        Spacer(Modifier.height(4.dp))
-                        TextButton(
-                            onClick = onRefreshScan,
-                            enabled = scanEnabled && !scanning && !scanBusy,
-                        ) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Refresh results")
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -546,24 +386,15 @@ private fun CaptureModeCard(
 @Composable
 private fun RemoteHandshakeStatusCard(
     status: RemoteHandshakeCaptureStatus,
+    operation: RemoteCaptureOperationState,
     downloading: Boolean,
-    artifactPath: String,
-    savedArtifact: RemoteHandshakeArtifact?,
-    hasSavedArtifact: Boolean,
-    artifactValid: Boolean,
-    artifactValidationMessage: String,
     onRefresh: () -> Unit,
-    onDownload: () -> Unit,
     onOpenWifiSettings: () -> Unit,
-    onShare: () -> Unit,
-    onOpenCracker: () -> Unit,
-    onOpenEvilTwin: () -> Unit,
-    showLoadMenu: Boolean,
-    onLoadMenuChange: (Boolean) -> Unit,
 ) {
+    val expectedOffline = operation.isExpectedOffline
     val statusColor = when {
-        hasSavedArtifact -> if (artifactValid) StatusGreen else StatusAmber
         status.handshakeReady -> StatusGreen
+        expectedOffline -> StatusAmber
         status.captureActive -> StatusAmber
         status.reachable -> StatusNeutral
         else -> StatusRed
@@ -594,8 +425,6 @@ private fun RemoteHandshakeStatusCard(
     ) {
         if (status.captureActive && localDeadlineMs > 0L && status.updatedAtMs > 0L) {
             val serverDeadline = status.updatedAtMs + status.remainingMs
-            // The server samples remaining_ms before the response is delivered.
-            // Only correct downward; polling must never move the countdown forward.
             if (serverDeadline < localDeadlineMs - 2_500L) {
                 localDeadlineMs = serverDeadline
             }
@@ -613,25 +442,36 @@ private fun RemoteHandshakeStatusCard(
     }
     val captureWindowElapsed = status.captureActive && liveRemainingMs <= 0L
     val label = when {
-        hasSavedArtifact -> if (artifactValid) "Handshake saved" else "PCAP saved · validation warning"
+        operation.phase == RemoteCaptureOperationPhase.WAITING_FOR_MANAGEMENT_AP ->
+            "Waiting for management AP"
+        operation.isExpectedOffline -> "Management AP offline (expected)"
         status.handshakeReady -> "Capture ready"
         captureWindowElapsed -> "Reconnect to management AP"
         status.captureActive -> "Capturing handshake"
         status.message.contains("without a handshake", ignoreCase = true) ->
             "No handshake captured"
-        status.reachable -> "Ready to capture"
+        status.reachable && status.bssid.isNotBlank() -> "Ready to capture"
+        status.reachable -> "Ready"
         else -> "Reconnect needed"
     }
-    val statusMessage = if (captureWindowElapsed) {
-        "The capture window has ended. Reconnect your phone to the management AP, " +
-            "then tap Refresh to collect the result."
-    } else {
-        status.message
+    val statusMessage = when {
+        operation.isWaitingForReconnect ->
+            "Waiting for the management AP to return. Status and artifact sync automatically after reconnect."
+        operation.phase == RemoteCaptureOperationPhase.RECONNECTED ->
+            "Reconnected. Fetching capture status and artifact…"
+        captureWindowElapsed ->
+            "The capture window has ended. Reconnect your phone to the management AP, " +
+                "then tap Refresh to collect the result."
+        else -> status.message
     }
-    val distinctErrors = listOf(status.error, status.captureLastError)
-        .filter { it.isNotBlank() }
-        .distinct()
-    val displayErrors = distinctErrors
+    // Suppress generic API-unreachable errors during the intentional AP outage.
+    val distinctErrors = if (expectedOffline) {
+        emptyList()
+    } else {
+        listOf(status.error, status.captureLastError)
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
     val visibleStatusMessage = statusMessage.takeIf {
         it.isNotBlank() && it !in distinctErrors
     }
@@ -660,17 +500,23 @@ private fun RemoteHandshakeStatusCard(
                 Text(
                     text = message,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (captureWindowElapsed) StatusAmber else NrOnSurfaceVariant,
+                    color = if (captureWindowElapsed || expectedOffline) {
+                        StatusAmber
+                    } else {
+                        NrOnSurfaceVariant
+                    },
                 )
             }
-            displayErrors.forEach { error ->
+            distinctErrors.forEach { error ->
                 Text(
                     text = error,
                     style = MaterialTheme.typography.bodySmall,
                     color = StatusRed,
                 )
             }
-            val showLiveCaptureDetails = status.captureActive || status.handshakeReady
+            val showLiveCaptureDetails = status.captureActive ||
+                status.handshakeReady ||
+                operation.isExpectedOffline
             if (showLiveCaptureDetails) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     RemoteMetric("FRAMES", status.framesSeen.toString(), Modifier.weight(1f))
@@ -745,137 +591,17 @@ private fun RemoteHandshakeStatusCard(
                     )
                 }
             }
-            if (hasSavedArtifact) {
-                val successColor = if (artifactValid) StatusGreen else StatusAmber
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(successColor.copy(alpha = 0.10f), RoundedCornerShape(10.dp))
-                        .border(0.5.dp, successColor.copy(alpha = 0.40f), RoundedCornerShape(10.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = if (artifactValid) {
-                                Icons.Default.CheckCircle
-                            } else {
-                                Icons.Default.WarningAmber
-                            },
-                            contentDescription = null,
-                            tint = successColor,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = if (artifactValid) "Handshake captured" else "PCAP saved",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = if (artifactValid) {
-                                    "Downloaded and validated locally."
-                                } else {
-                                    "Saved, but no complete handshake was validated."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NrOnSurfaceVariant,
-                            )
-                        }
-                    }
-                    savedArtifact?.let { saved ->
-                        Text(
-                            text = listOf(
-                                saved.ssid.takeIf { it.isNotBlank() }?.let { "SSID $it" },
-                                saved.bssid.takeIf { it.isNotBlank() }?.let { "BSSID $it" },
-                            ).filterNotNull().joinToString(" · ").ifBlank { "Saved handshake PCAP" },
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            color = NrOnSurfaceVariant,
-                        )
-                        if (saved.fileSize > 0) {
-                            Text(
-                                text = "${formatRemoteFileSize(saved.fileSize)} · ${File(saved.localPath).name}",
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                color = NrOnSurfaceVariant,
-                            )
-                        }
-                    }
-                    if (!artifactValid) {
-                        Text(
-                            text = artifactValidationMessage.ifBlank {
-                                "Downloaded handshake could not be validated."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = StatusAmber,
-                        )
-                    }
-                }
-            } else if (artifactPath.isNotBlank()) {
-                Text(
-                    text = "Saved: ${File(artifactPath).name}",
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = NrOnSurfaceVariant,
-                )
-            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onRefresh, enabled = !downloading) {
                     Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Refresh")
+                    Text("Refresh status")
                 }
-                if (status.handshakeReady) {
-                    OutlinedButton(
-                        onClick = onDownload,
-                        enabled = status.sessionId != 0L && !downloading,
-                    ) {
-                        if (downloading) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (hasSavedArtifact) "Download again" else "Download PCAP")
-                    }
-                }
-            }
-            if (!status.reachable || captureWindowElapsed) {
-                OutlinedButton(onClick = onOpenWifiSettings, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Open Wi-Fi settings")
-                }
-            }
-            if (artifactPath.isNotBlank()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onShare) {
-                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Share")
-                    }
-                    Box {
-                        OutlinedButton(onClick = { onLoadMenuChange(true) }) {
-                            Text("Load to…")
-                        }
-                        DropdownMenu(
-                            expanded = showLoadMenu,
-                            onDismissRequest = { onLoadMenuChange(false) },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("WPA/WPA2 Cracker") },
-                                onClick = {
-                                    onLoadMenuChange(false)
-                                    onOpenCracker()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Evil Twin") },
-                                onClick = {
-                                    onLoadMenuChange(false)
-                                    onOpenEvilTwin()
-                                },
-                            )
-                        }
+                if (!status.reachable && !operation.isExpectedOffline) {
+                    OutlinedButton(onClick = onOpenWifiSettings) {
+                        Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Wi-Fi settings")
                     }
                 }
             }

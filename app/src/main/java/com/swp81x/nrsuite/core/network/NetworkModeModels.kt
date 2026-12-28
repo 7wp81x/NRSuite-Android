@@ -144,6 +144,8 @@ data class RemoteWifiNetwork(
     val channel: Int = 0,
     val rssi: Int = -127,
     val security: String = "",
+    val vendor: String = "",
+    val wps: Boolean = false,
 )
 
 data class RemoteWifiScanState(

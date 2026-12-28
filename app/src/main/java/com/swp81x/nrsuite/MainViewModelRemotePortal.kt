@@ -15,8 +15,22 @@ import com.swp81x.nrsuite.core.capture.targetCaptureFileName
 import com.swp81x.nrsuite.core.capture.targetPmkid22000FileName
 import com.swp81x.nrsuite.core.capture.targetPmkidCaptureFileName
 import com.swp81x.nrsuite.core.handshake.CapturedHandshakeEntry
+import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
+import com.swp81x.nrsuite.core.network.NetworkApiCheckResult
+import com.swp81x.nrsuite.core.network.RemoteCaptureFailureKind
+import com.swp81x.nrsuite.core.network.RemoteCaptureKind
+import com.swp81x.nrsuite.core.network.RemoteCaptureOperationPhase
+import com.swp81x.nrsuite.core.network.RemoteCaptureOperationState
 import com.swp81x.nrsuite.core.network.RemoteHandshakeArtifact
 import com.swp81x.nrsuite.core.network.RemoteHandshakeCaptureStatus
+import com.swp81x.nrsuite.core.network.accepted
+import com.swp81x.nrsuite.core.network.cancelled
+import com.swp81x.nrsuite.core.network.failed
+import com.swp81x.nrsuite.core.network.pollAttemptStarting
+import com.swp81x.nrsuite.core.network.reconnected
+import com.swp81x.nrsuite.core.network.requested
+import com.swp81x.nrsuite.core.network.synced
+import com.swp81x.nrsuite.core.network.transportLost
 import com.swp81x.nrsuite.core.network.RemotePortalEventEntry
 import com.swp81x.nrsuite.core.network.RemotePortalStatus
 import com.swp81x.nrsuite.core.network.RemotePortalSubmissionEntry
@@ -40,8 +54,11 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLConnection
 import java.net.URLEncoder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
@@ -900,7 +917,20 @@ internal fun MainViewModel.startRemoteHandshakeCaptureImpl(
     timeoutMs: Int,
     pmkidMode: Boolean = false,
 ) {
-    if (_remoteHandshakeCaptureBusy.value) return
+    if (_remoteHandshakeCaptureBusy.value ||
+        _remoteHandshakeDownloading.value ||
+        _remoteWifiScanBusy.value ||
+        remoteCaptureStartJob?.isActive == true ||
+        remoteHandshakePollJob?.isActive == true ||
+        _remoteCaptureOperation.value.isInProgress
+    ) {
+        _toastMessage.value = "Another remote operation is already in progress."
+        return
+    }
+    if (_remotePortalActiveFeature.value != null || _remotePortalBusy.value) {
+        _toastMessage.value = "Stop the active Remote Portal or Evil Twin session first."
+        return
+    }
     val cleanBssid = bssid.trim().uppercase()
     if (!Regex("^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$").matches(cleanBssid)) {
         _toastMessage.value = "Select a target access point first."
@@ -911,35 +941,51 @@ internal fun MainViewModel.startRemoteHandshakeCaptureImpl(
         _toastMessage.value = "Remote API is not paired. Verify the API key over USB first."
         return
     }
+    val nowMs = System.currentTimeMillis()
+    val kind = if (pmkidMode) RemoteCaptureKind.PMKID else RemoteCaptureKind.HANDSHAKE
     val safeTimeout = timeoutMs.coerceIn(5_000, 120_000)
+    val safeChannel = normalizeWifiChannel(channel, 6)
     val effectiveDeauth = if (pmkidMode) false else active
+
     _remoteHandshakeCaptureBusy.value = true
     _remoteHandshakeArtifact.value = null
     remoteHandshakeAutoDownloadArmed = false
     expectedRemoteHandshakeSessionId = 0L
+    _remoteCaptureOperation.value = RemoteCaptureOperationState().requested(
+        kind = kind,
+        ssid = ssid,
+        bssid = cleanBssid,
+        channel = safeChannel,
+        timeoutMs = safeTimeout,
+        nowMs = nowMs,
+    )
     _remoteHandshakeCapture.value = RemoteHandshakeCaptureStatus(
         reachable = true,
         captureActive = true,
         ssid = ssid,
         bssid = cleanBssid,
-        channel = channel,
+        channel = safeChannel,
         timeoutMs = safeTimeout,
         remainingMs = safeTimeout.toLong(),
         deauth = effectiveDeauth,
         pmkidMode = pmkidMode,
         message = if (pmkidMode) {
-            "Starting PMKID capture; the management AP will briefly disappear."
+            "Requesting PMKID capture; the management AP will briefly disappear."
         } else {
-            "Starting capture; the management AP will briefly disappear."
+            "Requesting capture; the management AP will briefly disappear."
         },
-        updatedAtMs = System.currentTimeMillis(),
+        updatedAtMs = nowMs,
     )
     remoteHandshakePollJob?.cancel()
-    scope.launch {
+    remoteHandshakePollJob = null
+    remoteCaptureStatusRefreshJob?.cancel()
+    remoteCaptureStatusRefreshJob = null
+    remoteCaptureStartJob?.cancel()
+    remoteCaptureStartJob = scope.launch {
         try {
             val query = buildString {
                 append("bssid=").append(queryEncode(cleanBssid))
-                append("&channel=").append(normalizeWifiChannel(channel, 6))
+                append("&channel=").append(safeChannel)
                 append("&timeout_ms=").append(safeTimeout)
                 append("&deauth=").append(if (effectiveDeauth) "true" else "false")
                 append("&pmkid=").append(if (pmkidMode) "true" else "false")
@@ -957,11 +1003,21 @@ internal fun MainViewModel.startRemoteHandshakeCaptureImpl(
                 }.getOrDefault(0L)
                 expectedRemoteHandshakeSessionId = sessionId
                 remoteHandshakeAutoDownloadArmed = sessionId > 0L
+                val acceptedAtMs = System.currentTimeMillis()
+                _remoteCaptureOperation.update {
+                    it.accepted(sessionId, acceptedAtMs)
+                }
                 if (sessionId > 0L) {
-                    _remoteHandshakeCapture.update { it.copy(sessionId = sessionId) }
+                    _remoteHandshakeCapture.update {
+                        it.copy(
+                            sessionId = sessionId,
+                            message = "Capture accepted. The management AP is going offline…",
+                            updatedAtMs = acceptedAtMs,
+                        )
+                    }
                 }
                 appendRemotePortalLogImpl(
-                    "Remote handshake capture started for $cleanBssid " +
+                    "Remote ${kind.label.lowercase()} capture started for $cleanBssid " +
                         "(${safeTimeout / 1000}s, session=$sessionId).",
                 )
                 _toastMessage.value = if (pmkidMode) {
@@ -978,9 +1034,18 @@ internal fun MainViewModel.startRemoteHandshakeCaptureImpl(
                 val error = response?.let {
                     remotePortalError(it.body, "Remote capture failed (HTTP ${it.code}).")
                 } ?: "Remote capture start timed out."
+                val failureKind = when {
+                    response?.code == 401 || response?.code == 403 ->
+                        RemoteCaptureFailureKind.AUTH_REJECTED
+                    response == null -> RemoteCaptureFailureKind.API_TIMEOUT
+                    else -> RemoteCaptureFailureKind.DEVICE_UNREACHABLE
+                }
+                _remoteCaptureOperation.update {
+                    it.failed(failureKind, error, System.currentTimeMillis())
+                }
                 _remoteHandshakeCapture.update {
                     it.copy(
-                        reachable = false,
+                        reachable = response != null,
                         captureActive = false,
                         message = error,
                         updatedAtMs = System.currentTimeMillis(),
@@ -988,113 +1053,341 @@ internal fun MainViewModel.startRemoteHandshakeCaptureImpl(
                 }
                 _toastMessage.value = error
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } finally {
             _remoteHandshakeCaptureBusy.value = false
         }
     }
 }
 
+private fun remoteCaptureStatusMessage(
+    parsed: RemoteHandshakeCaptureStatus,
+    kind: RemoteCaptureKind,
+): String = when {
+    parsed.captureActive && kind == RemoteCaptureKind.PMKID -> "Capturing PMKID…"
+    parsed.captureActive -> "Capturing handshake…"
+    parsed.pmkidReady && parsed.pmkidAllZero -> "Not vulnerable — PMKID not leaked."
+    parsed.pmkidReady -> "Vulnerable — PMKID leaked."
+    kind == RemoteCaptureKind.PMKID && parsed.m1Seen ->
+        "Not vulnerable — PMKID not leaked."
+    parsed.handshakeReady -> "Capture ready."
+    kind == RemoteCaptureKind.PMKID -> "Capture finished without an M1 response."
+    else -> "Capture finished without a handshake."
+}
+
 private suspend fun MainViewModel.pollRemoteHandshakeCaptureImpl(
     connection: RemotePortalConnection,
     timeoutMs: Int,
 ) {
-    val deadline = System.currentTimeMillis() + timeoutMs + 90_000L
-    while (System.currentTimeMillis() < deadline) {
-        delay(1_500)
+    val policy = remoteCapturePollingPolicy
+    val startedAtMs = _remoteCaptureOperation.value.startedAtMs
+        .takeIf { it > 0L }
+        ?: System.currentTimeMillis()
+    var attempt = 0
+    while (currentCoroutineContext().isActive) {
+        val nowMs = System.currentTimeMillis()
+        if (!policy.canAttempt(nowMs, startedAtMs, timeoutMs, attempt)) break
+        delay(policy.delayForAttempt(attempt))
+        if (!currentCoroutineContext().isActive) return
+
+        val pollAtMs = System.currentTimeMillis()
+        _remoteCaptureOperation.update { it.pollAttemptStarting(attempt, pollAtMs) }
         val response = remotePortalHttpRequest(
             connection,
             "GET",
             "/api/v1/remote/capture/status",
-            timeoutMs = 2_000,
+            timeoutMs = policy.requestTimeoutMs,
         )
-        val parsed = response?.takeIf { it.code in 200..299 }
-            ?.let { parseRemoteHandshakeCaptureStatus(it.body) }
-        if (parsed == null) {
+        if (response == null) {
+            // The management AP is expected to disappear during capture. Do
+            // not surface a generic API-unreachable error here.
+            val lostAtMs = System.currentTimeMillis()
+            _remoteCaptureOperation.update { it.transportLost(lostAtMs) }
             _remoteHandshakeCapture.update {
                 it.copy(
                     reachable = false,
                     message = "Waiting for the management AP to return…",
-                    updatedAtMs = System.currentTimeMillis(),
+                    updatedAtMs = lostAtMs,
                 )
             }
+            attempt++
             continue
         }
+        val parsed = response.takeIf { it.code in 200..299 }
+            ?.let { parseRemoteHandshakeCaptureStatus(it.body) }
+        if (parsed == null) {
+            // A real HTTP response means the AP returned. Do not hide an auth
+            // or protocol failure behind the expected-offline waiting state.
+            val failedAtMs = System.currentTimeMillis()
+            val authRejected = response.code == 401 || response.code == 403
+            val error = if (authRejected) {
+                "The device rejected the saved API key. Connect over USB and rotate the key."
+            } else if (response.code in 200..299) {
+                "Remote capture status returned an invalid response."
+            } else {
+                remotePortalError(
+                    response.body,
+                    "Remote capture status failed (HTTP ${response.code}).",
+                )
+            }
+            if (authRejected) {
+                _networkApiCheck.value = NetworkApiCheckResult(
+                    kind = NetworkApiCheckKind.UNAUTHORIZED,
+                    detail = error,
+                )
+            }
+            _remoteCaptureOperation.update {
+                it.failed(
+                    if (authRejected) {
+                        RemoteCaptureFailureKind.AUTH_REJECTED
+                    } else {
+                        RemoteCaptureFailureKind.DEVICE_UNREACHABLE
+                    },
+                    error,
+                    failedAtMs,
+                )
+            }
+            _remoteHandshakeCapture.update {
+                it.copy(
+                    captureActive = false,
+                    reachable = false,
+                    message = error,
+                    error = if (authRejected) "" else error,
+                    updatedAtMs = failedAtMs,
+                )
+            }
+            return
+        }
+
         val previousStatus = _remoteHandshakeCapture.value
-        _remoteHandshakeCapture.value = parsed.copy(
+        val kind = _remoteCaptureOperation.value.kind ?: RemoteCaptureKind.HANDSHAKE
+        val finalStatus = parsed.copy(
             ssid = parsed.ssid.ifBlank { previousStatus.ssid },
             bssid = parsed.bssid.ifBlank { previousStatus.bssid },
             station = parsed.station.ifBlank { previousStatus.station },
-            message = when {
-                parsed.captureActive && parsed.pmkidMode -> "Capturing PMKID…"
-                parsed.captureActive -> "Capturing handshake…"
-                parsed.pmkidReady && parsed.pmkidAllZero ->
-                    "Not vulnerable — PMKID not leaked."
-                parsed.pmkidReady -> "Vulnerable — PMKID leaked."
-                parsed.pmkidMode && parsed.m1Seen ->
-                    "Not vulnerable — PMKID not leaked."
-                parsed.handshakeReady -> "Handshake ready."
-                parsed.pmkidMode -> "Capture finished without an M1 response."
-                else -> "Capture finished without a handshake."
-            },
+            message = remoteCaptureStatusMessage(parsed, kind),
         )
-        if (!parsed.captureActive) {
-            val expected = expectedRemoteHandshakeSessionId
-            if (parsed.handshakeReady && expected > 0L && parsed.sessionId == expected) {
-                downloadRemoteHandshakeCaptureImpl(automatic = true)
-            } else if (parsed.handshakeReady) {
-                remoteHandshakeAutoDownloadArmed = false
-                expectedRemoteHandshakeSessionId = 0L
+        _remoteHandshakeCapture.value = finalStatus
+
+        if (parsed.captureActive) {
+            val activeAtMs = System.currentTimeMillis()
+            _remoteCaptureOperation.update { state ->
+                state.copy(
+                    phase = RemoteCaptureOperationPhase.CAPTURE_RUNNING,
+                    failure = RemoteCaptureFailureKind.NONE,
+                    message = "Capture running on the device; management AP is offline as expected.",
+                    updatedAtMs = activeAtMs,
+                )
             }
-            break
+            attempt++
+            continue
         }
+
+        val reconnectedAtMs = System.currentTimeMillis()
+        _remoteCaptureOperation.update { it.reconnected(reconnectedAtMs) }
+        val expected = expectedRemoteHandshakeSessionId
+        if (parsed.handshakeReady && expected > 0L && parsed.sessionId == expected) {
+            // Fetch status/artifact immediately on reconnect. The download
+            // path marks CAPTURE_RESULT_SYNCED when the local save completes.
+            downloadRemoteHandshakeCaptureImpl(automatic = true)
+        } else if (parsed.handshakeReady) {
+            remoteHandshakeAutoDownloadArmed = false
+            expectedRemoteHandshakeSessionId = 0L
+            _remoteCaptureOperation.update {
+                it.synced(reconnectedAtMs, finalStatus.message.ifBlank { "Capture result ready." })
+            }
+        } else {
+            remoteHandshakeAutoDownloadArmed = false
+            expectedRemoteHandshakeSessionId = 0L
+            _remoteCaptureOperation.update {
+                it.synced(
+                    reconnectedAtMs,
+                    finalStatus.message.ifBlank { "Capture finished without a saved artifact." },
+                )
+            }
+        }
+        return
     }
-    if (System.currentTimeMillis() >= deadline &&
-        _remoteHandshakeCapture.value.captureActive
-    ) {
-        _remoteHandshakeCapture.update {
-            it.copy(
-                captureActive = false,
-                reachable = false,
-                message = "No final status. Reconnect to the management AP and refresh.",
-                updatedAtMs = System.currentTimeMillis(),
-            )
-        }
+    if (!currentCoroutineContext().isActive) return
+    val timeoutAtMs = System.currentTimeMillis()
+    val message = "Capture window ended without a final status. " +
+        "Reconnect to the management AP and tap Refresh."
+    _remoteCaptureOperation.update {
+        it.failed(RemoteCaptureFailureKind.CAPTURE_TIMEOUT, message, timeoutAtMs)
+    }
+    _remoteHandshakeCapture.update {
+        it.copy(
+            captureActive = false,
+            reachable = false,
+            message = message,
+            updatedAtMs = timeoutAtMs,
+        )
     }
 }
 
 internal fun MainViewModel.refreshRemoteHandshakeCaptureImpl() {
-    val connection = remotePortalConnection() ?: return
-    scope.launch {
-        val response = remotePortalHttpRequest(
-            connection,
-            "GET",
-            "/api/v1/remote/capture/status",
-            timeoutMs = 3_000,
-        )
-        val parsed = response?.takeIf { it.code in 200..299 }
-            ?.let { parseRemoteHandshakeCaptureStatus(it.body) }
-        if (parsed != null) {
-            _remoteHandshakeCapture.value = parsed
-            val expected = expectedRemoteHandshakeSessionId
-            if (!parsed.captureActive && parsed.handshakeReady &&
-                expected > 0L && parsed.sessionId == expected
-            ) {
-                downloadRemoteHandshakeCaptureImpl(automatic = true)
-            } else if (!parsed.captureActive && parsed.handshakeReady &&
-                expected > 0L && parsed.sessionId != expected
-            ) {
-                remoteHandshakeAutoDownloadArmed = false
-                expectedRemoteHandshakeSessionId = 0L
-            }
-        } else {
+    if (remoteCaptureStatusRefreshJob?.isActive == true) return
+    val connection = remotePortalConnection() ?: run {
+        if (!_remoteCaptureOperation.value.isExpectedOffline) {
             _remoteHandshakeCapture.update {
                 it.copy(
                     reachable = false,
-                    message = "Reconnect to the management AP and refresh.",
+                    message = "Remote API is not paired. Verify the API key over USB.",
                     updatedAtMs = System.currentTimeMillis(),
                 )
             }
         }
+        return
+    }
+    remoteCaptureStatusRefreshJob = scope.launch {
+        try {
+            val response = remotePortalHttpRequest(
+                connection,
+                "GET",
+                "/api/v1/remote/capture/status",
+                timeoutMs = 3_000,
+            )
+            val parsed = response?.takeIf { it.code in 200..299 }
+                ?.let { parseRemoteHandshakeCaptureStatus(it.body) }
+            val nowMs = System.currentTimeMillis()
+            if (parsed == null) {
+                if (response == null) {
+                    if (_remoteCaptureOperation.value.isExpectedOffline) {
+                        _remoteCaptureOperation.update { it.transportLost(nowMs) }
+                        _remoteHandshakeCapture.update {
+                            it.copy(
+                                reachable = false,
+                                message = "Waiting for the management AP to return…",
+                                updatedAtMs = nowMs,
+                            )
+                        }
+                    } else {
+                        _remoteHandshakeCapture.update {
+                            it.copy(
+                                reachable = false,
+                                message = "Reconnect to the management AP and refresh.",
+                                updatedAtMs = nowMs,
+                            )
+                        }
+                    }
+                } else {
+                    val authRejected = response.code == 401 || response.code == 403
+                    val error = if (authRejected) {
+                        "The device rejected the saved API key. Connect over USB and rotate the key."
+                    } else if (response.code in 200..299) {
+                        "Remote capture status returned an invalid response."
+                    } else {
+                        remotePortalError(
+                            response.body,
+                            "Remote capture status failed (HTTP ${response.code}).",
+                        )
+                    }
+                    if (authRejected) {
+                        _networkApiCheck.value = NetworkApiCheckResult(
+                            kind = NetworkApiCheckKind.UNAUTHORIZED,
+                            detail = error,
+                        )
+                    }
+                    if (_remoteCaptureOperation.value.isInProgress) {
+                        _remoteCaptureOperation.update {
+                            it.failed(
+                                if (authRejected) {
+                                    RemoteCaptureFailureKind.AUTH_REJECTED
+                                } else {
+                                    RemoteCaptureFailureKind.DEVICE_UNREACHABLE
+                                },
+                                error,
+                                nowMs,
+                            )
+                        }
+                    }
+                    _remoteHandshakeCapture.update {
+                        it.copy(
+                            reachable = false,
+                            message = error,
+                            updatedAtMs = nowMs,
+                        )
+                    }
+                }
+                return@launch
+            }
+
+            val kind = _remoteCaptureOperation.value.kind ?: if (parsed.pmkidMode) {
+                RemoteCaptureKind.PMKID
+            } else {
+                RemoteCaptureKind.HANDSHAKE
+            }
+            val finalStatus = parsed.copy(
+                message = remoteCaptureStatusMessage(parsed, kind),
+            )
+            _remoteHandshakeCapture.value = finalStatus
+            val op = _remoteCaptureOperation.value
+            if (op.isExpectedOffline || op.phase == RemoteCaptureOperationPhase.RECONNECTED) {
+                _remoteCaptureOperation.update { it.reconnected(nowMs) }
+            }
+            val expected = expectedRemoteHandshakeSessionId
+            when {
+                parsed.captureActive -> {
+                    if (op.isExpectedOffline) {
+                        _remoteCaptureOperation.update {
+                            it.copy(
+                                phase = RemoteCaptureOperationPhase.CAPTURE_RUNNING,
+                                message = "Capture still running on the device…",
+                                updatedAtMs = nowMs,
+                            )
+                        }
+                    }
+                }
+                parsed.handshakeReady && expected > 0L && parsed.sessionId == expected -> {
+                    downloadRemoteHandshakeCaptureImpl(automatic = true)
+                }
+                parsed.handshakeReady -> {
+                    remoteHandshakeAutoDownloadArmed = false
+                    expectedRemoteHandshakeSessionId = 0L
+                    if (op.isInProgress || op.phase == RemoteCaptureOperationPhase.RECONNECTED) {
+                        _remoteCaptureOperation.update {
+                            it.synced(nowMs, finalStatus.message.ifBlank { "Capture result ready." })
+                        }
+                    }
+                }
+                op.isInProgress || op.phase == RemoteCaptureOperationPhase.RECONNECTED -> {
+                    remoteHandshakeAutoDownloadArmed = false
+                    expectedRemoteHandshakeSessionId = 0L
+                    _remoteCaptureOperation.update {
+                        it.synced(
+                            nowMs,
+                            finalStatus.message.ifBlank { "Capture finished without a saved artifact." },
+                        )
+                    }
+                }
+            }
+        } finally {
+            remoteCaptureStatusRefreshJob = null
+        }
+    }
+}
+
+/** Cancels only local waiting/polling; the device capture may still finish. */
+internal fun MainViewModel.cancelRemoteCaptureWaitImpl() {
+    remoteCaptureStartJob?.cancel()
+    remoteCaptureStartJob = null
+    remoteHandshakePollJob?.cancel()
+    remoteHandshakePollJob = null
+    remoteCaptureStatusRefreshJob?.cancel()
+    remoteCaptureStatusRefreshJob = null
+    remoteHandshakeAutoDownloadArmed = false
+    expectedRemoteHandshakeSessionId = 0L
+    val nowMs = System.currentTimeMillis()
+    if (_remoteCaptureOperation.value.isInProgress) {
+        _remoteCaptureOperation.update { it.cancelled(nowMs) }
+    }
+    _remoteHandshakeCapture.update {
+        it.copy(
+            captureActive = false,
+            message = "Stopped waiting for the management AP. Reconnect and tap Refresh to check the result.",
+            updatedAtMs = nowMs,
+        )
     }
 }
 
@@ -1115,8 +1408,11 @@ internal fun MainViewModel.downloadRemoteHandshakeCaptureImpl(
         if (automatic) {
             remoteHandshakeAutoDownloadArmed = false
             expectedRemoteHandshakeSessionId = 0L
+            _remoteCaptureOperation.update {
+                it.synced(System.currentTimeMillis(), "Capture result already saved locally.")
+            }
         } else {
-            _toastMessage.value = "Handshake PCAP is already saved. Use Download again to overwrite."
+            _toastMessage.value = "Capture PCAP is already saved. Use Download again to overwrite."
         }
         return
     }
@@ -1128,10 +1424,19 @@ internal fun MainViewModel.downloadRemoteHandshakeCaptureImpl(
             val downloaded = runCatching {
                 downloadRemoteHandshakePcap(connection, downloadId)
             }.getOrElse { failure ->
-                val message = "Could not download the remote handshake PCAP: " +
+                val message = "Could not download the remote capture PCAP: " +
                     (failure.message ?: failure.javaClass.simpleName)
                 _toastMessage.value = message
                 appendRemotePortalLogImpl(message)
+                val failedAtMs = System.currentTimeMillis()
+                _remoteCaptureOperation.update {
+                    it.copy(
+                        phase = RemoteCaptureOperationPhase.RECONNECTED,
+                        failure = RemoteCaptureFailureKind.DOWNLOAD_FAILED,
+                        message = message,
+                        updatedAtMs = failedAtMs,
+                    )
+                }
                 return@launch
             }
             val analysis = analyzeRemoteHandshakePcap(downloaded)
@@ -1191,6 +1496,12 @@ internal fun MainViewModel.downloadRemoteHandshakeCaptureImpl(
                 }
                 remoteHandshakeAutoDownloadArmed = false
                 expectedRemoteHandshakeSessionId = 0L
+                _remoteCaptureOperation.update {
+                    it.synced(
+                        System.currentTimeMillis(),
+                        "Not vulnerable — PMKID not leaked. No PCAP was saved.",
+                    )
+                }
                 _toastMessage.value = "PMKID not leaked. No PCAP was saved."
                 appendRemotePortalLogImpl("Remote PMKID not leaked; no PCAP retained.")
                 return@launch
@@ -1263,6 +1574,11 @@ internal fun MainViewModel.downloadRemoteHandshakeCaptureImpl(
             } else {
                 "Handshake"
             }
+            val finalMessage = if (deletedRemoteCopy) {
+                "$captureLabel saved and device copy cleared."
+            } else {
+                "$captureLabel saved, but the device copy could not be cleared."
+            }
             _remoteHandshakeCapture.update {
                 it.copy(
                     captureActive = false,
@@ -1270,16 +1586,15 @@ internal fun MainViewModel.downloadRemoteHandshakeCaptureImpl(
                     sessionId = 0L,
                     handshakeId = "",
                     reachable = true,
-                    message = if (deletedRemoteCopy) {
-                        "$captureLabel saved and device copy cleared."
-                    } else {
-                        "$captureLabel saved, but the device copy could not be cleared."
-                    },
+                    message = finalMessage,
                     updatedAtMs = System.currentTimeMillis(),
                 )
             }
             remoteHandshakeAutoDownloadArmed = false
             expectedRemoteHandshakeSessionId = 0L
+            _remoteCaptureOperation.update {
+                it.synced(System.currentTimeMillis(), finalMessage)
+            }
             _toastMessage.value = when {
                 finalPmkid != null && !handshakeValid && pmkidNotLeaked ->
                     "PMKID not leaked. PCAP saved as $fileName."
@@ -1320,6 +1635,14 @@ internal fun MainViewModel.startRemotePortalImpl(
     handshakeId: String = "",
 ) {
     if (_remotePortalBusy.value) return
+    if (_remoteCaptureOperation.value.isInProgress ||
+        _remoteHandshakeCaptureBusy.value ||
+        _remoteHandshakeDownloading.value ||
+        _remoteWifiScanBusy.value
+    ) {
+        _toastMessage.value = "Stop the active remote capture or scan before starting a portal session."
+        return
+    }
     val cleanSsid = ssid.trim()
     if (cleanSsid.isBlank() || cleanSsid.length > 32) {
         _toastMessage.value = "Enter a valid SSID (1-32 characters)."
@@ -1639,6 +1962,8 @@ private fun parseRemoteScanNetworks(body: String): Pair<Int, List<RemoteWifiNetw
                 channel = item.optInt("channel", 0),
                 rssi = item.optInt("rssi", -127),
                 security = item.optString("security", ""),
+                vendor = item.optString("vendor", ""),
+                wps = item.optBoolean("wps", false),
             )
         }
     }
@@ -1666,12 +1991,24 @@ private suspend fun MainViewModel.loadRemoteScanResults(
     val scanId = status.optInt("scan_id", 0)
     val total = status.optInt("count", 0)
     val scanError = status.optString("error", "")
-    if (scanId <= 0 || total <= 0 || scanError.isNotBlank()) {
+    if (scanId <= 0 || scanError.isNotBlank()) {
         return RemoteWifiScanState(
             scanning = false,
             scanId = scanId,
             total = total,
             error = scanError.ifBlank { "No remote scan results." },
+            updatedAtMs = System.currentTimeMillis(),
+        )
+    }
+    if (total <= 0) {
+        // A completed scan can legitimately have zero APs. This is an empty
+        // state in the shared picker, not an error card.
+        return RemoteWifiScanState(
+            scanning = false,
+            scanId = scanId,
+            total = 0,
+            networks = emptyList(),
+            error = "",
             updatedAtMs = System.currentTimeMillis(),
         )
     }
@@ -1703,16 +2040,35 @@ private suspend fun MainViewModel.loadRemoteScanResults(
 }
 
 internal fun MainViewModel.startRemoteWifiScanImpl() {
-    if (_remoteWifiScanBusy.value) return
+    if (_remoteWifiScanBusy.value || remoteWifiScanJob?.isActive == true) return
+    if (_remoteCaptureOperation.value.isInProgress ||
+        _remoteHandshakeCaptureBusy.value ||
+        _remoteHandshakeDownloading.value
+    ) {
+        _toastMessage.value = "Finish or cancel the active remote capture before scanning."
+        return
+    }
+    if (_remotePortalActiveFeature.value != null || _remotePortalBusy.value) {
+        _toastMessage.value = "Stop the active Remote Portal or Evil Twin session before scanning."
+        return
+    }
     val connection = remotePortalConnection() ?: run {
         _toastMessage.value = "Remote API is not paired."
         return
     }
+    val nowMs = System.currentTimeMillis()
+    val generation = ++remoteWifiScanGeneration
+    remoteWifiScanJob?.cancel()
     _remoteWifiScanBusy.value = true
-    _remoteWifiScan.update {
-        it.copy(scanning = true, error = "", updatedAtMs = System.currentTimeMillis())
-    }
-    scope.launch {
+    // Clear the previous scan list before starting so stale APs can never be
+    // selected as if they belonged to the new scan.
+    _remoteWifiScan.value = RemoteWifiScanState(
+        scanning = true,
+        updatedAtMs = nowMs,
+    )
+    remoteWifiScanJob = scope.launch {
+        val policy = remoteScanPolicy
+        val startedAtMs = System.currentTimeMillis()
         try {
             val response = remotePortalHttpRequest(
                 connection,
@@ -1734,46 +2090,78 @@ internal fun MainViewModel.startRemoteWifiScanImpl() {
                 return@launch
             }
             var consecutiveMisses = 0
-            repeat(15) {
-                delay(1_000)
-                val loaded = loadRemoteScanResults(connection)
-                if (loaded == null) {
-                    consecutiveMisses += 1
-                    if (consecutiveMisses < 3) return@repeat
+            while (currentCoroutineContext().isActive) {
+                if (policy.isTimedOut(startedAtMs, System.currentTimeMillis())) {
                     _remoteWifiScan.update {
                         it.copy(
                             scanning = false,
-                            error = "Lost Remote API connection during scan after 3 retries.",
+                            error = "Remote scan timed out.",
                             updatedAtMs = System.currentTimeMillis(),
                         )
                     }
                     return@launch
                 }
+                delay(policy.pollIntervalMs)
+                val loaded = loadRemoteScanResults(connection)
+                if (loaded == null) {
+                    consecutiveMisses += 1
+                    if (policy.shouldAbortAfterMisses(consecutiveMisses)) {
+                        _remoteWifiScan.update {
+                            it.copy(
+                                scanning = false,
+                                error = "Lost Remote API connection during scan after " +
+                                    "${policy.maxConsecutiveMisses} retries.",
+                                updatedAtMs = System.currentTimeMillis(),
+                            )
+                        }
+                        return@launch
+                    }
+                    continue
+                }
                 consecutiveMisses = 0
                 _remoteWifiScan.value = loaded
                 if (!loaded.scanning) return@launch
             }
-            _remoteWifiScan.update {
-                it.copy(
-                    scanning = false,
-                    error = "Remote scan timed out.",
-                    updatedAtMs = System.currentTimeMillis(),
-                )
+        } catch (cancelled: CancellationException) {
+            if (generation == remoteWifiScanGeneration) {
+                _remoteWifiScan.update {
+                    it.copy(scanning = false, updatedAtMs = System.currentTimeMillis())
+                }
             }
+            throw cancelled
         } finally {
-            _remoteWifiScanBusy.value = false
+            if (generation == remoteWifiScanGeneration) {
+                remoteWifiScanJob = null
+                _remoteWifiScanBusy.value = false
+            }
         }
     }
 }
 
+internal fun MainViewModel.cancelRemoteWifiScanImpl() {
+    remoteWifiScanGeneration++
+    remoteWifiScanJob?.cancel()
+    remoteWifiScanJob = null
+    _remoteWifiScanBusy.value = false
+    _remoteWifiScan.update {
+        it.copy(
+            scanning = false,
+            error = "",
+            updatedAtMs = System.currentTimeMillis(),
+        )
+    }
+}
+
 internal fun MainViewModel.refreshRemoteWifiScanImpl() {
-    if (_remoteWifiScanBusy.value) return
+    if (_remoteWifiScanBusy.value || remoteWifiScanJob?.isActive == true) return
+    if (_remoteCaptureOperation.value.isInProgress) return
     val connection = remotePortalConnection() ?: run {
         _toastMessage.value = "Remote API is not paired."
         return
     }
+    val generation = ++remoteWifiScanGeneration
     _remoteWifiScanBusy.value = true
-    scope.launch {
+    remoteWifiScanJob = scope.launch {
         try {
             var loaded: RemoteWifiScanState? = null
             for (attempt in 0 until 4) {
@@ -1792,12 +2180,16 @@ internal fun MainViewModel.refreshRemoteWifiScanImpl() {
             } else {
                 _remoteWifiScan.value = loaded
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } finally {
-            _remoteWifiScanBusy.value = false
+            if (generation == remoteWifiScanGeneration) {
+                remoteWifiScanJob = null
+                _remoteWifiScanBusy.value = false
+            }
         }
     }
 }
-
 
 internal fun MainViewModel.setRemoteHtmlFileImpl(uri: android.net.Uri, name: String?) {
     val displayName = name?.let { safeSafBasename(it, "HTML template.html") }
@@ -1951,5 +2343,8 @@ private suspend fun MainViewModel.uploadRemoteHtmlTemplateSuspend(
 
 
 internal fun MainViewModel.clearRemoteWifiScanImpl() {
+    // Leaving/re-entering a capture screen clears stale scan results and
+    // cancels any scan still owned by the previous screen.
+    cancelRemoteWifiScanImpl()
     _remoteWifiScan.value = RemoteWifiScanState()
 }
