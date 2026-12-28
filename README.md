@@ -2,14 +2,16 @@
   <img src="screenshots/banner.png" width="180" alt="NRSuite app logo">
 </p>
 
-# NRSuite
+<h1 align="center">NRSuite</h1>
 
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
-[![Documentation](https://img.shields.io/badge/docs-NRSuite--Docs-3DDC84?logo=readthedocs&logoColor=white)](https://7wp81x.github.io/NRSuite-Docs/)
-[![Platform: Android](https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84?logo=android&logoColor=white)](#requirements)
-[![Firmware: ESP32](https://img.shields.io/badge/firmware-ESP32-E7352C?logo=espressif&logoColor=white)](https://github.com/7wp81x/nrsuite-firmware)
-[![Status: Released](https://img.shields.io/badge/status-released-brightgreen.svg)](../../releases)
-[![Discord](https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.gg/xzrPDEWSBN)
+<p align="center">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL v3"></a>
+  <a href="https://7wp81x.github.io/NRSuite-Docs/"><img src="https://img.shields.io/badge/docs-NRSuite--Docs-3DDC84?logo=readthedocs&amp;logoColor=white" alt="Documentation"></a>
+  <a href="#requirements"><img src="https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84?logo=android&amp;logoColor=white" alt="Platform: Android 7.0+"></a>
+  <a href="https://github.com/7wp81x/nrsuite-firmware"><img src="https://img.shields.io/badge/firmware-ESP32-E7352C?logo=espressif&amp;logoColor=white" alt="Firmware: ESP32"></a>
+  <a href="../../releases"><img src="https://img.shields.io/badge/status-released-brightgreen.svg" alt="Status: Released"></a>
+  <a href="https://discord.gg/xzrPDEWSBN"><img src="https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
+</p>
 
 **NRSuite turns a phone and a cheap ESP32 board into a portable Wi-Fi/BLE security research platform** - no laptop required.
 
