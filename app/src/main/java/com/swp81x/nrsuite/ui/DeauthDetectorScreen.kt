@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
@@ -64,8 +65,10 @@ import com.swp81x.nrsuite.core.wifi.NetworkTarget
 import com.swp81x.nrsuite.core.wifi.WifiBand
 import com.swp81x.nrsuite.ui.util.rssiToProximity
 import com.swp81x.nrsuite.ui.util.threatProximityColor
-import com.swp81x.nrsuite.ui.components.ScanButtonContent
 import com.swp81x.nrsuite.ui.components.NetworkTargetRow
+import com.swp81x.nrsuite.ui.components.SelectedTargetInfoCard
+import com.swp81x.nrsuite.ui.components.TargetListEmptyCard
+import com.swp81x.nrsuite.ui.components.TargetScanButton
 import com.swp81x.nrsuite.ui.components.ChannelModeToggle
 import com.swp81x.nrsuite.ui.components.ModuleStatusCard
 import com.swp81x.nrsuite.ui.components.ModuleStatusState
@@ -102,7 +105,10 @@ fun DeauthDetectorScreen(
     channel: Int,
     onSelectTarget: (NetworkTarget) -> Unit,
     onScanClick: () -> Unit,
+    onStopScan: () -> Unit,
     isScanning: Boolean,
+    scanActive: Boolean,
+    moduleStartPending: Boolean = false,
     onFeedFilterChange: (DeauthFeedFilter) -> Unit,
     onClearFeed: () -> Unit,
     onStart: (WifiBand) -> Unit,
@@ -117,8 +123,8 @@ fun DeauthDetectorScreen(
     var confirmStart by remember { mutableStateOf(false) }
     var band by rememberSaveable { mutableStateOf(WifiBand.AUTO) }
 
-    LaunchedEffect(running) {
-        if (running) configExpanded = false
+    LaunchedEffect(running, moduleStartPending) {
+        if (running || moduleStartPending) configExpanded = false
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -165,8 +171,26 @@ fun DeauthDetectorScreen(
                 fiveGhzAvailable = fiveGhzAvailable,
                 fiveGhzUnavailableMessage = fiveGhzUnavailableMessage,
                 onScanClick = onScanClick,
+                onStopScan = onStopScan,
+                scanActive = scanActive,
                 onSelectTarget = onSelectTarget,
             )
+
+            if (!configExpanded && selectedTarget != null) {
+                Spacer(Modifier.height(10.dp))
+                SelectedTargetInfoCard(
+                    ssid = selectedTarget.ssid,
+                    bssid = selectedTarget.bssid,
+                    channel = selectedTarget.channel,
+                    rssi = selectedTarget.rssi,
+                    security = selectedTarget.security,
+                    wps = selectedTarget.wps,
+                    wpsLockState = selectedTarget.wpsLockState,
+                    vendor = selectedTarget.vendor,
+                    ouiWhitelisted = selectedTarget.ouiWhitelisted,
+                    ouiBlacklisted = selectedTarget.ouiBlacklisted,
+                )
+            }
 
             Spacer(Modifier.height(10.dp))
 
@@ -189,6 +213,7 @@ fun DeauthDetectorScreen(
         if (connected) {
             ModuleActionFab(
                 onClick = {
+                    if (moduleStartPending) return@ModuleActionFab
                     if (running) {
                         onStop()
                     } else if (canStart) {
@@ -198,13 +223,21 @@ fun DeauthDetectorScreen(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(16.dp),
-                enabled = running || (canStart && !isScanning),
+                enabled = running || canStart,
                 statusAction = if (running) NrStatusAction.STOP else NrStatusAction.START,
             ) {
-                Icon(
-                    imageVector = if (running) Icons.Default.Stop else Icons.Default.PlayArrow,
-                    contentDescription = null,
-                )
+                if (moduleStartPending) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (running) Icons.Default.Stop else Icons.Default.PlayArrow,
+                        contentDescription = null,
+                    )
+                }
             }
         }
     }
@@ -227,6 +260,7 @@ fun DeauthDetectorScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
+                        configExpanded = false
                         onStart(band)
                         confirmStart = false
                     },
@@ -404,6 +438,7 @@ private fun ConfigZone(
     scanResults: List<NetworkTarget>,
     selectedTarget: NetworkTarget?,
     isScanning: Boolean,
+    scanActive: Boolean,
     onToggle: () -> Unit,
     onChannelModeChange: (DeauthChannelMode) -> Unit,
     onBandSelected: (WifiBand) -> Unit,
@@ -412,6 +447,7 @@ private fun ConfigZone(
     fiveGhzAvailable: Boolean,
     fiveGhzUnavailableMessage: String,
     onScanClick: () -> Unit,
+    onStopScan: () -> Unit,
     onSelectTarget: (NetworkTarget) -> Unit,
 ) {
     val controlsEnabled = connected && !running
@@ -490,23 +526,35 @@ private fun ConfigZone(
                     Spacer(Modifier.height(10.dp))
 
                     if (channelMode == DeauthChannelMode.TARGETED) {
-                        OutlinedButton(
-                            onClick = onScanClick,
-                            enabled = controlsEnabled && !isScanning,
-                        ) {
-                            ScanButtonContent(
-                                scanning = isScanning,
-                                idleLabel = "Scan WiFi for targets",
+                        TargetScanButton(
+                            scanActive = scanActive,
+                            scanning = isScanning,
+                            enabled = controlsEnabled,
+                            onStartScan = onScanClick,
+                            onStopScan = onStopScan,
+                        )
+                        selectedTarget?.let { target ->
+                            Spacer(Modifier.height(8.dp))
+                            SelectedTargetInfoCard(
+                                ssid = target.ssid,
+                                bssid = target.bssid,
+                                channel = target.channel,
+                                rssi = target.rssi,
+                                security = target.security,
+                                wps = target.wps,
+                                wpsLockState = target.wpsLockState,
+                                vendor = target.vendor,
+                                ouiWhitelisted = target.ouiWhitelisted,
+                                ouiBlacklisted = target.ouiBlacklisted,
                             )
                         }
-
+                        Spacer(Modifier.height(6.dp))
                         if (scanResults.isNotEmpty()) {
-                            Spacer(Modifier.height(6.dp))
                             LazyColumn(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 280.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    .heightIn(max = 300.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 items(scanResults, key = { it.bssid }) { target ->
                                     NetworkTargetRow(
@@ -516,15 +564,22 @@ private fun ConfigZone(
                                         rssi = target.rssi,
                                         security = target.security,
                                         wps = target.wps,
+                                        wpsLockState = target.wpsLockState,
                                         vendor = target.vendor,
                                         ouiWhitelisted = target.ouiWhitelisted,
                                         ouiBlacklisted = target.ouiBlacklisted,
                                         selected = selectedTarget?.bssid == target.bssid,
-                                        enabled = controlsEnabled && !isScanning,
+                                        enabled = controlsEnabled,
                                         onClick = { onSelectTarget(target) },
                                     )
                                 }
                             }
+                        } else {
+                            TargetListEmptyCard(
+                                scanning = scanActive,
+                                title = "No target list yet",
+                                message = "Scan WiFi networks to populate the list.",
+                            )
                         }
 
                     } else {

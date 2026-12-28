@@ -16,6 +16,10 @@ import org.json.JSONObject
 // Deauth detector state and command handling.
 
 internal fun MainViewModel.startDeauthDetectorImpl(band: WifiBand = WifiBand.AUTO) {
+    if (deferStartUntilContinuousScanStopped("Deauth Detector") {
+            startDeauthDetectorImpl(band)
+        }
+    ) return
     val activeSession = session
     if (activeSession == null) {
         appendLog("Connect to a device before starting the deauth detector.")
@@ -98,6 +102,7 @@ internal fun MainViewModel.startDeauthDetectorImpl(band: WifiBand = WifiBand.AUT
             _deauthDetectorFramesPerSecond.value = 0
             updateForegroundService()
             appendLog("Failed to start deauth detector: ${response?.optString("msg") ?: "timeout"}")
+            resumeContinuousScanAfterModuleImpl()
         }
     }
 }
@@ -134,6 +139,7 @@ internal fun MainViewModel.stopDeauthDetectorImpl() {
         } else {
             appendLog("Deauth detector stop request sent, but the device did not confirm.")
         }
+        resumeContinuousScanAfterModuleImpl()
     }
 }
 

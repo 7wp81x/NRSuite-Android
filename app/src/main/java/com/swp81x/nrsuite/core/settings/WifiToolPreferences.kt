@@ -8,6 +8,11 @@ data class StoredWifiAsset(
     val name: String,
 )
 
+data class StoredWifiScanPreferences(
+    val autoScanOnModuleOpen: Boolean = false,
+    val resumeScanAfterModule: Boolean = false,
+)
+
 data class StoredWifiAutoAuditConfig(
     val wpsPixiePreferenceEnabled: Boolean = true,
     val pmkidEnabled: Boolean = true,
@@ -30,6 +35,18 @@ data class StoredWifiAutoAuditConfig(
 class WifiToolPreferences(context: Context) {
     private val preferences: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun loadWifiScanPreferences(): StoredWifiScanPreferences = StoredWifiScanPreferences(
+        autoScanOnModuleOpen = preferences.getBoolean(KEY_SCAN_AUTO_OPEN, false),
+        resumeScanAfterModule = preferences.getBoolean(KEY_SCAN_RESUME_AFTER_MODULE, false),
+    )
+
+    fun saveWifiScanPreferences(config: StoredWifiScanPreferences) {
+        preferences.edit()
+            .putBoolean(KEY_SCAN_AUTO_OPEN, config.autoScanOnModuleOpen)
+            .putBoolean(KEY_SCAN_RESUME_AFTER_MODULE, config.resumeScanAfterModule)
+            .apply()
+    }
 
     fun loadAutoAuditConfig(): StoredWifiAutoAuditConfig = StoredWifiAutoAuditConfig(
         wpsPixiePreferenceEnabled = preferences.getBoolean(KEY_AUDIT_WPS, true),
@@ -93,6 +110,8 @@ class WifiToolPreferences(context: Context) {
 
     private companion object {
         const val PREFS_NAME = "nrsuite_wifi_tool_preferences"
+        const val KEY_SCAN_AUTO_OPEN = "scan_auto_open"
+        const val KEY_SCAN_RESUME_AFTER_MODULE = "scan_resume_after_module"
         const val KEY_AUDIT_WPS = "audit_wps"
         const val KEY_AUDIT_PMKID = "audit_pmkid"
         const val KEY_AUDIT_CRACKER = "audit_cracker"

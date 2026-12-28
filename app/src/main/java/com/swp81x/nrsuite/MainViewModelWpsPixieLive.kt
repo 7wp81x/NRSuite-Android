@@ -115,6 +115,10 @@ internal fun MainViewModel.setAutoPixieEnabledImpl(enabled: Boolean) {
 }
 
 internal fun MainViewModel.startAutoPixieImpl(includeWeakTargets: Boolean = false) {
+    if (deferStartUntilContinuousScanStopped("Auto Pixie") {
+            startAutoPixieImpl(includeWeakTargets)
+        }
+    ) return
     val activeSession = session
     val current = _wpsPixieLive.value
     if (activeSession == null) {
@@ -189,6 +193,10 @@ internal fun MainViewModel.startAutoPixieImpl(includeWeakTargets: Boolean = fals
 }
 
 internal fun MainViewModel.scanWpsTargetsImpl() {
+    scanWpsTargetsOnceImpl(preserveExisting = false)
+}
+
+internal fun MainViewModel.scanWpsTargetsOnceImpl(preserveExisting: Boolean) {
     val activeSession = session
     if (activeSession == null) {
         appendLog("WPS Pixie: connect to a device before scanning.", level = LogLevel.ERROR)
@@ -199,25 +207,34 @@ internal fun MainViewModel.scanWpsTargetsImpl() {
     ) {
         return
     }
+    if (!preserveExisting && !ensureRadioIdle("WPS Pixie Dust")) return
     wpsTargetScanJob?.cancel()
+    wpsScanBatchSeen.clear()
     wifiScanDestination = WifiScanDestination.WPS
-    _wpsPixieLive.update {
-        it.copy(
-            scanning = true,
-            targets = emptyList(),
-            selectedTarget = null,
-            autoPixieTargets = emptyList(),
-            material = null,
-            firstHalfValid = null,
-            recoveredPin = null,
-            psk = null,
-            error = null,
-            stage = "",
-            progressLog = emptyList(),
-        )
+    _wpsPixieLive.update { state ->
+        if (preserveExisting) {
+            state.copy(scanning = true, error = null)
+        } else {
+            state.copy(
+                scanning = true,
+                targets = emptyList(),
+                selectedTarget = null,
+                autoPixieTargets = emptyList(),
+                material = null,
+                firstHalfValid = null,
+                recoveredPin = null,
+                psk = null,
+                error = null,
+                stage = "",
+                progressLog = emptyList(),
+            )
+        }
     }
-    logWpsPixieLive("Scanning for WPS-enabled access points...")
+    if (!preserveExisting) {
+        logWpsPixieLive("Scanning for WPS-enabled access points...")
+    }
     wpsTargetScanJob = scope.launch {
+        var scanOk = false
         try {
             val scan = runWpsLockScanWithRecovery(
                 activeSession,
@@ -228,6 +245,7 @@ internal fun MainViewModel.scanWpsTargetsImpl() {
             val wpsTargetCount = _wpsPixieLive.value.targets.count { it.wps }
             val keepPartial = shouldKeepWpsScanResults(scan.receivedCount, visibleTargetCount)
             if (scan.response?.optBoolean("ok") == true) {
+                scanOk = true
                 if (shouldRetryWpsTargetScan(scan.reportedCount, scan.receivedCount)) {
                     appendLog(
                         "WPS Pixie: scan returned ${scan.reportedCount} target(s) but only " +
@@ -241,14 +259,16 @@ internal fun MainViewModel.scanWpsTargetsImpl() {
                             "result(s) received; $wpsTargetCount WPS target(s) visible.",
                     )
                 } else {
-                    logWpsPixieLive(
-                        "Scan complete: $wpsTargetCount WPS target(s) " +
-                            "from $visibleTargetCount result(s).",
-                    )
-                    appendLog(
-                        "WPS Pixie: WPS scan complete ($wpsTargetCount WPS target(s) " +
-                            "from $visibleTargetCount result(s)).",
-                    )
+                    if (!preserveExisting) {
+                        logWpsPixieLive(
+                            "Scan complete: $wpsTargetCount WPS target(s) " +
+                                "from $visibleTargetCount result(s).",
+                        )
+                        appendLog(
+                            "WPS Pixie: WPS scan complete ($wpsTargetCount WPS target(s) " +
+                                "from $visibleTargetCount result(s)).",
+                        )
+                    }
                 }
             } else if (keepPartial) {
                 appendLog(
@@ -268,14 +288,20 @@ internal fun MainViewModel.scanWpsTargetsImpl() {
             if (wifiScanDestination == WifiScanDestination.WPS) {
                 wifiScanDestination = null
             }
+            val seen = wpsScanBatchSeen.toSet()
             _wpsPixieLive.update { state ->
+                val filtered = if (preserveExisting && scanOk) {
+                    state.targets.filter { it.bssid.uppercase() in seen && it.rssi >= -95 }
+                } else {
+                    state.targets
+                }
+                val selected = state.selectedTarget?.let { current ->
+                    filtered.firstOrNull { it.bssid.equals(current.bssid, ignoreCase = true) }
+                }
                 state.copy(
                     scanning = false,
-                    autoPixieTargets = if (state.autoPixieEnabled) {
-                        buildWpsPixieAutoQueue(state.targets)
-                    } else {
-                        state.autoPixieTargets
-                    },
+                    targets = filtered,
+                    selectedTarget = selected,
                 )
             }
             wpsTargetScanJob = null
@@ -290,6 +316,10 @@ internal fun MainViewModel.observeWpsScanTargetImpl(target: NetworkTarget) {
     val openNetwork = target.security.equals("OPEN", ignoreCase = true) ||
         target.security.equals("NONE", ignoreCase = true)
     val normalized = target.copy(wps = target.wps && !openNetwork)
+    val previous = _wpsPixieLive.value.targets.firstOrNull {
+        it.bssid.equals(normalized.bssid, ignoreCase = true)
+    }
+    wpsScanBatchSeen.add(normalized.bssid.uppercase())
     _wpsPixieLive.update { state ->
         state.copy(
             targets = (state.targets.filterNot {
@@ -297,7 +327,7 @@ internal fun MainViewModel.observeWpsScanTargetImpl(target: NetworkTarget) {
             } + normalized).sortedByDescending { it.rssi },
         )
     }
-    if (normalized.wps) {
+    if (normalized.wps && previous?.wps != true) {
         logWpsPixieLive(
             "WPS target: ${normalized.ssid.ifBlank { "(hidden)" }} (${normalized.bssid})",
         )
@@ -305,6 +335,7 @@ internal fun MainViewModel.observeWpsScanTargetImpl(target: NetworkTarget) {
 }
 
 internal fun MainViewModel.observeWpsLockScanTargetImpl(ap: com.swp81x.nrsuite.core.wps.WpsLockAccessPoint) {
+    wpsScanBatchSeen.add(ap.bssid.uppercase())
     val target = NetworkTarget(
         ssid = ap.ssid,
         bssid = ap.bssid,
@@ -317,6 +348,9 @@ internal fun MainViewModel.observeWpsLockScanTargetImpl(ap: com.swp81x.nrsuite.c
         ouiBlacklisted = ap.ouiBlacklisted,
         wpsLockState = ap.lockState,
     )
+    val previous = _wpsPixieLive.value.targets.firstOrNull {
+        it.bssid.equals(ap.bssid, ignoreCase = true)
+    }
     _wpsPixieLive.update { state ->
         state.copy(
             targets = (state.targets.filterNot {
@@ -324,9 +358,11 @@ internal fun MainViewModel.observeWpsLockScanTargetImpl(ap: com.swp81x.nrsuite.c
             } + target).sortedByDescending { it.rssi },
         )
     }
-    logWpsPixieLive(
-        "WPS target: ${ap.ssid.ifBlank { "(hidden)" }} (${ap.bssid}) · ${ap.lockState.name.lowercase().replace('_', ' ')}",
-    )
+    if (previous == null || previous.wpsLockState != target.wpsLockState) {
+        logWpsPixieLive(
+            "WPS target: ${ap.ssid.ifBlank { "(hidden)" }} (${ap.bssid}) · ${ap.lockState.name.lowercase().replace('_', ' ')}",
+        )
+    }
 }
 
 internal fun MainViewModel.selectWpsTargetImpl(target: NetworkTarget) {
@@ -424,6 +460,10 @@ internal fun MainViewModel.startWpsPixieLiveAttemptImpl(
     sourceOverride: WpsPinSource? = null,
     reuseMac: Boolean = false,
 ) {
+    if (deferStartUntilContinuousScanStopped("WPS Pixie Dust") {
+            startWpsPixieLiveAttemptImpl(pinOverride, sourceOverride, reuseMac)
+        }
+    ) return
     val activeSession = session
     val state = _wpsPixieLive.value
     val target = state.selectedTarget
@@ -576,8 +616,8 @@ internal fun MainViewModel.stopWpsPixieLiveAttemptImpl() {
             error = null,
         )
     }
-    if (activeSession != null) {
-        scope.launch {
+    scope.launch {
+        if (activeSession != null) {
             runCatching {
                 activeSession.sendCommand(
                     "WPS_PIXIE_STOP",
@@ -586,6 +626,7 @@ internal fun MainViewModel.stopWpsPixieLiveAttemptImpl() {
                 )
             }
         }
+        resumeContinuousScanAfterModuleImpl()
     }
 }
 
@@ -682,6 +723,7 @@ internal fun MainViewModel.handleWpsPixieLiveEventImpl(event: JSONObject) {
                     )
                 }
                 failCurrentAutoPixieTarget(failure)
+                resumeContinuousScanAfterModuleImpl()
                 return
             }
             startAutomaticWpsPixieCrack(material)
@@ -1405,6 +1447,7 @@ private fun MainViewModel.completeAutoPixieWithPsk(pin: String, psk: String) {
         )
     }
     logWpsPixieLive("Auto Pixie: first PSK recovered; remaining targets were not attempted.")
+    resumeContinuousScanAfterModuleImpl()
 }
 
 private fun MainViewModel.finishAutoPixieQueue() {
@@ -1439,6 +1482,7 @@ private fun MainViewModel.finishAutoPixieQueue() {
     }
     logWpsPixieLive(summary)
     appendLog("WPS Pixie: $summary")
+    resumeContinuousScanAfterModuleImpl()
 }
 
 internal fun MainViewModel.clearWpsPixieLiveLogImpl() {

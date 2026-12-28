@@ -73,6 +73,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeveloperBoard
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
@@ -794,16 +795,37 @@ internal fun CategoryCard(
 }
 
 @Composable
-private fun ModuleInfoTag(label: String) {
-    Text(
-        text = label,
-        style = MaterialTheme.typography.labelSmall,
-        color = NrOnSurfaceVariant,
+private fun WifiBandCapabilityPill(
+    label: String,
+    active: Boolean,
+) {
+    val tint = if (active) StatusGreen else StatusNeutral
+    Row(
         modifier = Modifier
-            .background(NrSurfaceVariant, RoundedCornerShape(7.dp))
-            .border(1.dp, NrOutline.copy(alpha = 0.30f), RoundedCornerShape(7.dp))
-            .padding(horizontal = 8.dp, vertical = 5.dp),
-    )
+            .background(
+                tint.copy(alpha = if (active) 0.16f else 0.08f),
+                RoundedCornerShape(50),
+            )
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (active) {
+            Icon(
+                imageVector = Icons.Default.Check,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(12.dp),
+            )
+            Spacer(Modifier.width(3.dp))
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (active) tint else NrOnSurfaceVariant,
+            maxLines = 1,
+        )
+    }
 }
 
 @Composable
@@ -890,6 +912,8 @@ internal fun CategoryModulesScreen(
     onOpenModule: (String) -> Unit,
     modifier: Modifier = Modifier,
     showWifiFilters: Boolean = false,
+    wifi24Available: Boolean = false,
+    wifi5Available: Boolean = false,
     remoteModules: List<ModuleCardSpec> = emptyList(),
     wifiGroupFilter: Int = 0,
     onWifiGroupFilterSelected: (Int) -> Unit = {},
@@ -981,8 +1005,8 @@ internal fun CategoryModulesScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    ModuleInfoTag("2.4 GHz")
-                    ModuleInfoTag("5 GHz")
+                    WifiBandCapabilityPill("2.4 GHz", active = wifi24Available)
+                    WifiBandCapabilityPill("5 GHz", active = wifi5Available)
                     if (remoteUi.remoteModeActive) {
                         RemoteModePill(ready = remoteUi.kind == RemoteStatusKind.READY)
                     }

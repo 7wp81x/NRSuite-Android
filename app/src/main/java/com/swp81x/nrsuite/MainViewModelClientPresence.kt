@@ -21,6 +21,10 @@ internal fun MainViewModel.startClientPresenceImpl(
     intervalMs: Int,
     band: WifiBand = WifiBand.AUTO,
 ) {
+    if (deferStartUntilContinuousScanStopped("Client Detector") {
+            startClientPresenceImpl(mode, fixed, channel, targetBssid, intervalMs, band)
+        }
+    ) return
     val activeSession = session
     if (activeSession == null) {
         appendLog("Connect to a device before starting client detection.")
@@ -94,6 +98,7 @@ internal fun MainViewModel.startClientPresenceImpl(
             )
         } else {
             appendLog("Failed to start client detection: ${response?.optString("msg") ?: "timeout"}")
+            resumeContinuousScanAfterModuleImpl()
         }
     }
 }
@@ -112,6 +117,7 @@ internal fun MainViewModel.stopClientPresenceImpl() {
         } else {
             appendLog("Client detection stop request sent without confirmation.")
         }
+        resumeContinuousScanAfterModuleImpl()
     }
 }
 

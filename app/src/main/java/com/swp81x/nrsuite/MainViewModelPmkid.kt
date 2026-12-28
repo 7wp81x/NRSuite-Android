@@ -50,6 +50,10 @@ data class PmkidCaptureUiState(
 )
 
 internal fun MainViewModel.startPmkidCaptureImpl(request: PmkidCaptureRequest) {
+    if (deferStartUntilContinuousScanStopped("PMKID Capture") {
+            startPmkidCaptureImpl(request)
+        }
+    ) return
     val activeSession = session
     if (activeSession == null) {
         _pmkidCaptureState.update { it.copy(error = "Connect to a device first.") }
@@ -286,6 +290,7 @@ internal fun MainViewModel.stopPmkidCaptureImpl(timedOut: Boolean = false) {
             }
         }
         _pmkidCaptureState.update { it.copy(stopping = false) }
+        resumeContinuousScanAfterModuleImpl()
     }
 }
 

@@ -65,6 +65,10 @@ fun WifiConfigScreen(
     onDeleteOuiRule: (id: String) -> Unit = {},
     remoteAutoOpenWifiSettings: Boolean = false,
     onRemoteAutoOpenWifiSettingsChange: (Boolean) -> Unit = {},
+    autoScanOnModuleOpen: Boolean = false,
+    onAutoScanOnModuleOpenChange: (Boolean) -> Unit = {},
+    resumeScanAfterModule: Boolean = false,
+    onResumeScanAfterModuleChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -220,6 +224,52 @@ fun WifiConfigScreen(
             onAddOuiRule = onAddOuiRule,
             onDeleteOuiRule = onDeleteOuiRule,
         )
+
+        Spacer(Modifier.height(10.dp))
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = NrSurface),
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+                Text("Target scanning", fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Scan automatically on module open")
+                        Text(
+                            "Start a foreground WiFi scan when entering WiFi target modules.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NrOnSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = autoScanOnModuleOpen,
+                        onCheckedChange = onAutoScanOnModuleOpenChange,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Resume scan after module stops")
+                        Text(
+                            "Restart a scan that was running before a module started, unless Stop scan was pressed.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NrOnSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = resumeScanAfterModule,
+                        onCheckedChange = onResumeScanAfterModuleChange,
+                    )
+                }
+            }
+        }
 
         Spacer(Modifier.height(10.dp))
 

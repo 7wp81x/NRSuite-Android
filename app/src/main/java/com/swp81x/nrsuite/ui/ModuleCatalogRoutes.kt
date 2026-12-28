@@ -50,6 +50,7 @@ internal fun CategoryModulesRoute(
     val exportDirectoryName by viewModel.exportDirectoryName.collectAsState()
     val rfid by viewModel.rfid.collectAsState()
     val connectionState by viewModel.connectionState.collectAsState()
+    val wifiCapabilities = rememberWifiRouteCapabilities(viewModel)
 
     CategoryModulesHost(
         viewModel = viewModel,
@@ -81,6 +82,8 @@ internal fun CategoryModulesRoute(
         onOpenSensorConfig = { onNavigateModule("sensor_config") },
         usbWebModeActive = (connectionState as? com.swp81x.nrsuite.core.session.ConnectionState.Connected)
             ?.networkRunning == true,
+        wifi24Available = wifiCapabilities.isDeviceConnected,
+        wifi5Available = wifiCapabilities.wifi5Available,
     )
 }
 
@@ -111,6 +114,8 @@ private fun CategoryModulesHost(
     onOpenCc1101Config: () -> Unit,
     onOpenSensorConfig: () -> Unit,
     usbWebModeActive: Boolean,
+    wifi24Available: Boolean,
+    wifi5Available: Boolean,
 ) {
     val categoryModules = when (selectedCategory) {
         "WiFi" -> {
@@ -135,6 +140,8 @@ private fun CategoryModulesHost(
         modules = categoryModules,
         onOpenModule = onOpenModule,
         showWifiFilters = selectedCategory == "WiFi",
+        wifi24Available = wifi24Available,
+        wifi5Available = wifi5Available,
         remoteModules = if (selectedCategory == "WiFi") {
             val ids = when (wifiGroupFilter) {
                 1 -> REMOTE_ATTACK_MODULE_IDS

@@ -8,6 +8,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.swp81x.nrsuite.CaptureOverwritePrompt
+import com.swp81x.nrsuite.ContinuousScanMode
 import com.swp81x.nrsuite.MainViewModel
 import com.swp81x.nrsuite.UsbCaptureMode
 import com.swp81x.nrsuite.core.eapol.EapolHandshake
@@ -25,6 +26,8 @@ internal fun CaptureModulesRoute(
     capturePath: String?,
     handshake: EapolHandshake,
     scanning: Boolean,
+    scanActive: Boolean,
+    moduleStartPending: Boolean = false,
     networks: List<JSONObject>,
     allowedChannels: List<Int>,
     showBandSelector: Boolean,
@@ -41,8 +44,11 @@ internal fun CaptureModulesRoute(
             captureBytes = captureBytes,
             capturePath = capturePath,
             scanning = scanning,
+            scanActive = scanActive,
+            moduleStartPending = moduleStartPending,
             networks = networks,
-            onScanWifi = viewModel::scanWifiForTargets,
+            onScanWifi = viewModel::startContinuousTargetScan,
+            onStopScan = viewModel::stopContinuousScan,
             onStart = viewModel::startSniff,
             onStop = viewModel::stopSniff,
             showBandSelector = showBandSelector,
@@ -61,8 +67,11 @@ internal fun CaptureModulesRoute(
             capturePath = capturePath,
             handshake = handshake,
             scanning = scanning,
+            scanActive = scanActive,
+            moduleStartPending = moduleStartPending,
             networks = networks,
-            onScanWifi = viewModel::scanWifiForTargets,
+            onScanWifi = viewModel::startContinuousTargetScan,
+            onStopScan = viewModel::stopContinuousScan,
             onStart = viewModel::startSniff,
             onStop = viewModel::stopSniff,
             allowedChannels = allowedChannels,

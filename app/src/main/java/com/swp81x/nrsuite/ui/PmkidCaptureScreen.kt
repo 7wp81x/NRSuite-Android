@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,10 +64,12 @@ import com.swp81x.nrsuite.PmkidCaptureRequest
 import com.swp81x.nrsuite.PmkidCaptureUiState
 import com.swp81x.nrsuite.UsbCaptureMode
 import com.swp81x.nrsuite.core.wifi.WIFI_AUTO_CHANNELS
+import com.swp81x.nrsuite.core.wifi.isOpenOrWepWifiSecurity
 import com.swp81x.nrsuite.core.wifi.normalizeWifiChannelForAllowed
 import com.swp81x.nrsuite.ui.components.NrAnimatedVisibility
-import com.swp81x.nrsuite.ui.components.ScanButtonContent
 import com.swp81x.nrsuite.ui.components.ScanTargetList
+import com.swp81x.nrsuite.ui.components.TargetScanButton
+import com.swp81x.nrsuite.ui.components.SelectedTargetInfoCard
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrOutline
@@ -88,10 +92,13 @@ internal fun PmkidCaptureScreen(
     captureMode: UsbCaptureMode = UsbCaptureMode.NONE,
     state: PmkidCaptureUiState,
     scanning: Boolean,
+    scanActive: Boolean,
+    moduleStartPending: Boolean = false,
     networks: List<JSONObject>,
     allowedChannels: List<Int>,
     autoState: AutoPmkidUiState,
     onScanWifi: () -> Unit,
+    onStopScan: () -> Unit,
     onAutoEnabledChange: (Boolean) -> Unit,
     onStartAutoPmkid: () -> Unit,
     onStopAutoPmkid: () -> Unit,
@@ -110,22 +117,25 @@ internal fun PmkidCaptureScreen(
     LaunchedEffect(effectiveAllowedChannels) {
         channel = normalizeWifiChannelForAllowed(channel, effectiveAllowedChannels)
     }
-    LaunchedEffect(state.running, autoState.running) {
-        if (state.running || autoState.running) configExpanded = false
+    LaunchedEffect(state.running, autoState.running, moduleStartPending) {
+        if (state.running || autoState.running || moduleStartPending) configExpanded = false
     }
 
     val running = state.running
     val autoActive = autoState.running || autoState.stopping
     val ownsSession = captureMode == UsbCaptureMode.PMKID
     val busyByOther = sniffing && !ownsSession
-    val selectedTarget = networks.firstOrNull {
+    val compatibleNetworks = remember(networks) {
+        networks.filterNot { isOpenOrWepWifiSecurity(it.optString("security")) }
+    }
+    val selectedTarget = compatibleNetworks.firstOrNull {
         it.optString("bssid").equals(targetBssid.trim(), ignoreCase = true)
     }
     val selectedSsid = selectedTarget?.optString("ssid").orEmpty()
-    val validTarget = PMKID_MAC_REGEX.matches(targetBssid.trim())
-    val canStartAuto = connected && !scanning && !running && !state.stopping &&
+    val validTarget = PMKID_MAC_REGEX.matches(targetBssid.trim()) && selectedTarget != null
+    val canStartAuto = connected && !running && !state.stopping &&
         !busyByOther && !autoActive
-    val canStart = connected && validTarget && !scanning && !running &&
+    val canStart = connected && validTarget && !running &&
         !state.stopping && !busyByOther && !autoActive
     val showAutoCard = autoState.enabled || autoState.running || autoState.stopping ||
         autoState.targets.isNotEmpty() || autoState.combinedPcapPath != null
@@ -164,7 +174,7 @@ internal fun PmkidCaptureScreen(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = "Target",
+                            text = "Capture setup",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f),
@@ -184,57 +194,48 @@ internal fun PmkidCaptureScreen(
                     NrAnimatedVisibility(visible = configExpanded) {
                         Column {
                             Spacer(Modifier.height(12.dp))
-                            Text("Target access point", style = MaterialTheme.typography.labelLarge)
-                            Spacer(Modifier.height(6.dp))
-                            OutlinedButton(
-                                onClick = onScanWifi,
-                                enabled = connected && !running && !scanning && !autoActive && !state.stopping,
-                            ) {
-                                ScanButtonContent(
-                                    scanning = scanning,
-                                    idleLabel = "Scan WiFi for targets",
-                                )
-                            }
-                            if (networks.isNotEmpty()) {
-                                Spacer(Modifier.height(6.dp))
-                                ScanTargetList(
-                                    networks = networks,
-                                    selectedBssids = setOf(targetBssid.trim().uppercase(Locale.US)),
-                                    onToggle = { network ->
-                                        targetBssid = network.optString("bssid")
-                                        channel = normalizeWifiChannelForAllowed(
-                                            network.optInt("channel", channel),
-                                            effectiveAllowedChannels,
-                                        )
-                                    },
-                                    enabled = !running && !scanning && !autoActive && !state.stopping,
-                                )
-                            }
-                            if (selectedTarget != null) {
+                            TargetScanButton(
+                                scanActive = scanActive,
+                                scanning = scanning,
+                                enabled = connected && !running && !autoActive && !state.stopping,
+                                onStartScan = onScanWifi,
+                                onStopScan = onStopScan,
+                            )
+                            selectedTarget?.let { target ->
                                 Spacer(Modifier.height(8.dp))
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(NrSurfaceVariant, RoundedCornerShape(10.dp))
-                                        .border(0.5.dp, NrOutline, RoundedCornerShape(10.dp))
-                                        .padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = selectedSsid.ifBlank { "(selected target)" },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = NrOnSurface,
-                                    )
-                                    Text(
-                                        text = "${targetBssid.trim().uppercase(Locale.US)} · channel $channel",
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            fontFamily = FontFamily.Monospace,
-                                        ),
-                                        color = NrOnSurface,
-                                    )
-                                }
+                                SelectedTargetInfoCard(
+                                    ssid = target.optString("ssid"),
+                                    bssid = target.optString("bssid"),
+                                    channel = target.optInt("channel", channel),
+                                    rssi = target.optInt("rssi", -100),
+                                    security = target.optString("security").ifBlank { "?" },
+                                    wps = target.optBoolean("wps"),
+                                    vendor = target.optString("vendor").takeIf { it.isNotBlank() },
+                                    ouiWhitelisted = target.optBoolean("oui_whitelisted"),
+                                    ouiBlacklisted = target.optBoolean("oui_blacklisted"),
+                                    onClear = { targetBssid = "" },
+                                )
                             }
+                            Spacer(Modifier.height(6.dp))
+                            ScanTargetList(
+                                networks = compatibleNetworks,
+                                selectedBssids = setOf(targetBssid.trim().uppercase(Locale.US)),
+                                onToggle = { network ->
+                                    targetBssid = network.optString("bssid")
+                                    channel = normalizeWifiChannelForAllowed(
+                                        network.optInt("channel", channel),
+                                        effectiveAllowedChannels,
+                                    )
+                                },
+                                enabled = !running && !autoActive && !state.stopping,
+                                scanActive = scanActive,
+                                emptyTitle = "No target list yet",
+                                emptyMessage = if (networks.isNotEmpty() && compatibleNetworks.isEmpty()) {
+                                    "No WPA/WPA2/WPA3 targets found in the latest scan."
+                                } else {
+                                    "Scan WiFi networks to populate the list."
+                                },
+                            )
 
                             Spacer(Modifier.height(12.dp))
                             Text(
@@ -298,18 +299,10 @@ internal fun PmkidCaptureScreen(
                                 Switch(
                                     checked = autoState.enabled,
                                     onCheckedChange = onAutoEnabledChange,
-                                    enabled = !running && !scanning && !autoActive && !state.stopping,
+                                    enabled = !running && !autoActive && !state.stopping,
                                 )
                             }
 
-                            if (!validTarget) {
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    text = "Select a target AP before starting.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = StatusAmber,
-                                )
-                            }
                             if (!ownsSession) {
                                 state.error?.let { error ->
                                     Spacer(Modifier.height(8.dp))
@@ -323,6 +316,22 @@ internal fun PmkidCaptureScreen(
                         }
                     }
                 }
+            }
+
+            if (!configExpanded && selectedTarget != null) {
+                Spacer(Modifier.height(10.dp))
+                SelectedTargetInfoCard(
+                    ssid = selectedTarget.optString("ssid"),
+                    bssid = selectedTarget.optString("bssid"),
+                    channel = selectedTarget.optInt("channel", channel),
+                    rssi = selectedTarget.optInt("rssi", -100),
+                    security = selectedTarget.optString("security").ifBlank { "?" },
+                    wps = selectedTarget.optBoolean("wps"),
+                    vendor = selectedTarget.optString("vendor").takeIf { it.isNotBlank() },
+                    ouiWhitelisted = selectedTarget.optBoolean("oui_whitelisted"),
+                    ouiBlacklisted = selectedTarget.optBoolean("oui_blacklisted"),
+                    onClear = { targetBssid = "" },
+                )
             }
 
             if (showAutoCard) {
@@ -360,18 +369,25 @@ internal fun PmkidCaptureScreen(
             }
             ModuleActionFab(
                 onClick = {
+                    if (moduleStartPending) return@ModuleActionFab
                     when {
                         autoActive -> onStopAutoPmkid()
                         running -> onStop()
-                        autoState.enabled -> if (canStartAuto) onStartAutoPmkid()
-                        canStart -> onStart(
+                        autoState.enabled -> if (canStartAuto) {
+                            configExpanded = false
+                            onStartAutoPmkid()
+                        }
+                        canStart -> {
+                            configExpanded = false
+                            onStart(
                             PmkidCaptureRequest(
                                 targetBssid = targetBssid.trim().uppercase(Locale.US),
                                 targetSsid = selectedSsid,
                                 channel = channel,
                                 timeoutSeconds = timeoutSeconds,
                             ),
-                        )
+                            )
+                        }
                     }
                 },
                 modifier = Modifier
@@ -381,15 +397,23 @@ internal fun PmkidCaptureScreen(
                 containerColor = if (captureActive) StatusRed else MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
             ) {
-                Icon(
-                    imageVector = if (captureActive) Icons.Default.Stop else Icons.Default.PlayArrow,
-                    contentDescription = when {
-                        autoActive -> "Stop Auto PMKID"
-                        running -> "Stop PMKID capture"
-                        autoState.enabled -> "Start Auto PMKID"
-                        else -> "Start PMKID capture"
-                    },
-                )
+                if (moduleStartPending) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (captureActive) Icons.Default.Stop else Icons.Default.PlayArrow,
+                        contentDescription = when {
+                            autoActive -> "Stop Auto PMKID"
+                            running -> "Stop PMKID capture"
+                            autoState.enabled -> "Start Auto PMKID"
+                            else -> "Start PMKID capture"
+                        },
+                    )
+                }
             }
         }
     }

@@ -1,6 +1,5 @@
 package com.swp81x.nrsuite.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +25,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.WifiFind
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -39,36 +37,46 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.swp81x.nrsuite.core.wifi.bandForWifiChannel
 import com.swp81x.nrsuite.core.wps.WpsLockAccessPoint
 import com.swp81x.nrsuite.core.wps.WpsLockState
 import com.swp81x.nrsuite.ui.components.NetworkStatusBadge
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.NrStatusAction
+import com.swp81x.nrsuite.ui.util.ouiStatusColor
+import com.swp81x.nrsuite.ui.components.NetworkTargetRow
+import com.swp81x.nrsuite.ui.components.SecurityPill
+import com.swp81x.nrsuite.ui.components.TargetListEmptyCard
+import com.swp81x.nrsuite.ui.components.TargetSelectionControl
+import com.swp81x.nrsuite.ui.components.ScanningStopIcon
+import com.swp81x.nrsuite.ui.components.WifiMetadataPill
+import com.swp81x.nrsuite.ui.components.WifiSignalBadge
+import com.swp81x.nrsuite.ui.components.WpsStatusBadge
+import com.swp81x.nrsuite.ui.components.WifiMetadataPill
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
-import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrSurface
 import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.StatusAmber
 import com.swp81x.nrsuite.ui.theme.StatusGreen
-import com.swp81x.nrsuite.ui.theme.StatusInfo
 import com.swp81x.nrsuite.ui.theme.StatusNeutral
+import com.swp81x.nrsuite.ui.theme.StatusInfo
 import com.swp81x.nrsuite.ui.theme.StatusRed
-import com.swp81x.nrsuite.ui.util.signalQualityColor
 import com.swp81x.nrsuite.ui.util.securityColor
 
 @Composable
 fun WpsLockDetectorScreen(
     connected: Boolean,
     scanning: Boolean,
+    scanActive: Boolean,
     accessPoints: List<WpsLockAccessPoint>,
     error: String?,
     onScan: () -> Unit,
+    onStopScan: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var filter by rememberSaveable { mutableIntStateOf(0) }
@@ -120,7 +128,7 @@ fun WpsLockDetectorScreen(
                             )
                             Text(
                                 text = when {
-                                    scanning -> "Scanning WPS access points..."
+                                    scanActive -> "Scanning WPS access points..."
                                     accessPoints.isEmpty() -> "Scan to inspect nearby WPS lock state."
                                     else -> "${accessPoints.size} WPS AP(s) · $lockedCount locked · $likelyUnlockedCount likely unlocked"
                                 },
@@ -203,14 +211,10 @@ fun WpsLockDetectorScreen(
                     }
 
                     if (accessPoints.isEmpty()) {
-                        Text(
-                            text = if (scanning) {
-                                "Scanning for WPS beacons and probe responses."
-                            } else {
-                                "No WPS access points yet. Tap Scan to start."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = NrOnSurfaceVariant,
+                        TargetListEmptyCard(
+                            scanning = scanActive,
+                            title = "No target list yet",
+                            message = "Tap Scan to inspect nearby WPS access points.",
                         )
                     } else if (filtered.isEmpty()) {
                         Text(
@@ -222,8 +226,8 @@ fun WpsLockDetectorScreen(
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 360.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                .heightIn(max = 320.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             items(filtered, key = { it.bssid }) { ap ->
                                 WpsLockApRow(
@@ -248,15 +252,14 @@ fun WpsLockDetectorScreen(
 
         if (connected) {
             ModuleActionFab(
-                onClick = { if (!scanning) onScan() },
+                onClick = { if (scanActive) onStopScan() else onScan() },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
-                statusAction = NrStatusAction.START,
+                statusAction = if (scanActive) NrStatusAction.STOP else NrStatusAction.START,
             ) {
-                if (scanning) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(22.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
+                if (scanActive) {
+                    ScanningStopIcon(
+                        contentDescription = "Stop WPS lock scan",
+                        tint = MaterialTheme.colorScheme.onError,
                     )
                 } else {
                     Icon(Icons.Default.Search, contentDescription = "Scan WPS access points")
@@ -306,101 +309,43 @@ private fun WpsLockApRow(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val lockColor = when (ap.lockState) {
-        WpsLockState.LOCKED -> StatusRed
-        WpsLockState.LIKELY_UNLOCKED -> StatusGreen
-        WpsLockState.UNKNOWN -> StatusNeutral
-    }
-    val lockLabel = when (ap.lockState) {
-        WpsLockState.LOCKED -> "LOCKED"
-        WpsLockState.LIKELY_UNLOCKED -> "LIKELY UNLOCKED"
-        WpsLockState.UNKNOWN -> "UNKNOWN"
-    }
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-            } else {
-                NrSurfaceVariant
-            },
-        ),
-        border = BorderStroke(
-            0.5.dp,
-            if (selected) MaterialTheme.colorScheme.primary else NrOutline,
-        ),
-        shape = RoundedCornerShape(10.dp),
-    ) {
-        Column(Modifier.padding(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = ap.ssid,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = NrOnSurface,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                NetworkStatusBadge(text = lockLabel, color = lockColor)
-            }
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = ap.bssid,
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                color = NrOnSurfaceVariant,
-            )
-            Text(
-                text = "ch ${ap.channel} · ${bandForWifiChannel(ap.channel).label} · ${ap.rssi} dBm",
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                color = signalQualityColor(ap.rssi),
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = ap.security,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = securityColor(ap.security),
-                )
-                ap.vendor?.let { vendor ->
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "· $vendor",
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = NrOnSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-    }
+    NetworkTargetRow(
+        ssid = ap.ssid,
+        bssid = ap.bssid,
+        channel = ap.channel,
+        rssi = ap.rssi,
+        security = ap.security,
+        selected = selected,
+        wps = true,
+        wpsLockState = ap.lockState,
+        vendor = ap.vendor,
+        ouiWhitelisted = ap.ouiWhitelisted,
+        ouiBlacklisted = ap.ouiBlacklisted,
+        selectionControl = TargetSelectionControl.NONE,
+        showSelectionIndicator = false,
+        onClick = onClick,
+    )
 }
 
 @Composable
 private fun WpsLockDetailCard(ap: WpsLockAccessPoint) {
+    val containerColor = lerp(
+        MaterialTheme.colorScheme.surfaceVariant,
+        StatusInfo,
+        0.12f,
+    )
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = NrSurface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+        colors = CardDefaults.cardColors(containerColor = containerColor),
         shape = RoundedCornerShape(12.dp),
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Default.Lock,
-                    contentDescription = null,
-                    tint = when (ap.lockState) {
-                        WpsLockState.LOCKED -> StatusRed
-                        WpsLockState.LIKELY_UNLOCKED -> StatusGreen
-                        WpsLockState.UNKNOWN -> StatusNeutral
-                    },
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(Modifier.width(8.dp))
                 Text(
-                    text = ap.ssid,
+                    text = ap.ssid.ifBlank { "(hidden)" },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = NrOnSurface,
@@ -408,24 +353,33 @@ private fun WpsLockDetailCard(ap: WpsLockAccessPoint) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                WpsStatusBadge(wps = true, wpsLockState = ap.lockState)
+                Spacer(Modifier.width(4.dp))
+                WifiSignalBadge(rssi = ap.rssi)
+            }
+            Text(
+                text = ap.bssid,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                ),
+                color = NrOnSurfaceVariant,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                WifiMetadataPill(channel = ap.channel)
+                SecurityPill(security = ap.security)
+            }
+            ap.vendor?.takeIf { it.isNotBlank() }?.let { vendor ->
                 Text(
-                    text = when (ap.lockState) {
-                        WpsLockState.LOCKED -> "Locked"
-                        WpsLockState.LIKELY_UNLOCKED -> "Likely unlocked"
-                        WpsLockState.UNKNOWN -> "Unknown"
-                    },
+                    text = vendor,
                     style = MaterialTheme.typography.labelSmall,
-                    color = when (ap.lockState) {
-                        WpsLockState.LOCKED -> StatusRed
-                        WpsLockState.LIKELY_UNLOCKED -> StatusGreen
-                        WpsLockState.UNKNOWN -> StatusNeutral
-                    },
+                    color = ouiStatusColor(vendor, ap.ouiWhitelisted, ap.ouiBlacklisted),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            DetailLine("BSSID", ap.bssid)
-            DetailLine("Vendor", ap.vendor ?: "Unknown")
-            DetailLine("Channel", "${ap.channel} · ${bandForWifiChannel(ap.channel).label}")
-            DetailLine("Security", ap.security)
             DetailLine("WPS version", if (ap.wpsVersion > 0) "0x%02X".format(ap.wpsVersion) else "Unknown")
             DetailLine("Config methods", "0x%04X".format(ap.configMethods))
             DetailLine("Selected registrar", if (ap.selectedRegistrar) "Yes" else "No")

@@ -2,11 +2,15 @@ package com.swp81x.nrsuite
 
 import android.net.Uri
 import com.swp81x.nrsuite.core.settings.StoredWifiAsset
+import com.swp81x.nrsuite.core.settings.StoredWifiScanPreferences
 import com.swp81x.nrsuite.core.settings.StoredWifiAutoAuditConfig
 import com.swp81x.nrsuite.core.wordlist.ManagedWordlist
 import kotlinx.coroutines.flow.update
 
 internal fun MainViewModel.restoreWifiToolDefaultsImpl() {
+    val scanPreferences = wifiToolPreferences.loadWifiScanPreferences()
+    _wifiAutoScanOnOpen.value = scanPreferences.autoScanOnModuleOpen
+    _wifiResumeScanAfterModule.value = scanPreferences.resumeScanAfterModule
     val config = wifiToolPreferences.loadAutoAuditConfig()
     val sharedWordlist = wifiToolPreferences.loadLastManagedWordlist()
     val auditWordlist = config.managedWordlist ?: sharedWordlist
@@ -77,6 +81,16 @@ internal fun MainViewModel.setWifiAutoAuditCustomHtmlFileImpl(uri: Uri, name: St
 internal fun MainViewModel.onWifiAutoAuditScreenOpenedImpl() {
     wifiAutoAuditScreenVisible = true
     val state = _wifiAutoAuditState.value
+    if (!state.running) {
+        _wifiAutoAuditState.update {
+            it.copy(
+                target = null,
+                wpsPixieEnabled = false,
+                error = null,
+                status = "Select a target and enable at least one attack plan.",
+            )
+        }
+    }
     if (state.wordlist == null && state.customWordlistUri == null) {
         wifiToolPreferences.loadLastManagedWordlist()?.let { asset ->
             _wifiAutoAuditState.update { it.copy(wordlist = asset.toManagedWordlist()) }
@@ -139,3 +153,23 @@ private fun StoredWifiAsset.toManagedWordlist(): ManagedWordlist = ManagedWordli
     sizeBytes = 0L,
     lastModified = 0L,
 )
+
+internal fun MainViewModel.setWifiAutoScanOnOpenImpl(enabled: Boolean) {
+    _wifiAutoScanOnOpen.value = enabled
+    wifiToolPreferences.saveWifiScanPreferences(
+        StoredWifiScanPreferences(
+            autoScanOnModuleOpen = enabled,
+            resumeScanAfterModule = _wifiResumeScanAfterModule.value,
+        ),
+    )
+}
+
+internal fun MainViewModel.setWifiResumeScanAfterModuleImpl(enabled: Boolean) {
+    _wifiResumeScanAfterModule.value = enabled
+    wifiToolPreferences.saveWifiScanPreferences(
+        StoredWifiScanPreferences(
+            autoScanOnModuleOpen = _wifiAutoScanOnOpen.value,
+            resumeScanAfterModule = enabled,
+        ),
+    )
+}

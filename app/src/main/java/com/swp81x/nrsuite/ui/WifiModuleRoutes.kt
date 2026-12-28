@@ -6,12 +6,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import com.swp81x.nrsuite.ContinuousScanMode
 import com.swp81x.nrsuite.MainViewModel
 import com.swp81x.nrsuite.core.defense.DeauthFeedFilter
 import com.swp81x.nrsuite.core.session.ConnectionState
@@ -25,6 +25,8 @@ internal fun WifiConfigRoute(viewModel: MainViewModel) {
     val wifiCaptureDirectoryName by viewModel.wifiCaptureDirectoryName.collectAsState()
     val ouiRules by viewModel.ouiRules.collectAsState()
     val remoteAutoOpenWifiSettings by viewModel.remoteAutoOpenWifiSettings.collectAsState()
+    val autoScanOnModuleOpen by viewModel.wifiAutoScanOnOpen.collectAsState()
+    val resumeScanAfterModule by viewModel.wifiResumeScanAfterModule.collectAsState()
     val wifiCaptureFolderPicker = rememberLauncherForActivityResult(
         contract = OpenDocumentTreeWithFlags(),
     ) { selection: TreeUriSelection? ->
@@ -50,26 +52,34 @@ internal fun WifiConfigRoute(viewModel: MainViewModel) {
         onDeleteOuiRule = viewModel::deleteOuiRule,
         remoteAutoOpenWifiSettings = remoteAutoOpenWifiSettings,
         onRemoteAutoOpenWifiSettingsChange = viewModel::setRemoteAutoOpenWifiSettings,
+        autoScanOnModuleOpen = autoScanOnModuleOpen,
+        onAutoScanOnModuleOpenChange = viewModel::setWifiAutoScanOnOpen,
+        resumeScanAfterModule = resumeScanAfterModule,
+        onResumeScanAfterModuleChange = viewModel::setWifiResumeScanAfterModule,
         modifier = Modifier,
     )
 }
 
 @Composable
 internal fun WifiScanRoute(viewModel: MainViewModel) {
+    ContinuousScanRouteEffect(viewModel, ContinuousScanMode.WIFI_SCAN)
     val wifi = rememberWifiRouteCapabilities(viewModel)
     val scanning by viewModel.scanning.collectAsState()
+    val scanActive by viewModel.wifiContinuousScanActive.collectAsState()
     val networks by viewModel.networks.collectAsState()
     val wifiBand by viewModel.wifiBand.collectAsState()
     WifiScanScreen(
         connected = wifi.isDeviceConnected,
         scanning = scanning,
+        scanActive = scanActive,
         networks = networks,
         band = wifiBand,
         showBandSelector = wifi.showBandSelector,
         fiveGhzAvailable = wifi.wifi5Available,
         fiveGhzUnavailableMessage = wifi.wifi5UnavailableMessage,
         onBandSelected = viewModel::setWifiBand,
-        onScan = viewModel::scanWifi,
+        onScan = viewModel::startContinuousWifiScan,
+        onStopScan = viewModel::stopContinuousScan,
         modifier = Modifier,
     )
 }
@@ -99,7 +109,7 @@ internal fun ProbeMonitorModuleRoute(viewModel: MainViewModel) {
 @Composable
 internal fun ChannelAnalyzerModuleRoute(viewModel: MainViewModel) {
     val wifi = rememberWifiRouteCapabilities(viewModel)
-    val scanning by viewModel.scanning.collectAsState()
+    val scanning by viewModel.channelAnalyzerScanning.collectAsState()
     val channelAnalyzerNetworks by viewModel.channelAnalyzerNetworks.collectAsState()
     ChannelAnalyzerRoute(
         connected = wifi.isDeviceConnected,
@@ -112,7 +122,7 @@ internal fun ChannelAnalyzerModuleRoute(viewModel: MainViewModel) {
 
 @Composable
 internal fun UsbPmkidCaptureRoute(viewModel: MainViewModel) {
-    LaunchedEffect(Unit) { viewModel.clearPmkidScanResults() }
+    ContinuousScanRouteEffect(viewModel, ContinuousScanMode.TARGETS)
     DisposableEffect(Unit) {
         onDispose { viewModel.clearPmkidScanResults() }
     }
@@ -121,6 +131,8 @@ internal fun UsbPmkidCaptureRoute(viewModel: MainViewModel) {
     val sniffing by viewModel.sniffing.collectAsState()
     val captureMode by viewModel.usbCaptureMode.collectAsState()
     val scanning by viewModel.scanning.collectAsState()
+    val scanActive by viewModel.wifiContinuousScanActive.collectAsState()
+    val moduleStartPending by viewModel.moduleStartPending.collectAsState()
     val networks by viewModel.networks.collectAsState()
     val autoState by viewModel.autoPmkidState.collectAsState()
     PmkidCaptureScreen(
@@ -129,10 +141,13 @@ internal fun UsbPmkidCaptureRoute(viewModel: MainViewModel) {
         captureMode = captureMode,
         state = state,
         scanning = scanning,
+        scanActive = scanActive,
+        moduleStartPending = moduleStartPending,
         networks = networks,
         allowedChannels = wifi.allowedChannels,
         autoState = autoState,
-        onScanWifi = viewModel::scanWifiForTargets,
+        onScanWifi = viewModel::startContinuousTargetScan,
+        onStopScan = viewModel::stopContinuousScan,
         onAutoEnabledChange = viewModel::setAutoPmkidEnabled,
         onStartAutoPmkid = viewModel::startAutoPmkid,
         onStopAutoPmkid = viewModel::stopAutoPmkid,
@@ -147,6 +162,7 @@ internal fun CaptureModuleRoute(
     viewModel: MainViewModel,
     activeModuleId: String,
 ) {
+    ContinuousScanRouteEffect(viewModel, ContinuousScanMode.TARGETS)
     val wifi = rememberWifiRouteCapabilities(viewModel)
     val sniffing by viewModel.sniffing.collectAsState()
     val usbCaptureMode by viewModel.usbCaptureMode.collectAsState()
@@ -155,6 +171,8 @@ internal fun CaptureModuleRoute(
     val sniffHandshake by viewModel.sniffHandshake.collectAsState()
     val capturePath by viewModel.capturePath.collectAsState()
     val scanning by viewModel.scanning.collectAsState()
+    val scanActive by viewModel.wifiContinuousScanActive.collectAsState()
+    val moduleStartPending by viewModel.moduleStartPending.collectAsState()
     val networks by viewModel.networks.collectAsState()
     CaptureModulesRoute(
         activeModuleId = activeModuleId,
@@ -167,6 +185,8 @@ internal fun CaptureModuleRoute(
         capturePath = capturePath,
         handshake = sniffHandshake,
         scanning = scanning,
+        scanActive = scanActive,
+        moduleStartPending = moduleStartPending,
         networks = networks,
         allowedChannels = wifi.allowedChannels,
         showBandSelector = wifi.showBandSelector,
@@ -203,6 +223,7 @@ internal fun BeaconModuleRoute(viewModel: MainViewModel) {
 
 @Composable
 internal fun DeauthModuleRoute(viewModel: MainViewModel) {
+    ContinuousScanRouteEffect(viewModel, ContinuousScanMode.TARGETS)
     val wifi = rememberWifiRouteCapabilities(viewModel)
     val deauthRunning by viewModel.deauthRunning.collectAsState()
     val deauthSent by viewModel.deauthSent.collectAsState()
@@ -212,6 +233,8 @@ internal fun DeauthModuleRoute(viewModel: MainViewModel) {
     val deauthTarget by viewModel.deauthTarget.collectAsState()
     val deauthChannel by viewModel.deauthChannel.collectAsState()
     val scanning by viewModel.scanning.collectAsState()
+    val scanActive by viewModel.wifiContinuousScanActive.collectAsState()
+    val moduleStartPending by viewModel.moduleStartPending.collectAsState()
     val networks by viewModel.networks.collectAsState()
     DeauthScreen(
         connected = wifi.isDeviceConnected,
@@ -223,9 +246,12 @@ internal fun DeauthModuleRoute(viewModel: MainViewModel) {
         targetBssid = deauthTarget,
         activeChannel = deauthChannel,
         scanning = scanning,
+        scanActive = scanActive,
+        moduleStartPending = moduleStartPending,
         networks = networks,
         allowedChannels = wifi.allowedChannels,
-        onScanWifi = viewModel::scanWifiForTargets,
+        onScanWifi = viewModel::startContinuousTargetScan,
+        onStopScan = viewModel::stopContinuousScan,
         onStart = viewModel::startDeauth,
         onStop = viewModel::stopDeauth,
         modifier = Modifier,
@@ -291,6 +317,7 @@ internal fun NrugochiModuleRoute(
 
 @Composable
 internal fun ClientPresenceModuleRoute(viewModel: MainViewModel) {
+    ContinuousScanRouteEffect(viewModel, ContinuousScanMode.TARGETS)
     val wifi = rememberWifiRouteCapabilities(viewModel)
     val clientPresenceRunning by viewModel.clientPresenceRunning.collectAsState()
     val clientPresenceMode by viewModel.clientPresenceMode.collectAsState()
@@ -301,6 +328,8 @@ internal fun ClientPresenceModuleRoute(viewModel: MainViewModel) {
     val clientPresenceFrameCount by viewModel.clientPresenceFrameCount.collectAsState()
     val clientPresenceLastTriggerAt by viewModel.clientPresenceLastTriggerAt.collectAsState()
     val scanning by viewModel.scanning.collectAsState()
+    val scanActive by viewModel.wifiContinuousScanActive.collectAsState()
+    val moduleStartPending by viewModel.moduleStartPending.collectAsState()
     val networks by viewModel.networks.collectAsState()
     ClientPresenceScreen(
         connected = wifi.isDeviceConnected,
@@ -310,6 +339,8 @@ internal fun ClientPresenceModuleRoute(viewModel: MainViewModel) {
         channel = clientPresenceChannel,
         targetBssid = clientPresenceTargetBssid,
         scanning = scanning,
+        scanActive = scanActive,
+        moduleStartPending = moduleStartPending,
         networks = networks,
         clients = clientPresenceClients,
         frameCount = clientPresenceFrameCount,
@@ -317,7 +348,8 @@ internal fun ClientPresenceModuleRoute(viewModel: MainViewModel) {
         onModeChange = viewModel::setClientPresenceMode,
         onFixedChange = viewModel::setClientPresenceFixed,
         onChannelChange = viewModel::setClientPresenceChannel,
-        onScanWifi = viewModel::scanWifiForTargets,
+        onScanWifi = viewModel::startContinuousTargetScan,
+        onStopScan = viewModel::stopContinuousScan,
         onSelectTarget = viewModel::selectClientPresenceTarget,
         onStart = { band ->
             viewModel.startClientPresence(
@@ -342,14 +374,22 @@ internal fun ClientPresenceModuleRoute(viewModel: MainViewModel) {
 
 @Composable
 internal fun WpsLockDetectorModuleRoute(viewModel: MainViewModel) {
+    ContinuousScanRouteEffect(
+        viewModel,
+        ContinuousScanMode.WPS_LOCK,
+        autoStartAllowed = false,
+    )
     val connectionState by viewModel.connectionState.collectAsState()
     val wpsLockDetectorState by viewModel.wpsLockDetector.collectAsState()
+    val scanActive by viewModel.wifiContinuousScanActive.collectAsState()
     WpsLockDetectorScreen(
         connected = connectionState is ConnectionState.Connected,
         scanning = wpsLockDetectorState.scanning,
+        scanActive = scanActive,
         accessPoints = wpsLockDetectorState.accessPoints,
         error = wpsLockDetectorState.error,
-        onScan = viewModel::startWpsLockScan,
+        onScan = viewModel::startContinuousWpsLockScan,
+        onStopScan = viewModel::stopContinuousScan,
         modifier = Modifier,
     )
 }
@@ -407,8 +447,11 @@ internal fun HiddenApModuleRoute(viewModel: MainViewModel) {
 
 @Composable
 internal fun DeauthDetectorModuleRoute(viewModel: MainViewModel) {
+    ContinuousScanRouteEffect(viewModel, ContinuousScanMode.TARGETS)
     val wifi = rememberWifiRouteCapabilities(viewModel)
     val scanning by viewModel.scanning.collectAsState()
+    val scanActive by viewModel.wifiContinuousScanActive.collectAsState()
+    val moduleStartPending by viewModel.moduleStartPending.collectAsState()
     val deauthDetectorRunning by viewModel.deauthDetectorRunning.collectAsState()
     val deauthDetectorChannel by viewModel.deauthDetectorChannel.collectAsState()
     val deauthDetectorChannelMode by viewModel.deauthDetectorChannelMode.collectAsState()
@@ -448,8 +491,11 @@ internal fun DeauthDetectorModuleRoute(viewModel: MainViewModel) {
         selectedTarget = deauthDetectorSelectedTarget,
         channel = deauthDetectorChannel,
         onSelectTarget = viewModel::selectDeauthDetectorTarget,
-        onScanClick = viewModel::scanWifiForTargets,
+        onScanClick = viewModel::startContinuousTargetScan,
+        onStopScan = viewModel::stopContinuousScan,
         isScanning = scanning,
+        scanActive = scanActive,
+        moduleStartPending = moduleStartPending,
         onFeedFilterChange = viewModel::setDeauthDetectorFeedFilter,
         onClearFeed = viewModel::clearDeauthDetectorFeed,
         onStart = { band -> viewModel.startDeauthDetector(band) },

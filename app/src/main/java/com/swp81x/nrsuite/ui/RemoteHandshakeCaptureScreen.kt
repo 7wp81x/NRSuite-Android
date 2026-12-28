@@ -208,7 +208,7 @@ internal fun RemoteHandshakeCaptureScreen(
                 scanBusy = scanBusy,
                 scanEnabled = remoteApiReady && activeRemoteFeature == null,
                 scanDisabledMessage = if (!remoteApiReady) {
-                    "Start Remote Mode and verify the Remote API before scanning."
+                    "Connect to the NRSuite Management AP to use Remote Handshake Capture."
                 } else if (activeRemoteFeature != null) {
                     "Another Remote session is active. Stop it before scanning."
                 } else {
@@ -451,7 +451,7 @@ private fun CaptureTargetCard(
                         enabled = scanEnabled && !scanning && !scanBusy,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        ScanButtonContent(scanning = scanning, idleLabel = "Scan WiFi for targets")
+                        ScanButtonContent(scanning = scanning, idleLabel = "Scan WiFi networks")
                     }
                     if (scanDisabledMessage != null) {
                         Spacer(Modifier.height(6.dp))

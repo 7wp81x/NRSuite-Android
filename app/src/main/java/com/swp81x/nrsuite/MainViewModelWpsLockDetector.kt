@@ -15,6 +15,10 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 internal fun MainViewModel.startWpsLockScanImpl() {
+    startWpsLockScanOnceImpl(preserveExisting = false)
+}
+
+internal fun MainViewModel.startWpsLockScanOnceImpl(preserveExisting: Boolean) {
     val activeSession = session
     if (activeSession == null) {
         appendLog("WPS Lock Detector: connect to a device before scanning.", level = LogLevel.ERROR)
@@ -25,14 +29,21 @@ internal fun MainViewModel.startWpsLockScanImpl() {
     if (!ensureRadioIdle("WPS Lock Detector")) return
 
     wpsLockScanJob?.cancel()
-    _wpsLockDetector.update {
-        it.copy(
-            scanning = true,
-            accessPoints = emptyList(),
-            error = null,
-        )
+    wpsLockScanBatchSeen.clear()
+    _wpsLockDetector.update { state ->
+        if (preserveExisting) {
+            state.copy(scanning = true, error = null)
+        } else {
+            state.copy(
+                scanning = true,
+                accessPoints = emptyList(),
+                error = null,
+            )
+        }
     }
-    appendLog("WPS Lock Detector: scanning for WPS-enabled access points...")
+    if (!preserveExisting) {
+        appendLog("WPS Lock Detector: scanning for WPS-enabled access points...")
+    }
     updateForegroundService()
 
     wpsLockScanJob = scope.launch(Dispatchers.IO) {
@@ -50,7 +61,7 @@ internal fun MainViewModel.startWpsLockScanImpl() {
                             "; kept $visibleCount partial AP(s).",
                         level = LogLevel.ERROR,
                     )
-                } else {
+                } else if (!preserveExisting) {
                     appendLog("WPS Lock Detector: scan complete (${scan.reportedCount} WPS AP(s)).")
                 }
             } else {
@@ -69,10 +80,17 @@ internal fun MainViewModel.startWpsLockScanImpl() {
             appendLog("WPS Lock Detector: scan failed: $message", level = LogLevel.ERROR)
             _toastMessage.value = "WPS lock scan failed: $message"
         } finally {
-            _wpsLockDetector.update {
-                it.copy(
+            val seen = wpsLockScanBatchSeen.toSet()
+            _wpsLockDetector.update { state ->
+                val filtered = if (preserveExisting && success) {
+                    state.accessPoints.filter { it.bssid.uppercase() in seen && it.rssi >= -95 }
+                } else {
+                    state.accessPoints
+                }
+                state.copy(
                     scanning = false,
-                    lastScanAtMs = if (success) System.currentTimeMillis() else it.lastScanAtMs,
+                    accessPoints = filtered.sortedByDescending { it.rssi },
+                    lastScanAtMs = if (success) System.currentTimeMillis() else state.lastScanAtMs,
                 )
             }
             updateForegroundService()
@@ -88,6 +106,7 @@ internal fun MainViewModel.handleWpsLockApEventImpl(
     val bssid = event.optString("bssid").trim().uppercase()
     val channel = event.optInt("channel", 0)
     if (bssid.isBlank() || channel <= 0) return
+    wpsLockScanBatchSeen.add(bssid.uppercase())
     val vendor = ouiDatabaseRepository.lookup(bssid)?.vendor
     val ouiRule = matchOuiRule(bssid, _ouiRules.value)
 

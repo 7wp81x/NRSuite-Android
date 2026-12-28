@@ -1,22 +1,15 @@
 package com.swp81x.nrsuite.ui.components
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
-import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
 import org.json.JSONObject
 
 @Composable
@@ -28,21 +21,21 @@ fun ScanTargetList(
     enabled: Boolean = true,
     multiSelect: Boolean = false,
     maxHeight: Dp = 300.dp,
+    scanActive: Boolean = false,
+    emptyTitle: String = "No target list yet",
+    emptyMessage: String = "Tap “Scan WiFi networks” to populate the list.",
 ) {
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(max = maxHeight)
-            .background(NrSurfaceVariant, RoundedCornerShape(10.dp))
-            .padding(6.dp),
+            .heightIn(max = maxHeight),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (networks.isEmpty()) {
-            Text(
-                text = "No scan results.",
-                style = MaterialTheme.typography.bodySmall,
-                color = NrOnSurfaceVariant,
-                modifier = Modifier.padding(8.dp),
+            TargetListEmptyCard(
+                scanning = scanActive,
+                title = emptyTitle,
+                message = emptyMessage,
             )
         } else {
             LazyColumn(
@@ -58,6 +51,7 @@ fun ScanTargetList(
                         rssi = network.optInt("rssi", -100),
                         security = network.optString("security", "?"),
                         wps = network.optBoolean("wps"),
+                        wpsLockState = null,
                         vendor = network.optString("vendor").takeIf { it.isNotBlank() },
                         ouiWhitelisted = network.optBoolean("oui_whitelisted"),
                         ouiBlacklisted = network.optBoolean("oui_blacklisted"),
@@ -65,8 +59,9 @@ fun ScanTargetList(
                         selectionControl = if (multiSelect) {
                             TargetSelectionControl.CHECKBOX
                         } else {
-                            TargetSelectionControl.RADIO
+                            TargetSelectionControl.NONE
                         },
+                        showSelectionIndicator = multiSelect,
                         enabled = enabled,
                         onClick = { onToggle(network) },
                     )

@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import com.swp81x.nrsuite.ContinuousScanMode
 import com.swp81x.nrsuite.MainViewModel
 import com.swp81x.nrsuite.core.credentials.CredentialSource
 import org.json.JSONObject
@@ -90,6 +91,9 @@ internal fun EvilTwinModuleRoute(
     onImportHtmlTemplate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    ContinuousScanRouteEffect(viewModel, ContinuousScanMode.TARGETS)
+    val scanActive by viewModel.wifiContinuousScanActive.collectAsState()
+    val moduleStartPending by viewModel.moduleStartPending.collectAsState()
     val running by viewModel.portalRunning.collectAsState()
     val starting by viewModel.portalStarting.collectAsState()
     val stopping by viewModel.portalStopping.collectAsState()
@@ -120,6 +124,8 @@ internal fun EvilTwinModuleRoute(
         stopping = stopping && mode == "evil_twin",
         captureActive = captureActive,
         scanning = scanning,
+        scanActive = scanActive,
+        moduleStartPending = moduleStartPending,
         networks = networks,
         allowedChannels = allowedChannels,
         handshake = handshake,
@@ -136,7 +142,8 @@ internal fun EvilTwinModuleRoute(
         onClearEventLog = viewModel::clearEvilTwinEventLog,
         onClearVisitors = viewModel::clearEvilTwinVisitors,
         onKickVisitor = viewModel::kickPortalVisitor,
-        onScanWifi = viewModel::scanWifiForTargets,
+        onScanWifi = viewModel::startContinuousTargetScan,
+        onStopScan = viewModel::stopContinuousScan,
         onChooseHtml = onChooseHtml,
         htmlTemplates = templates,
         htmlTemplateMessage = templateMessage,

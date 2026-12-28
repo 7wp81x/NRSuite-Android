@@ -252,6 +252,10 @@ internal fun MainViewModel.setWifiAutoAuditDeauthCountImpl(count: Int) {
 }
 
 internal fun MainViewModel.startWifiAutoAuditImpl() {
+    if (deferStartUntilContinuousScanStopped("WiFi Auto Audit") {
+            startWifiAutoAuditImpl()
+        }
+    ) return
     val state = _wifiAutoAuditState.value
     if (state.running) return
     val connection = _connectionState.value as? ConnectionState.Connected
@@ -1200,6 +1204,7 @@ internal fun MainViewModel.startWifiAutoAuditImpl() {
             wifiAutoAuditJob = null
             wifiAutoAuditStopRequested = false
             wifiAutoAuditSkipRequested = false
+            resumeContinuousScanAfterModuleImpl()
         }
     }
 }

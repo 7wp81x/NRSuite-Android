@@ -30,7 +30,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiFind
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -70,7 +70,8 @@ import com.swp81x.nrsuite.core.portal.PortalSessionMetrics
 import com.swp81x.nrsuite.core.portal.PortalVisitor
 import com.swp81x.nrsuite.core.wpa.EvilTwinResult
 import com.swp81x.nrsuite.ui.components.AdvancedPortalOptions
-import com.swp81x.nrsuite.ui.components.ScanButtonContent
+import com.swp81x.nrsuite.ui.components.TargetScanButton
+import com.swp81x.nrsuite.ui.components.SelectedTargetInfoCard
 import com.swp81x.nrsuite.ui.components.HtmlTemplatesTab
 import com.swp81x.nrsuite.ui.components.HtmlUploadSection
 import com.swp81x.nrsuite.ui.components.PortalVisitorsTab
@@ -100,6 +101,8 @@ fun EvilTwinScreen(
     stopping: Boolean = false,
     captureActive: Boolean = true,
     scanning: Boolean,
+    scanActive: Boolean,
+    moduleStartPending: Boolean = false,
     networks: List<JSONObject>,
     allowedChannels: List<Int> = emptyList(),
     firmwareNoticeEnabled: Boolean = true,
@@ -123,6 +126,7 @@ fun EvilTwinScreen(
     onClearVisitors: () -> Unit = {},
     onKickVisitor: (String) -> Unit = {},
     onScanWifi: () -> Unit,
+    onStopScan: () -> Unit,
     onChooseHtml: () -> Unit,
     htmlTemplates: List<com.swp81x.nrsuite.core.portal.HtmlTemplate> = emptyList(),
     htmlTemplateMessage: String? = null,
@@ -151,12 +155,15 @@ fun EvilTwinScreen(
     }
 
     val effectiveAllowedChannels = allowedChannels.ifEmpty { WIFI_AUTO_CHANNELS }
+    val selectedTarget = networks.firstOrNull {
+        it.optString("bssid").equals(targetBssid, ignoreCase = true)
+    }
     LaunchedEffect(effectiveAllowedChannels) {
         channel = normalizeWifiChannelForAllowed(channel, effectiveAllowedChannels)
     }
 
-    LaunchedEffect(running) {
-        if (running) targetExpanded = false
+    LaunchedEffect(running, moduleStartPending) {
+        if (running || moduleStartPending) targetExpanded = false
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -251,7 +258,7 @@ fun EvilTwinScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Wifi,
+                        imageVector = Icons.Default.WifiFind,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(24.dp),
@@ -260,8 +267,12 @@ fun EvilTwinScreen(
                     Column(Modifier.weight(1f)) {
                         Text("Target network", fontWeight = FontWeight.SemiBold)
                         Text(
-                            text = targetBssid.ifBlank { "Scan and select an access point" },
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            text = if (selectedTarget != null) {
+                                "Access point selected"
+                            } else {
+                                "Scan and select an access point"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
                             color = NrOnSurfaceVariant,
                         )
                     }
@@ -273,38 +284,44 @@ fun EvilTwinScreen(
                     }
                 }
                 NrAnimatedVisibility(visible = targetExpanded && !running) {
-                    OutlinedButton(
-                        onClick = onScanWifi,
-                        enabled = connected && !scanning,
-                    ) {
-                        ScanButtonContent(
-                            scanning = scanning,
-                            idleLabel = "Scan WiFi for targets",
+                    TargetScanButton(
+                        scanActive = scanActive,
+                        scanning = scanning,
+                        enabled = connected && !running,
+                        onStartScan = onScanWifi,
+                        onStopScan = onStopScan,
+                    )
+                    selectedTarget?.let { target ->
+                        Spacer(Modifier.height(8.dp))
+                        SelectedTargetInfoCard(
+                            ssid = target.optString("ssid"),
+                            bssid = target.optString("bssid"),
+                            channel = target.optInt("channel", channel),
+                            rssi = target.optInt("rssi", -100),
+                            security = target.optString("security").ifBlank { "?" },
+                            wps = target.optBoolean("wps"),
+                            vendor = target.optString("vendor").takeIf { it.isNotBlank() },
+                            ouiWhitelisted = target.optBoolean("oui_whitelisted"),
+                            ouiBlacklisted = target.optBoolean("oui_blacklisted"),
+                            onClear = { targetBssid = "" },
                         )
                     }
-                    if (networks.isEmpty() && !scanning) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "Tap \"Scan WiFi for targets\" to find nearby access points.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = NrOnSurfaceVariant,
-                        )
-                    }
-                    if (networks.isNotEmpty()) {
-                        Spacer(Modifier.height(6.dp))
-                        ScanTargetList(
-                            networks = networks,
-                            selectedBssids = setOf(targetBssid),
-                            onToggle = { network ->
-                                val bssidValue = network.optString("bssid")
-                                targetBssid = bssidValue
-                                channel = network.optInt("channel", channel)
-                                val apSsid = network.optString("ssid")
-                                if (apSsid.isNotBlank()) ssid = apSsid
-                            },
-                            enabled = !running && !scanning,
-                        )
-                    }
+                    Spacer(Modifier.height(6.dp))
+                    ScanTargetList(
+                        networks = networks,
+                        selectedBssids = setOf(targetBssid),
+                        onToggle = { network ->
+                            val bssidValue = network.optString("bssid")
+                            targetBssid = bssidValue
+                            channel = network.optInt("channel", channel)
+                            val apSsid = network.optString("ssid")
+                            if (apSsid.isNotBlank()) ssid = apSsid
+                        },
+                        enabled = !running,
+                        scanActive = scanActive,
+                        emptyTitle = "No target list yet",
+                        emptyMessage = "Scan WiFi networks to populate the list.",
+                    )
                 }
                 NrAnimatedVisibility(visible = targetExpanded) {
                     Spacer(Modifier.height(10.dp))
@@ -373,6 +390,21 @@ fun EvilTwinScreen(
                     )
                 }
             }
+        }
+
+        if (!targetExpanded && selectedTarget != null) {
+            SelectedTargetInfoCard(
+                ssid = selectedTarget.optString("ssid"),
+                bssid = selectedTarget.optString("bssid"),
+                channel = selectedTarget.optInt("channel", channel),
+                rssi = selectedTarget.optInt("rssi", -100),
+                security = selectedTarget.optString("security").ifBlank { "?" },
+                wps = selectedTarget.optBoolean("wps"),
+                vendor = selectedTarget.optString("vendor").takeIf { it.isNotBlank() },
+                ouiWhitelisted = selectedTarget.optBoolean("oui_whitelisted"),
+                ouiBlacklisted = selectedTarget.optBoolean("oui_blacklisted"),
+                onClear = { targetBssid = "" },
+            )
         }
 
         if (credentials.isNotEmpty()) {
@@ -474,6 +506,7 @@ fun EvilTwinScreen(
                     TextButton(
                         onClick = {
                             confirmStart = false
+                            targetExpanded = false
                             onStart(ssid.trim(), channel, targetBssid.trim())
                         },
                     ) { Text("Start") }
@@ -508,6 +541,7 @@ fun EvilTwinScreen(
         if (connected) {
             ModuleActionFab(
                 onClick = {
+                    if (moduleStartPending) return@ModuleActionFab
                     when {
                         running -> confirmStop = true
                         targetBssid.isBlank() -> Toast.makeText(
@@ -529,11 +563,11 @@ fun EvilTwinScreen(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(16.dp),
-                enabled = !starting && !stopping &&
-                    (running || (!scanning && selectedHtmlName != null)),
+                enabled = !starting && !stopping && !moduleStartPending &&
+                    (running || selectedHtmlName != null),
                 statusAction = if (running) NrStatusAction.STOP else NrStatusAction.START,
             ) {
-                if (starting || stopping) {
+                if (starting || stopping || moduleStartPending) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(24.dp),
                         strokeWidth = 2.5.dp,

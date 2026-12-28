@@ -61,6 +61,17 @@ internal fun MainViewModel.handleScanApEventImpl(
     event.put("oui_whitelisted", ouiWhitelisted)
     event.put("oui_blacklisted", ouiBlacklisted)
 
+    event.put("last_seen_ms", System.currentTimeMillis())
+    val alreadyKnown = when (destination) {
+        WifiScanDestination.WIFI,
+        WifiScanDestination.TARGETS -> _networks.value.any {
+            it.optString("bssid").equals(bssid, ignoreCase = true)
+        }
+        WifiScanDestination.CHANNEL_ANALYZER -> _channelAnalyzerNetworks.value.any {
+            it.optString("bssid").equals(bssid, ignoreCase = true)
+        }
+        else -> false
+    }
     val updatedList: (List<JSONObject>) -> List<JSONObject> = { current ->
         (current.filterNot { it.optString("bssid") == bssid } + event)
             .sortedByDescending { it.optInt("rssi", -999) }
@@ -96,11 +107,13 @@ internal fun MainViewModel.handleScanApEventImpl(
             selected?.takeIf { it.bssid.equals(bssid, ignoreCase = true) } ?: selected
         }
     }
-    appendLog(
-        "AP: $ssid  ${event.optString("bssid")}  " +
-            "ch ${event.optInt("channel")}  ${event.optInt("rssi")} dBm  " +
-            event.optString("security")
-    )
+    if (!_wifiContinuousScanActive.value || !alreadyKnown) {
+        appendLog(
+            "AP: $ssid  ${event.optString("bssid")}  " +
+                "ch ${event.optInt("channel")}  ${event.optInt("rssi")} dBm  " +
+                event.optString("security")
+        )
+    }
 }
 
 internal fun MainViewModel.saveBeaconListImpl(name: String, ssids: List<String>) {
@@ -189,9 +202,11 @@ internal fun MainViewModel.scanChannelAnalyzerImpl() {
     scanWifiInternalImpl(WifiBand.AUTO, WifiScanDestination.CHANNEL_ANALYZER)
 }
 
-private fun MainViewModel.scanWifiInternalImpl(
+internal fun MainViewModel.scanWifiInternalImpl(
     band: WifiBand,
     destination: WifiScanDestination,
+    preserveExisting: Boolean = false,
+    settleMsOverride: Int? = null,
 ) {
     val activeSession = session
     if (activeSession == null) {
@@ -205,19 +220,25 @@ private fun MainViewModel.scanWifiInternalImpl(
     val previousChannelAnalyzerNetworks = _channelAnalyzerNetworks.value
     val previousDetectorTargets = _deauthDetectorTargets.value
 
-    when (destination) {
-        WifiScanDestination.WIFI,
-        WifiScanDestination.TARGETS -> _networks.value = emptyList()
-        WifiScanDestination.CHANNEL_ANALYZER -> _channelAnalyzerNetworks.value = emptyList()
-        WifiScanDestination.WPS,
-        WifiScanDestination.WPS_ATTEMPT_TARGETS -> Unit
+    if (!preserveExisting) {
+        when (destination) {
+            WifiScanDestination.WIFI,
+            WifiScanDestination.TARGETS -> _networks.value = emptyList()
+            WifiScanDestination.CHANNEL_ANALYZER -> _channelAnalyzerNetworks.value = emptyList()
+            WifiScanDestination.WPS,
+            WifiScanDestination.WPS_ATTEMPT_TARGETS -> Unit
+        }
+        _deauthDetectorTargets.value = emptyList()
     }
-    _deauthDetectorTargets.value = emptyList()
     wifiScanDestination = destination
     _scanning.value = true
+    if (destination == WifiScanDestination.CHANNEL_ANALYZER) {
+        _channelAnalyzerScanning.value = true
+    }
     val wireBand = band.takeIf { it != WifiBand.AUTO }?.wireName
 
     fun restorePreviousResults() {
+        if (preserveExisting) return
         when (destination) {
             WifiScanDestination.WIFI,
             WifiScanDestination.TARGETS -> _networks.value = previousNetworks
@@ -254,7 +275,11 @@ private fun MainViewModel.scanWifiInternalImpl(
                 val snapshot = activeSession.scanWifiSnapshot(
                     band = wireBand,
                     timeoutMs = 45_000,
-                    settleMs = if (attempts == 1) 1_000 else 1_200,
+                    settleMs = if (attempts == 1) {
+                        settleMsOverride ?: 1_000
+                    } else {
+                        settleMsOverride?.let { (it + 200).coerceAtMost(5_000) } ?: 1_200
+                    },
                 )
                 count = when {
                     snapshot.response == null -> null
@@ -375,19 +400,24 @@ private fun MainViewModel.scanWifiInternalImpl(
                     } else {
                         "scan event(s)"
                     }
-                    appendLog(
-                        "WiFi scan complete: $count network(s) in ${elapsedMs} ms " +
-                            "(${band.label}); received $eventsReceived $delivery."
-                    )
-                    addHistory(
-                        "scan",
-                        "WiFi scan complete: $count network(s)",
-                        HistoryLevel.SUCCESS,
-                    )
+                    if (!preserveExisting) {
+                        appendLog(
+                            "WiFi scan complete: $count network(s) in ${elapsedMs} ms " +
+                                "(${band.label}); received $eventsReceived $delivery."
+                        )
+                        addHistory(
+                            "scan",
+                            "WiFi scan complete: $count network(s)",
+                            HistoryLevel.SUCCESS,
+                        )
+                    }
                 }
             }
         } finally {
             _scanning.value = false
+            if (destination == WifiScanDestination.CHANNEL_ANALYZER) {
+                _channelAnalyzerScanning.value = false
+            }
             wifiScanDestination = null
         }
     }
@@ -466,6 +496,10 @@ internal fun MainViewModel.startDeauthImpl(
     intervalMs: Int,
     loopMode: Boolean = false,
 ) {
+    if (deferStartUntilContinuousScanStopped("Deauthentication") {
+            startDeauthImpl(targets, client, count, intervalMs, loopMode)
+        }
+    ) return
     val activeSession = session
     if (activeSession == null) {
         appendLog("Connect to a device before sending deauth frames.")
@@ -584,6 +618,7 @@ internal fun MainViewModel.startDeauthImpl(
                         "Deauth burst completed on ${target.bssid}",
                         HistoryLevel.SUCCESS,
                     )
+                    resumeContinuousScanAfterModuleImpl()
                 }
             } else {
                 _deauthRunning.value = false
@@ -591,6 +626,7 @@ internal fun MainViewModel.startDeauthImpl(
                 val message = "Deauth request failed: ${response?.optString("msg") ?: "timeout"}"
                 appendLog(message, level = LogLevel.ERROR)
                 _toastMessage.value = message
+                resumeContinuousScanAfterModuleImpl()
             }
         }
         return
@@ -674,9 +710,13 @@ internal fun MainViewModel.startDeauthImpl(
                     },
                     HistoryLevel.SUCCESS,
                 )
+                resumeContinuousScanAfterModuleImpl()
             }
         } finally {
             deauthMultiJob = null
+            if (!_deauthRunning.value) {
+                resumeContinuousScanAfterModuleImpl()
+            }
         }
     }
 }
@@ -703,6 +743,7 @@ internal fun MainViewModel.stopDeauthImpl() {
             } else {
                 appendLog("Native multi-target deauth stop request sent without confirmation.")
             }
+            resumeContinuousScanAfterModuleImpl()
         }
         return
     }
@@ -716,6 +757,7 @@ internal fun MainViewModel.stopDeauthImpl() {
                 "${_deauthFailed.value} failed."
         )
         addHistory("deauth", "Multi-target deauth stopped", HistoryLevel.INFO)
+        resumeContinuousScanAfterModuleImpl()
         return
     }
     scope.launch {
@@ -730,6 +772,7 @@ internal fun MainViewModel.stopDeauthImpl() {
         } else {
             appendLog("Deauth stop request sent without confirmation.")
         }
+        resumeContinuousScanAfterModuleImpl()
     }
 }
 
@@ -951,6 +994,10 @@ internal fun MainViewModel.startSniffImpl(
     request: SniffRequest,
     overwriteExisting: Boolean = false,
 ) {
+    if (deferStartUntilContinuousScanStopped("Packet Capture") {
+            startSniffImpl(request, overwriteExisting)
+        }
+    ) return
     val activeSession = session
     if (activeSession == null) {
         appendLog("Connect to a device before sniffing.")
@@ -1214,6 +1261,7 @@ internal fun MainViewModel.stopSniffImpl() {
             appendLog("Capture saved: $it")
             addHistory("sniff", "Capture saved: $it", HistoryLevel.SUCCESS)
         }
+        resumeContinuousScanAfterModuleImpl()
     }
 }
 

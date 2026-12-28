@@ -1,13 +1,7 @@
 package com.swp81x.nrsuite.ui
 
-import com.swp81x.nrsuite.ui.components.NrAnimatedVisibility
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,7 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiFind
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,30 +33,37 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.core.wifi.WifiBand
-import com.swp81x.nrsuite.ui.components.NetworkStatusBadge
-import com.swp81x.nrsuite.ui.components.WifiBandSelector
-import com.swp81x.nrsuite.ui.util.copyWithToast
+import com.swp81x.nrsuite.ui.components.NrAnimatedVisibility
 import com.swp81x.nrsuite.ui.components.NrStatusAction
-import com.swp81x.nrsuite.ui.theme.NrAccent
-import com.swp81x.nrsuite.ui.theme.StatusAmber
-import com.swp81x.nrsuite.ui.util.ouiStatusColor
-import com.swp81x.nrsuite.ui.util.securityColor
-import com.swp81x.nrsuite.ui.util.signalQualityColor
-import com.swp81x.nrsuite.ui.theme.NrOutline
+import com.swp81x.nrsuite.ui.components.WifiBandSelector
+import com.swp81x.nrsuite.ui.components.ScanningStopIcon
+import com.swp81x.nrsuite.ui.components.WifiMetadataPill
+import com.swp81x.nrsuite.ui.components.NoTargetSelectedCard
+import com.swp81x.nrsuite.ui.components.SecurityPill
+import com.swp81x.nrsuite.ui.components.SelectedTargetInfoCard
+import com.swp81x.nrsuite.ui.components.WifiSignalBadge
+import com.swp81x.nrsuite.ui.components.WpsStatusBadge
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
+import com.swp81x.nrsuite.ui.util.copyWithToast
 import org.json.JSONObject
 
 @Composable
 fun WifiScanScreen(
     connected: Boolean,
     scanning: Boolean,
+    scanActive: Boolean,
     networks: List<JSONObject>,
     band: WifiBand,
     showBandSelector: Boolean,
@@ -70,10 +71,12 @@ fun WifiScanScreen(
     fiveGhzUnavailableMessage: String,
     onBandSelected: (WifiBand) -> Unit,
     onScan: () -> Unit,
+    onStopScan: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     var configExpanded by remember { mutableStateOf(true) }
+    var selectedBssid by rememberSaveable { mutableStateOf<String?>(null) }
     val visibleNetworks = remember(networks, band) {
         when (band) {
             WifiBand.AUTO -> networks
@@ -82,8 +85,12 @@ fun WifiScanScreen(
         }
     }
 
-    LaunchedEffect(scanning) {
-        if (scanning) configExpanded = false
+    val selectedNetwork = visibleNetworks.firstOrNull {
+        it.optString("bssid").equals(selectedBssid, ignoreCase = true)
+    }
+
+    LaunchedEffect(scanning, scanActive) {
+        if (scanning || scanActive) configExpanded = false
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -92,6 +99,7 @@ fun WifiScanScreen(
                 .fillMaxSize()
                 .padding(12.dp),
         ) {
+
             if (showBandSelector) {
                 ScanConfigCard(
                     expanded = configExpanded,
@@ -107,15 +115,26 @@ fun WifiScanScreen(
                 Spacer(Modifier.height(10.dp))
             }
 
-            Text(
-                text = if (scanning) {
-                    "Scanning ${band.label} channels..."
-                } else {
-                    "Results arrive as asynchronous scan_ap events and are sorted by RSSI."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = NrOnSurfaceVariant,
-            )
+            val focusedNetwork = selectedNetwork
+            if (focusedNetwork == null) {
+                NoTargetSelectedCard(
+                    title = "No network selected",
+                    message = "Tap any scan result to focus it here.",
+                )
+            } else {
+                SelectedTargetInfoCard(
+                    ssid = focusedNetwork.optString("ssid"),
+                    bssid = focusedNetwork.optString("bssid"),
+                    channel = focusedNetwork.optInt("channel"),
+                    rssi = focusedNetwork.optInt("rssi", -100),
+                    security = focusedNetwork.optString("security").ifBlank { "?" },
+                    wps = focusedNetwork.optBoolean("wps"),
+                    vendor = focusedNetwork.optString("vendor").takeIf { it.isNotBlank() },
+                    ouiWhitelisted = focusedNetwork.optBoolean("oui_whitelisted"),
+                    ouiBlacklisted = focusedNetwork.optBoolean("oui_blacklisted"),
+                    onClear = { selectedBssid = null },
+                )
+            }
 
             Spacer(Modifier.height(10.dp))
 
@@ -128,14 +147,25 @@ fun WifiScanScreen(
             Spacer(Modifier.height(8.dp))
 
             if (visibleNetworks.isEmpty()) {
-                EmptyResults(scanning = scanning)
+                EmptyResults(scanActive = scanActive)
             } else {
                 LazyColumn(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     items(visibleNetworks, key = { it.optString("bssid", it.toString()) }) { network ->
-                        NetworkRow(network)
+                        val bssid = network.optString("bssid")
+                        NetworkRow(
+                            network = network,
+                            selected = bssid.equals(selectedBssid, ignoreCase = true),
+                            onClick = {
+                                selectedBssid = if (bssid.equals(selectedBssid, ignoreCase = true)) {
+                                    null
+                                } else {
+                                    bssid
+                                }
+                            },
+                        )
                     }
                     item { Spacer(Modifier.height(72.dp)) }
                 }
@@ -144,17 +174,16 @@ fun WifiScanScreen(
 
         if (connected) {
             ModuleActionFab(
-                onClick = onScan,
+                onClick = { if (scanActive) onStopScan() else onScan() },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(20.dp),
-                statusAction = NrStatusAction.START,
+                statusAction = if (scanActive) NrStatusAction.STOP else NrStatusAction.START,
             ) {
-                if (scanning) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(22.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
+                if (scanActive) {
+                    ScanningStopIcon(
+                        contentDescription = "Stop continuous scan",
+                        tint = MaterialTheme.colorScheme.onError,
                     )
                 } else {
                     Icon(Icons.Default.Search, contentDescription = "Scan WiFi")
@@ -184,7 +213,7 @@ private fun ScanConfigCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    imageVector = Icons.Default.Wifi,
+                    imageVector = Icons.Default.WifiFind,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(24.dp),
@@ -231,7 +260,9 @@ private fun ScanConfigCard(
 }
 
 @Composable
-private fun EmptyResults(scanning: Boolean) {
+private fun EmptyResults(
+    scanActive: Boolean,
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -243,121 +274,108 @@ private fun EmptyResults(scanning: Boolean) {
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Icon(
-                imageVector = Icons.Default.Wifi,
-                contentDescription = null,
-                tint = NrOnSurfaceVariant,
-                modifier = Modifier.size(32.dp),
-            )
+            if (scanActive) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(28.dp),
+                    strokeWidth = 2.5.dp,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.WifiFind,
+                    contentDescription = null,
+                    tint = NrOnSurfaceVariant,
+                    modifier = Modifier.size(32.dp),
+                )
+            }
             Spacer(Modifier.height(8.dp))
-            Text(
-                text = if (scanning) "Waiting for scan results..." else "No scan results yet.",
-                color = NrOnSurfaceVariant,
-            )
-            Text(
-                text = "Tap the scan button to start.",
-                style = MaterialTheme.typography.bodySmall,
-                color = NrOnSurfaceVariant,
-            )
+            if (scanActive) {
+                Text(
+                    text = "Scanning nearby networks…",
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "Results will appear as access points are discovered.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NrOnSurfaceVariant,
+                )
+            } else {
+                Text(
+                    text = "No scan results yet.",
+                    color = NrOnSurfaceVariant,
+                )
+                Text(
+                    text = "Tap the scan button to start.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NrOnSurfaceVariant,
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun NetworkRow(network: JSONObject) {
+private fun NetworkRow(
+    network: JSONObject,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
     val ssid = network.optString("ssid").ifBlank { "(hidden)" }
     val bssid = network.optString("bssid")
     val channel = network.optInt("channel")
-    val rssi = network.optInt("rssi")
+    val rssi = network.optInt("rssi", -100)
     val security = network.optString("security").ifBlank { "?" }
     val wps = network.optBoolean("wps")
-    val vendor = network.optString("vendor").takeIf { it.isNotBlank() }
-    val ouiWhitelisted = network.optBoolean("oui_whitelisted")
-    val ouiBlacklisted = network.optBoolean("oui_blacklisted")
-    val securityTint = securityColor(security)
-    val ouiTint = ouiStatusColor(vendor, ouiWhitelisted, ouiBlacklisted)
-    val signalTint = signalQualityColor(rssi)
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
+    val containerColor = if (selected) {
+        lerp(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.primary, 0.14f)
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() },
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        shape = RoundedCornerShape(8.dp),
     ) {
-        Column(Modifier.padding(12.dp)) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = ssid,
                     fontWeight = FontWeight.SemiBold,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                SignalBars(rssi = rssi)
+                if (wps) {
+                    Spacer(Modifier.width(4.dp))
+                    WpsStatusBadge(wps = true)
+                }
+                Spacer(Modifier.width(4.dp))
+                WifiSignalBadge(rssi = rssi)
             }
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = bssid,
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                 color = NrOnSurfaceVariant,
                 modifier = Modifier.clickable {
                     clipboardManager.copyWithToast(context, bssid)
                 },
             )
-            val bandLabel = if (network.optString("band") == "5g") "5 GHz" else "2.4 GHz"
-            Text(
-                text = "$bandLabel · ch $channel  •  $rssi dBm",
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                color = signalTint,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = security,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = securityTint,
-                    maxLines = 1,
-                )
-                if (vendor != null) {
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "• $vendor",
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = ouiTint,
-                        maxLines = 1,
-                    )
-                }
-                if (wps) {
-                    Spacer(Modifier.width(6.dp))
-                    NetworkStatusBadge(text = "WPS", color = StatusAmber)
-                }
+            Spacer(Modifier.height(4.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                WifiMetadataPill(channel = channel)
+                SecurityPill(security = security)
             }
-        }
-    }
-}
-
-@Composable
-private fun SignalBars(rssi: Int) {
-    val bars = when {
-        rssi >= -50 -> 4
-        rssi >= -65 -> 3
-        rssi >= -75 -> 2
-        rssi >= -85 -> 1
-        else -> 0
-    }
-    Row(
-        verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        (1..4).forEach { index ->
-            Spacer(
-                modifier = Modifier
-                    .width(4.dp)
-                    .height((4 + index * 4).dp)
-                    .background(
-                        color = if (index <= bars) signalQualityColor(rssi) else MaterialTheme.colorScheme.outline,
-                        shape = RoundedCornerShape(1.dp),
-                    ),
-            )
         }
     }
 }

@@ -125,6 +125,10 @@ internal fun MainViewModel.stopAutoPmkidImpl() {
 }
 
 internal fun MainViewModel.startAutoPmkidImpl() {
+    if (deferStartUntilContinuousScanStopped("Auto PMKID") {
+            startAutoPmkidImpl()
+        }
+    ) return
     val current = _autoPmkidState.value
     if (current.running || current.stopping) return
     if (session == null) {
@@ -362,6 +366,9 @@ internal fun MainViewModel.startAutoPmkidImpl() {
         } finally {
             pmkidCombineArtifacts = false
             autoPmkidJob = null
+            if (!_autoPmkidState.value.running) {
+                resumeContinuousScanAfterModuleImpl()
+            }
         }
     }
 }

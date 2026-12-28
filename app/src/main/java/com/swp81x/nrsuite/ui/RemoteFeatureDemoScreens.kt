@@ -1601,13 +1601,13 @@ private fun RemoteEvilTwinOverview(
                         enabled = scanEnabled && !scanBusy && !scanning,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        ScanButtonContent(scanning = scanning, idleLabel = "Scan WiFi for targets")
+                        ScanButtonContent(scanning = scanning, idleLabel = "Scan WiFi networks")
                     }
                     if (!scanEnabled) {
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = if (!remoteApiReady) {
-                                "Start Remote Mode and verify the Remote API before scanning."
+                                "Connect to the NRSuite Management AP to use Remote Evil Twin."
                             } else {
                                 "Another Remote session is active. Stop it before scanning."
                             },
@@ -1622,7 +1622,7 @@ private fun RemoteEvilTwinOverview(
                     if (networks.isEmpty() && !scanning) {
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Tap \"Scan WiFi for targets\" to find nearby access points.",
+                            text = "Tap \"Scan WiFi networks\" to find nearby access points.",
                             style = MaterialTheme.typography.bodySmall,
                             color = NrOnSurfaceVariant,
                         )

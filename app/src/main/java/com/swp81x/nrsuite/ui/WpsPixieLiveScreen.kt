@@ -62,6 +62,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.swp81x.nrsuite.ContinuousScanMode
 import com.swp81x.nrsuite.MainViewModel
 import com.swp81x.nrsuite.WpsPixieLiveLogEntry
 import com.swp81x.nrsuite.WpsPixieLiveUiState
@@ -79,6 +80,9 @@ import com.swp81x.nrsuite.ui.components.NetworkStatusBadge
 import com.swp81x.nrsuite.ui.components.NetworkTargetRow
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.RoundedTabRow
+import com.swp81x.nrsuite.ui.components.TargetScanButton
+import com.swp81x.nrsuite.ui.components.SelectedTargetInfoCard
+import com.swp81x.nrsuite.ui.components.TargetListEmptyCard
 import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
@@ -95,12 +99,18 @@ fun WpsPixieLiveRoute(
     viewModel: MainViewModel,
     modifier: Modifier = Modifier,
 ) {
+    ContinuousScanRouteEffect(viewModel, ContinuousScanMode.WPS_PIXIE)
     val state by viewModel.wpsPixieLive.collectAsState()
+    val scanActive by viewModel.wifiContinuousScanActive.collectAsState()
+    val moduleStartPending by viewModel.moduleStartPending.collectAsState()
     val connectionState by viewModel.connectionState.collectAsState()
     WpsPixieLiveScreen(
         connected = connectionState is ConnectionState.Connected,
         state = state,
-        onScan = viewModel::scanWpsTargets,
+        scanActive = scanActive,
+        moduleStartPending = moduleStartPending,
+        onScan = viewModel::startContinuousWpsPixieScan,
+        onStopScan = viewModel::stopContinuousScan,
         onWpsOnlyChange = viewModel::setWpsOnlyFilter,
         onAutoPixieChange = viewModel::setAutoPixieEnabled,
         onSelectTarget = viewModel::selectWpsTarget,
@@ -118,7 +128,10 @@ fun WpsPixieLiveRoute(
 fun WpsPixieLiveScreen(
     connected: Boolean,
     state: WpsPixieLiveUiState,
+    scanActive: Boolean,
+    moduleStartPending: Boolean = false,
     onScan: () -> Unit,
+    onStopScan: () -> Unit,
     onWpsOnlyChange: (Boolean) -> Unit,
     onAutoPixieChange: (Boolean) -> Unit,
     onSelectTarget: (NetworkTarget) -> Unit,
@@ -191,8 +204,8 @@ fun WpsPixieLiveScreen(
     var confirmWeakStart by remember { mutableStateOf(false) }
     val logListState = rememberLazyListState()
 
-    LaunchedEffect(active) {
-        if (active) configExpanded = false
+    LaunchedEffect(active, moduleStartPending) {
+        if (active || moduleStartPending) configExpanded = false
     }
     LaunchedEffect(state.progressLog.size, selectedTab) {
         if (selectedTab == 1 && state.progressLog.isNotEmpty()) {
@@ -234,7 +247,7 @@ fun WpsPixieLiveScreen(
                 onSelect = { selectedTab = it },
             )
 
-            if (selectedTab == 0) {
+                if (selectedTab == 0) {
                 TargetConfigCard(
                     connected = connected,
                     running = state.running,
@@ -249,13 +262,31 @@ fun WpsPixieLiveScreen(
                     candidatePin = state.candidatePin,
                     candidateSource = state.candidateSource,
                     onToggleExpanded = { configExpanded = !configExpanded },
+                    scanActive = scanActive,
                     onScan = onScan,
+                    onStopScan = onStopScan,
                     onWpsOnlyChange = onWpsOnlyChange,
                     onAutoPixieChange = onAutoPixieChange,
                     onSelectTarget = onSelectTarget,
                     onCandidatePinChange = onCandidatePinChange,
                     onUseGeneratedPin = onUseGeneratedPin,
                 )
+
+                if (!configExpanded && selected != null) {
+                    SelectedTargetInfoCard(
+                        ssid = selected.ssid,
+                        bssid = selected.bssid,
+                        channel = selected.channel,
+                        rssi = selected.rssi,
+                        security = selected.security,
+                        wps = selected.wps,
+                        wpsLockState = selected.wpsLockState,
+                        vendor = selected.vendor,
+                        ouiWhitelisted = selected.ouiWhitelisted,
+                        ouiBlacklisted = selected.ouiBlacklisted,
+                        wpsColor = StatusGreen,
+                    )
+                }
 
                 if (state.autoPixieEnabled || state.autoPixieTargets.isNotEmpty()) {
                     AutoPixieQueueCard(
@@ -288,6 +319,7 @@ fun WpsPixieLiveScreen(
         if (connected) {
             ModuleActionFab(
                 onClick = {
+                    if (moduleStartPending) return@ModuleActionFab
                     when {
                         active -> onStop()
                         state.autoPixieEnabled -> {
@@ -325,16 +357,24 @@ fun WpsPixieLiveScreen(
                     .padding(20.dp),
                 statusAction = if (active) NrStatusAction.STOP else NrStatusAction.START,
             ) {
-                Icon(
-                    imageVector = if (active) Icons.Default.Stop else Icons.Default.PlayArrow,
-                    contentDescription = if (active) {
-                        if (state.autoPixieEnabled) "Stop Auto Pixie queue" else "Stop WPS attempt"
-                    } else if (state.autoPixieEnabled) {
-                        "Start Auto Pixie queue"
-                    } else {
-                        "Run WPS attempt"
-                    },
-                )
+                if (moduleStartPending) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (active) Icons.Default.Stop else Icons.Default.PlayArrow,
+                        contentDescription = if (active) {
+                            if (state.autoPixieEnabled) "Stop Auto Pixie queue" else "Stop WPS attempt"
+                        } else if (state.autoPixieEnabled) {
+                            "Start Auto Pixie queue"
+                        } else {
+                            "Run WPS attempt"
+                        },
+                    )
+                }
             }
         }
     }
@@ -362,6 +402,7 @@ fun WpsPixieLiveScreen(
                         TextButton(
                             onClick = {
                                 confirmStart = false
+                                configExpanded = false
                                 onStartAuto(true)
                             },
                             enabled = autoSnapshotAllQueue.isNotEmpty(),
@@ -372,6 +413,7 @@ fun WpsPixieLiveScreen(
                     TextButton(
                         onClick = {
                             confirmStart = false
+                            configExpanded = false
                             onStartAuto(false)
                         },
                         enabled = autoSnapshotEligibleCount > 0,
@@ -411,6 +453,7 @@ fun WpsPixieLiveScreen(
                 TextButton(
                     onClick = {
                         confirmStart = false
+                        configExpanded = false
                         onStart()
                     },
                     enabled = candidatePinValid,
@@ -441,6 +484,7 @@ fun WpsPixieLiveScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmWeakStart = false
+                    configExpanded = false
                     onStart()
                 }) {
                     Text("Try anyway")
@@ -470,7 +514,9 @@ private fun TargetConfigCard(
     candidatePin: String,
     candidateSource: WpsPinSource?,
     onToggleExpanded: () -> Unit,
+    scanActive: Boolean,
     onScan: () -> Unit,
+    onStopScan: () -> Unit,
     onWpsOnlyChange: (Boolean) -> Unit,
     onAutoPixieChange: (Boolean) -> Unit,
     onSelectTarget: (NetworkTarget) -> Unit,
@@ -511,8 +557,7 @@ private fun TargetConfigCard(
                         text = when {
                             autoPixieEnabled ->
                                 "Auto queue · $autoQueuedCount remaining"
-                            selected != null ->
-                                "${selected.ssid.ifBlank { "(hidden)" }} · ${selected.bssid} · ch ${selected.channel}"
+                            selected != null -> "WPS target selected"
                             else -> "Select a WPS-enabled target"
                         },
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
@@ -534,25 +579,14 @@ private fun TargetConfigCard(
             NrAnimatedVisibility(visible = expanded) {
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = onScan,
-                        enabled = connected && !scanning && !running && !autoPixieRunning,
-                    ) {
-                        if (scanning) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                            )
-                        } else {
-                            Icon(
-                                Icons.Default.Refresh,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (scanning) "Scanning..." else "Scan WPS targets")
-                    }
+                    TargetScanButton(
+                        scanActive = scanActive,
+                        scanning = scanning,
+                        enabled = connected && !running && !autoPixieRunning,
+                        onStartScan = onScan,
+                        onStopScan = onStopScan,
+                        idleLabel = "Scan WPS targets",
+                    )
                     NrFilterChip(
                         selected = wpsOnly,
                         onClick = { onWpsOnlyChange(!wpsOnly) },
@@ -560,7 +594,6 @@ private fun TargetConfigCard(
                         enabled = !running && !autoPixieRunning,
                     )
                 }
-
                 Spacer(Modifier.height(4.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -582,133 +615,146 @@ private fun TargetConfigCard(
                     Switch(
                         checked = autoPixieEnabled,
                         onCheckedChange = onAutoPixieChange,
-                        enabled = !running && !autoPixieRunning && !scanning,
+                        enabled = !running && !autoPixieRunning,
                     )
                 }
 
-                if (selected != null && !autoPixieEnabled) {
-                    Spacer(Modifier.height(10.dp))
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant),
-                        shape = RoundedCornerShape(10.dp),
-                    ) {
-                        Column(Modifier.padding(10.dp)) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(enabled = !running) {
-                                        pinEditorExpanded = !pinEditorExpanded
-                                    },
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Candidate PIN",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = NrOnSurfaceVariant,
-                                    )
-                                    Text(
-                                        text = candidatePin.ifBlank { "—" },
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontFamily = FontFamily.Monospace,
-                                        ),
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Text(
-                                        text = "Source: ${candidateSource?.name?.lowercase() ?: "unknown"}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = NrOnSurfaceVariant,
+                if (!autoPixieEnabled) {
+                    if (selected != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Column(Modifier.padding(10.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = !running) {
+                                            pinEditorExpanded = !pinEditorExpanded
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Candidate PIN",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = NrOnSurfaceVariant,
+                                        )
+                                        Text(
+                                            text = candidatePin.ifBlank { "—" },
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontFamily = FontFamily.Monospace,
+                                            ),
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = "Source: ${candidateSource?.name?.lowercase() ?: "unknown"}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NrOnSurfaceVariant,
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = if (pinEditorExpanded) {
+                                            Icons.Default.ExpandLess
+                                        } else {
+                                            Icons.Default.ExpandMore
+                                        },
+                                        contentDescription = if (pinEditorExpanded) {
+                                            "Collapse candidate PIN editor"
+                                        } else {
+                                            "Expand candidate PIN editor"
+                                        },
+                                        tint = NrOnSurfaceVariant,
                                     )
                                 }
-                                Icon(
-                                    imageVector = if (pinEditorExpanded) {
-                                        Icons.Default.ExpandLess
-                                    } else {
-                                        Icons.Default.ExpandMore
-                                    },
-                                    contentDescription = if (pinEditorExpanded) {
-                                        "Collapse candidate PIN editor"
-                                    } else {
-                                        "Expand candidate PIN editor"
-                                    },
-                                    tint = NrOnSurfaceVariant,
-                                )
-                            }
 
-                            if (pinEditorExpanded) {
-                                Spacer(Modifier.height(8.dp))
-                                OutlinedTextField(
-                                    value = candidatePin,
-                                    onValueChange = onCandidatePinChange,
-                                    enabled = !running,
-                                    singleLine = true,
-                                    label = { Text("4- or 8-digit WPS PIN") },
-                                    keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Number,
-                                    ),
-                                    isError = candidatePin.isNotEmpty() &&
-                                        candidatePin.length != 4 &&
-                                        candidatePin.length != 8,
-                                    supportingText = {
-                                        Text(
-                                            "Manual PIN uses full online M4-M8 validation. " +
-                                                "A wrong PIN may trigger an AP lockout.",
-                                        )
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End,
-                                ) {
-                                    TextButton(
-                                        onClick = onUseGeneratedPin,
+                                if (pinEditorExpanded) {
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = candidatePin,
+                                        onValueChange = onCandidatePinChange,
                                         enabled = !running,
+                                        singleLine = true,
+                                        label = { Text("4- or 8-digit WPS PIN") },
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Number,
+                                        ),
+                                        isError = candidatePin.isNotEmpty() &&
+                                            candidatePin.length != 4 &&
+                                            candidatePin.length != 8,
+                                        supportingText = {
+                                            Text(
+                                                "Manual PIN uses full online M4-M8 validation. " +
+                                                    "A wrong PIN may trigger an AP lockout.",
+                                            )
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
                                     ) {
-                                        Text("Use generated")
+                                        TextButton(
+                                            onClick = onUseGeneratedPin,
+                                            enabled = !running,
+                                        ) {
+                                            Text("Use generated")
+                                        }
                                     }
                                 }
                             }
                         }
+                        Spacer(Modifier.height(8.dp))
+                        SelectedTargetInfoCard(
+                            ssid = selected.ssid,
+                            bssid = selected.bssid,
+                            channel = selected.channel,
+                            rssi = selected.rssi,
+                            security = selected.security,
+                            wps = selected.wps,
+                            wpsLockState = selected.wpsLockState,
+                            vendor = selected.vendor,
+                            ouiWhitelisted = selected.ouiWhitelisted,
+                            ouiBlacklisted = selected.ouiBlacklisted,
+                            wpsColor = StatusGreen,
+                        )
                     }
-                }
-
-                if (!autoPixieEnabled && targets.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 400.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        items(targets, key = { it.bssid }) { target ->
-                            NetworkTargetRow(
-                                ssid = target.ssid,
-                                bssid = target.bssid,
-                                channel = target.channel,
-                                rssi = target.rssi,
-                                security = target.security,
-                                selected = selected?.bssid?.equals(target.bssid, ignoreCase = true) == true,
-                                wps = target.wps,
-                                wpsColor = StatusGreen,
-                                wpsLockState = target.wpsLockState,
-                                vendor = target.vendor,
-                                ouiWhitelisted = target.ouiWhitelisted,
-                                ouiBlacklisted = target.ouiBlacklisted,
-                                enabled = !running && !scanning && isActionableWpsPixieTarget(target),
-                                onClick = { onSelectTarget(target) },
-                                modifier = Modifier.padding(vertical = 3.dp),
-                            )
+                    if (targets.isNotEmpty()) {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            items(targets, key = { it.bssid }) { target ->
+                                NetworkTargetRow(
+                                    ssid = target.ssid,
+                                    bssid = target.bssid,
+                                    channel = target.channel,
+                                    rssi = target.rssi,
+                                    security = target.security,
+                                    selected = selected?.bssid?.equals(target.bssid, ignoreCase = true) == true,
+                                    wps = target.wps,
+                                    wpsColor = StatusGreen,
+                                    wpsLockState = target.wpsLockState,
+                                    vendor = target.vendor,
+                                    ouiWhitelisted = target.ouiWhitelisted,
+                                    ouiBlacklisted = target.ouiBlacklisted,
+                                    enabled = !running && isActionableWpsPixieTarget(target),
+                                    onClick = { onSelectTarget(target) },
+                                )
+                            }
                         }
+                    } else {
+                        TargetListEmptyCard(
+                            scanning = scanActive,
+                            title = "No target list yet",
+                            message = "Scan WPS targets to populate the list.",
+                        )
                     }
-                } else if (!scanning && !autoPixieEnabled) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "No matching networks yet. Run a scan to populate this list.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NrOnSurfaceVariant,
-                    )
                 }
             }
         }

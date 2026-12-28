@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.FilterCenterFocus
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,7 +52,8 @@ import com.swp81x.nrsuite.core.wifi.normalizeWifiChannel
 import com.swp81x.nrsuite.core.wifi.normalizeWifiChannelForAllowed
 import com.swp81x.nrsuite.ui.components.ChannelModeToggle
 import com.swp81x.nrsuite.ui.components.NrFilterChip
-import com.swp81x.nrsuite.ui.components.ScanButtonContent
+import com.swp81x.nrsuite.ui.components.TargetScanButton
+import com.swp81x.nrsuite.ui.components.SelectedTargetInfoCard
 import com.swp81x.nrsuite.ui.components.ScanTargetList
 import com.swp81x.nrsuite.ui.components.NrAnimatedVisibility
 import com.swp81x.nrsuite.ui.components.StatusIndicator
@@ -80,8 +82,11 @@ fun SniffScreen(
     captureBytes: Long,
     capturePath: String?,
     scanning: Boolean,
+    scanActive: Boolean,
+    moduleStartPending: Boolean = false,
     networks: List<JSONObject>,
     onScanWifi: () -> Unit,
+    onStopScan: () -> Unit,
     onStart: (SniffRequest) -> Unit,
     onStop: () -> Unit,
     showBandSelector: Boolean = false,
@@ -107,8 +112,8 @@ fun SniffScreen(
     LaunchedEffect(effectiveAllowedChannels) {
         channel = normalizeWifiChannelForAllowed(channel, effectiveAllowedChannels)
     }
-    LaunchedEffect(sniffing) {
-        if (sniffing) configExpanded = false
+    LaunchedEffect(sniffing, moduleStartPending) {
+        if (sniffing || moduleStartPending) configExpanded = false
     }
 
     val ownsSession = captureMode == UsbCaptureMode.PACKET
@@ -193,62 +198,44 @@ fun SniffScreen(
 
                             if (targetMode) {
                                 Spacer(Modifier.height(10.dp))
-                                OutlinedButton(
-                                    onClick = onScanWifi,
-                                    enabled = connected && !sniffing && !scanning,
-                                ) {
-                                    ScanButtonContent(
-                                        scanning = scanning,
-                                        idleLabel = "Scan WiFi for targets",
+                                TargetScanButton(
+                                    scanActive = scanActive,
+                                    scanning = scanning,
+                                    enabled = connected && !sniffing,
+                                    onStartScan = onScanWifi,
+                                    onStopScan = onStopScan,
+                                )
+                                selectedTarget?.let { target ->
+                                    Spacer(Modifier.height(8.dp))
+                                    SelectedTargetInfoCard(
+                                        ssid = target.optString("ssid"),
+                                        bssid = target.optString("bssid"),
+                                        channel = target.optInt("channel", targetChannel),
+                                        rssi = target.optInt("rssi", -100),
+                                        security = target.optString("security").ifBlank { "?" },
+                                        wps = target.optBoolean("wps"),
+                                        vendor = target.optString("vendor").takeIf { it.isNotBlank() },
+                                        ouiWhitelisted = target.optBoolean("oui_whitelisted"),
+                                        ouiBlacklisted = target.optBoolean("oui_blacklisted"),
+                                        onClear = { targetBssid = "" },
                                     )
                                 }
-                                if (networks.isNotEmpty()) {
-                                    Spacer(Modifier.height(6.dp))
-                                    ScanTargetList(
-                                        networks = networks,
-                                        selectedBssids = setOf(targetBssid),
-                                        onToggle = { network ->
-                                            targetBssid = network.optString("bssid")
-                                            targetChannel = normalizeWifiChannelForAllowed(
-                                                network.optInt("channel", targetChannel),
-                                                effectiveAllowedChannels,
-                                            )
-                                        },
-                                        enabled = !sniffing && !scanning,
-                                    )
-                                }
-                                if (selectedTarget != null) {
-                                    Spacer(Modifier.height(6.dp))
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(NrSurfaceVariant, RoundedCornerShape(10.dp))
-                                            .border(0.5.dp, NrOutline, RoundedCornerShape(10.dp))
-                                            .padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                                    ) {
-                                        Text(
-                                            text = selectedTarget.optString("ssid")
-                                                .ifBlank { "(selected target)" },
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold,
+                                Spacer(Modifier.height(6.dp))
+                                ScanTargetList(
+                                    networks = networks,
+                                    selectedBssids = setOf(targetBssid),
+                                    onToggle = { network ->
+                                        targetBssid = network.optString("bssid")
+                                        targetChannel = normalizeWifiChannelForAllowed(
+                                            network.optInt("channel", targetChannel),
+                                            effectiveAllowedChannels,
                                         )
-                                        Text(
-                                            text = "$targetBssid · channel $targetChannel",
-                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                fontFamily = FontFamily.Monospace,
-                                            ),
-                                            color = NrOnSurfaceVariant,
-                                        )
-                                    }
-                                } else {
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        text = "Select a target AP before starting.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = com.swp81x.nrsuite.ui.theme.StatusAmber,
-                                    )
-                                }
+                                    },
+                                    enabled = !sniffing,
+                                    scanActive = scanActive,
+                                    emptyTitle = "No target list yet",
+                                    emptyMessage = "Scan WiFi networks to populate the list.",
+                                )
                             } else {
                                 Spacer(Modifier.height(10.dp))
                                 Text("Channel mode", style = MaterialTheme.typography.labelLarge)
@@ -315,6 +302,22 @@ fun SniffScreen(
                 }
             }
 
+            if (!configExpanded && selectedTarget != null) {
+                Spacer(Modifier.height(10.dp))
+                SelectedTargetInfoCard(
+                    ssid = selectedTarget.optString("ssid"),
+                    bssid = selectedTarget.optString("bssid"),
+                    channel = selectedTarget.optInt("channel", targetChannel),
+                    rssi = selectedTarget.optInt("rssi", -100),
+                    security = selectedTarget.optString("security").ifBlank { "?" },
+                    wps = selectedTarget.optBoolean("wps"),
+                    vendor = selectedTarget.optString("vendor").takeIf { it.isNotBlank() },
+                    ouiWhitelisted = selectedTarget.optBoolean("oui_whitelisted"),
+                    ouiBlacklisted = selectedTarget.optBoolean("oui_blacklisted"),
+                    onClear = { targetBssid = "" },
+                )
+            }
+
             if (ownsSession && (sniffing || packetCount > 0 || capturePath != null)) {
                 Spacer(Modifier.height(10.dp))
                 CaptureResultCard(
@@ -330,9 +333,11 @@ fun SniffScreen(
         if (connected) {
             ModuleActionFab(
                 onClick = {
+                    if (moduleStartPending) return@ModuleActionFab
                     if (sniffing) {
                         onStop()
                     } else if (validTarget) {
+                        configExpanded = false
                         val captureChannel = if (targetMode) targetChannel else channel
                         onStart(
                             SniffRequest(
@@ -361,10 +366,18 @@ fun SniffScreen(
                 containerColor = if (sniffing) StatusRed else MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
             ) {
-                Icon(
-                    imageVector = if (sniffing) Icons.Default.Stop else Icons.Default.PlayArrow,
-                    contentDescription = if (sniffing) "Stop capture" else "Start capture",
-                )
+                if (moduleStartPending) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (sniffing) Icons.Default.Stop else Icons.Default.PlayArrow,
+                        contentDescription = if (sniffing) "Stop capture" else "Start capture",
+                    )
+                }
             }
         }
     }

@@ -286,7 +286,7 @@ internal fun RemotePmkidCaptureRoute(viewModel: MainViewModel) {
                             if (!remoteApiReady) {
                                 Spacer(Modifier.height(6.dp))
                                 Text(
-                                    text = "Start Remote Mode and verify the Remote API first.",
+                                    text = "Connect to the NRSuite Management AP to use Remote PMKID Capture.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = StatusAmber,
                                 )

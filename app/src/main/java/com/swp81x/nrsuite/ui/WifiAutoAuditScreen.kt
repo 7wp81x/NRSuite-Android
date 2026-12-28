@@ -89,6 +89,9 @@ import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.components.RoundedTabRow
 import com.swp81x.nrsuite.ui.components.SavedItemDropdown
 import com.swp81x.nrsuite.ui.components.ScanButtonContent
+import com.swp81x.nrsuite.ui.components.TargetScanButton
+import com.swp81x.nrsuite.ui.components.SelectedTargetInfoCard
+import com.swp81x.nrsuite.ui.components.TargetListEmptyCard
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrSurface
@@ -124,7 +127,10 @@ internal fun WifiAutoAuditScreen(
     evilTwinHtmlComplete: Boolean,
     htmlTemplateMessage: String?,
     htmlTemplateMessageIsError: Boolean,
+    scanActive: Boolean,
+    moduleStartPending: Boolean = false,
     onScan: () -> Unit,
+    onStopScan: () -> Unit,
     onSelectTarget: (NetworkTarget?) -> Unit,
     onSelectWordlist: (ManagedWordlist?) -> Unit,
     onCaptureTimeoutChange: (Int) -> Unit,
@@ -190,8 +196,8 @@ internal fun WifiAutoAuditScreen(
             deauthCountText = state.deauthCount.toString()
         }
     }
-    LaunchedEffect(state.running) {
-        if (state.running) setupExpanded = false
+    LaunchedEffect(state.running, moduleStartPending) {
+        if (state.running || moduleStartPending) setupExpanded = false
     }
     LaunchedEffect(state.currentStage, state.running, state.stopping, autoFollowStage) {
         if (state.running && !state.stopping && autoFollowStage) {
@@ -226,7 +232,7 @@ internal fun WifiAutoAuditScreen(
                 onSelect = { selectedTab = it },
             )
 
-            if (selectedTab == 0) {
+                if (selectedTab == 0) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -247,6 +253,8 @@ internal fun WifiAutoAuditScreen(
                         evilTwinHtmlComplete = evilTwinHtmlComplete,
                         htmlTemplateMessage = htmlTemplateMessage,
                         htmlTemplateMessageIsError = htmlTemplateMessageIsError,
+                        scanActive = scanActive,
+                        onStopScan = onStopScan,
                         setupExpanded = setupExpanded,
                         onSetupExpandedChange = { setupExpanded = it },
                         advancedExpanded = advancedExpanded,
@@ -286,6 +294,22 @@ internal fun WifiAutoAuditScreen(
                         onChooseCustomWordlist = onChooseCustomWordlist,
                         onClearCustomWordlist = onClearCustomWordlist,
                     )
+                    if (!setupExpanded && state.target != null) {
+                        val target = state.target
+                        SelectedTargetInfoCard(
+                            ssid = target.ssid,
+                            bssid = target.bssid,
+                            channel = target.channel,
+                            rssi = target.rssi,
+                            security = target.security,
+                            wps = target.wps,
+                            wpsLockState = target.wpsLockState,
+                            vendor = target.vendor,
+                            ouiWhitelisted = target.ouiWhitelisted,
+                            ouiBlacklisted = target.ouiBlacklisted,
+                            onClear = { onSelectTarget(null) },
+                        )
+                    }
                     AttackStagesCard(
                         state = state,
                         expandedStageName = expandedStageName,
@@ -333,7 +357,7 @@ internal fun WifiAutoAuditScreen(
         if (connected && (selectedTab == 0 || state.running || state.stopping)) {
             ModuleActionFab(
                 onClick = {
-                    if (state.stopping) return@ModuleActionFab
+                    if (state.stopping || moduleStartPending) return@ModuleActionFab
                     if (state.running) {
                         confirmStop = true
                         return@ModuleActionFab
@@ -365,7 +389,7 @@ internal fun WifiAutoAuditScreen(
                 },
                 contentColor = MaterialTheme.colorScheme.onPrimary,
             ) {
-                if (state.stopping) {
+                if (state.stopping || moduleStartPending) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(22.dp),
                         strokeWidth = 2.dp,
@@ -408,6 +432,7 @@ internal fun WifiAutoAuditScreen(
                 TextButton(
                     onClick = {
                         confirmStart = false
+                        setupExpanded = false
                         onStart()
                     },
                 ) { Text("Start audit") }
@@ -505,6 +530,8 @@ private fun AuditSetupCard(
     evilTwinHtmlComplete: Boolean,
     htmlTemplateMessage: String?,
     htmlTemplateMessageIsError: Boolean,
+    scanActive: Boolean,
+    onStopScan: () -> Unit,
     setupExpanded: Boolean,
     onSetupExpandedChange: (Boolean) -> Unit,
     advancedExpanded: Boolean,
@@ -564,13 +591,10 @@ private fun AuditSetupCard(
                         color = NrOnSurface,
                     )
                     Text(
-                        text = when {
-                            state.running -> "Configuration locked while the audit is running."
-                            state.target != null -> {
-                                "${state.target.ssid.ifBlank { "(hidden)" }} · " +
-                                    "${state.target.bssid} · ch ${state.target.channel}"
-                            }
-                            else -> "Select a target and enable at least one attack plan."
+                        text = if (state.running) {
+                            "Configuration locked while the audit is running."
+                        } else {
+                            "Select a target and enable at least one attack plan."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = NrOnSurfaceVariant,
@@ -585,7 +609,7 @@ private fun AuditSetupCard(
                     } else {
                         "Expand audit setup"
                     },
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = NrOnSurfaceVariant,
                 )
             }
 
@@ -596,31 +620,36 @@ private fun AuditSetupCard(
                         style = MaterialTheme.typography.labelMedium,
                         color = NrOnSurfaceVariant,
                     )
-                    OutlinedButton(
-                        onClick = onScan,
-                        enabled = connected && !state.scanning,
-                    ) {
-                        ScanButtonContent(
-                            scanning = state.scanning,
-                            idleLabel = "Scan WiFi for targets",
+                    TargetScanButton(
+                        scanActive = scanActive,
+                        scanning = state.scanning,
+                        enabled = connected && !state.running,
+                        onStartScan = onScan,
+                        onStopScan = onStopScan,
+                    )
+                    state.target?.let { target ->
+                        Spacer(Modifier.height(8.dp))
+                        SelectedTargetInfoCard(
+                            ssid = target.ssid,
+                            bssid = target.bssid,
+                            channel = target.channel,
+                            rssi = target.rssi,
+                            security = target.security,
+                            wps = target.wps,
+                            wpsLockState = target.wpsLockState,
+                            vendor = target.vendor,
+                            ouiWhitelisted = target.ouiWhitelisted,
+                            ouiBlacklisted = target.ouiBlacklisted,
+                            onClear = { onSelectTarget(null) },
                         )
                     }
-                    if (!connected) {
-                        Text(
-                            text = "Connect a device before scanning for targets.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StatusAmber,
-                        )
-                    }
-                    if (state.scanning) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
+                    Spacer(Modifier.height(6.dp))
                     if (networks.isNotEmpty()) {
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 280.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                .heightIn(max = 300.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             items(networks, key = { it.bssid }) { target ->
                                 NetworkTargetRow(
@@ -631,21 +660,23 @@ private fun AuditSetupCard(
                                     security = target.security,
                                     selected = state.target?.bssid.equals(target.bssid, ignoreCase = true),
                                     wps = target.wps,
+                                    wpsLockState = target.wpsLockState,
                                     vendor = target.vendor,
                                     ouiWhitelisted = target.ouiWhitelisted,
                                     ouiBlacklisted = target.ouiBlacklisted,
-                                    enabled = connected && !state.scanning,
+                                    enabled = connected && !state.running,
                                     onClick = { onSelectTarget(target) },
                                 )
                             }
                         }
-                    } else if (!state.scanning) {
-                        Text(
-                            text = "No scan results yet. Run a scan to populate the target list.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = NrOnSurfaceVariant,
+                    } else {
+                        TargetListEmptyCard(
+                            scanning = scanActive,
+                            title = "No target list yet",
+                            message = "Scan WiFi networks to populate the list.",
                         )
                     }
+
 
                     Text(
                         text = "Attack plans",

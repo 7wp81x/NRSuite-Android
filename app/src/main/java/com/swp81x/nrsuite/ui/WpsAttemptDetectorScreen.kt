@@ -57,6 +57,7 @@ import com.swp81x.nrsuite.ui.components.NetworkStatusBadge
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.ScanButtonContent
 import com.swp81x.nrsuite.ui.components.NetworkTargetRow
+import com.swp81x.nrsuite.ui.components.TargetListEmptyCard
 import com.swp81x.nrsuite.ui.components.TargetSelectionControl
 import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
@@ -279,14 +280,10 @@ fun WpsAttemptDetectorScreen(
                                 }
                             }
                         } else {
-                            Text(
-                                text = if (state.scanningTargets) {
-                                    "Scanning for WPS-enabled access points..."
-                                } else {
-                                    "No WPS targets selected. Scan nearby WPS APs first."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NrOnSurfaceVariant,
+                            TargetListEmptyCard(
+                                scanning = state.scanningTargets,
+                                title = "No target list yet",
+                                message = "Scan WPS targets to populate the list.",
                             )
                         }
                     } else {

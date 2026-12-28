@@ -247,6 +247,20 @@ fun ChannelAnalyzerScreen(
                             Modifier.padding(20.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
+                            if (scanning) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(26.dp),
+                                    strokeWidth = 2.5.dp,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.BarChart,
+                                    contentDescription = null,
+                                    tint = NrOnSurfaceVariant,
+                                    modifier = Modifier.size(32.dp),
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
                             Text(
                                 text = if (scanning) "Scanning..." else "No APs found yet",
                                 style = MaterialTheme.typography.titleMedium,

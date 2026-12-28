@@ -23,8 +23,9 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiFind
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,10 +51,12 @@ import com.swp81x.nrsuite.core.sniff.SniffRequest
 import com.swp81x.nrsuite.UsbCaptureMode
 import com.swp81x.nrsuite.core.wifi.WIFI_AUTO_CHANNELS
 import com.swp81x.nrsuite.core.wifi.bandForWifiChannel
+import com.swp81x.nrsuite.core.wifi.isOpenOrWepWifiSecurity
 import com.swp81x.nrsuite.core.wifi.normalizeWifiChannelForAllowed
 import com.swp81x.nrsuite.ui.components.NrAnimatedVisibility
 import com.swp81x.nrsuite.ui.components.NrFilterChip
-import com.swp81x.nrsuite.ui.components.ScanButtonContent
+import com.swp81x.nrsuite.ui.components.TargetScanButton
+import com.swp81x.nrsuite.ui.components.SelectedTargetInfoCard
 import com.swp81x.nrsuite.ui.components.ScanTargetList
 import com.swp81x.nrsuite.ui.components.StatusIndicator
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
@@ -78,8 +82,11 @@ fun HandshakeCaptureScreen(
     capturePath: String?,
     handshake: EapolHandshake,
     scanning: Boolean,
+    scanActive: Boolean,
+    moduleStartPending: Boolean = false,
     networks: List<JSONObject>,
     onScanWifi: () -> Unit,
+    onStopScan: () -> Unit,
     onStart: (SniffRequest) -> Unit,
     onStop: () -> Unit,
     allowedChannels: List<Int> = emptyList(),
@@ -98,16 +105,19 @@ fun HandshakeCaptureScreen(
     LaunchedEffect(effectiveAllowedChannels) {
         channel = normalizeWifiChannelForAllowed(channel, effectiveAllowedChannels)
     }
-    LaunchedEffect(sniffing) {
-        if (sniffing) configExpanded = false
+    LaunchedEffect(sniffing, moduleStartPending) {
+        if (sniffing || moduleStartPending) configExpanded = false
     }
 
-    val selectedTarget = networks.firstOrNull {
+    val compatibleNetworks = remember(networks) {
+        networks.filterNot { isOpenOrWepWifiSecurity(it.optString("security")) }
+    }
+    val selectedTarget = compatibleNetworks.firstOrNull {
         it.optString("bssid").equals(targetBssid.trim(), ignoreCase = true)
     }
-    val validTarget = HANDSHAKE_MAC_REGEX.matches(targetBssid.trim())
+    val validTarget = HANDSHAKE_MAC_REGEX.matches(targetBssid.trim()) && selectedTarget != null
     val complete = handshake.isComplete
-    val canStart = validTarget && !scanning
+    val canStart = validTarget && !sniffing
 
     val ownsSession = captureMode == UsbCaptureMode.HANDSHAKE
 
@@ -137,7 +147,7 @@ fun HandshakeCaptureScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Wifi,
+                            imageVector = Icons.Default.WifiFind,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(24.dp),
@@ -145,7 +155,7 @@ fun HandshakeCaptureScreen(
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
-                                text = "Target",
+                                text = "Capture setup",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                             )
@@ -176,57 +186,48 @@ fun HandshakeCaptureScreen(
                     NrAnimatedVisibility(visible = configExpanded) {
                         Column {
                             Spacer(Modifier.height(12.dp))
-                            Text("Target access point", style = MaterialTheme.typography.labelLarge)
-                            Spacer(Modifier.height(6.dp))
-                            OutlinedButton(
-                                onClick = onScanWifi,
-                                enabled = connected && !sniffing && !scanning,
-                            ) {
-                                ScanButtonContent(
-                                    scanning = scanning,
-                                    idleLabel = "Scan WiFi for targets",
-                                )
-                            }
-                            if (networks.isNotEmpty()) {
-                                Spacer(Modifier.height(6.dp))
-                                ScanTargetList(
-                                    networks = networks,
-                                    selectedBssids = setOf(targetBssid),
-                                    onToggle = { network ->
-                                        targetBssid = network.optString("bssid")
-                                        channel = normalizeWifiChannelForAllowed(
-                                            network.optInt("channel", channel),
-                                            effectiveAllowedChannels,
-                                        )
-                                    },
-                                    enabled = !sniffing && !scanning,
-                                )
-                            }
-                            if (selectedTarget != null) {
+                            TargetScanButton(
+                                scanActive = scanActive,
+                                scanning = scanning,
+                                enabled = connected && !sniffing,
+                                onStartScan = onScanWifi,
+                                onStopScan = onStopScan,
+                            )
+                            selectedTarget?.let { target ->
                                 Spacer(Modifier.height(8.dp))
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(NrSurfaceVariant, RoundedCornerShape(10.dp))
-                                        .border(0.5.dp, NrOutline, RoundedCornerShape(10.dp))
-                                        .padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = selectedTarget.optString("ssid")
-                                            .ifBlank { "(selected target)" },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Text(
-                                        text = "$targetBssid · channel $channel",
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            fontFamily = FontFamily.Monospace,
-                                        ),
-                                        color = NrOnSurfaceVariant,
-                                    )
-                                }
+                                SelectedTargetInfoCard(
+                                    ssid = target.optString("ssid"),
+                                    bssid = target.optString("bssid"),
+                                    channel = target.optInt("channel", channel),
+                                    rssi = target.optInt("rssi", -100),
+                                    security = target.optString("security").ifBlank { "?" },
+                                    wps = target.optBoolean("wps"),
+                                    vendor = target.optString("vendor").takeIf { it.isNotBlank() },
+                                    ouiWhitelisted = target.optBoolean("oui_whitelisted"),
+                                    ouiBlacklisted = target.optBoolean("oui_blacklisted"),
+                                    onClear = { targetBssid = "" },
+                                )
                             }
+                            Spacer(Modifier.height(6.dp))
+                            ScanTargetList(
+                                networks = compatibleNetworks,
+                                selectedBssids = setOf(targetBssid),
+                                onToggle = { network ->
+                                    targetBssid = network.optString("bssid")
+                                    channel = normalizeWifiChannelForAllowed(
+                                        network.optInt("channel", channel),
+                                        effectiveAllowedChannels,
+                                    )
+                                },
+                                enabled = !sniffing,
+                                scanActive = scanActive,
+                                emptyTitle = "No target list yet",
+                                emptyMessage = if (networks.isNotEmpty() && compatibleNetworks.isEmpty()) {
+                                    "No WPA/WPA2/WPA3 targets found in the latest scan."
+                                } else {
+                                    "Scan WiFi networks to populate the list."
+                                },
+                            )
 
                             Spacer(Modifier.height(12.dp))
                             Text("Capture mode", style = MaterialTheme.typography.labelLarge)
@@ -347,17 +348,25 @@ fun HandshakeCaptureScreen(
                                 }
                             }
 
-                            if (!validTarget) {
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    text = "Select a target AP before starting.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = StatusAmber,
-                                )
-                            }
                         }
                     }
                 }
+            }
+
+            if (!configExpanded && selectedTarget != null) {
+                Spacer(Modifier.height(10.dp))
+                SelectedTargetInfoCard(
+                    ssid = selectedTarget.optString("ssid"),
+                    bssid = selectedTarget.optString("bssid"),
+                    channel = selectedTarget.optInt("channel", channel),
+                    rssi = selectedTarget.optInt("rssi", -100),
+                    security = selectedTarget.optString("security").ifBlank { "?" },
+                    wps = selectedTarget.optBoolean("wps"),
+                    vendor = selectedTarget.optString("vendor").takeIf { it.isNotBlank() },
+                    ouiWhitelisted = selectedTarget.optBoolean("oui_whitelisted"),
+                    ouiBlacklisted = selectedTarget.optBoolean("oui_blacklisted"),
+                    onClear = { targetBssid = "" },
+                )
             }
 
             if (ownsSession && (sniffing || packetCount > 0 || capturePath != null)) {
@@ -379,9 +388,11 @@ fun HandshakeCaptureScreen(
         if (connected) {
             ModuleActionFab(
                 onClick = {
+                    if (moduleStartPending) return@ModuleActionFab
                     if (sniffing) {
                         onStop()
                     } else if (canStart) {
+                        configExpanded = false
                         onStart(
                             SniffRequest(
                                 fixedMode = true,
@@ -408,10 +419,18 @@ fun HandshakeCaptureScreen(
                 containerColor = if (sniffing) StatusRed else MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
             ) {
-                Icon(
-                    imageVector = if (sniffing) Icons.Default.Stop else Icons.Default.PlayArrow,
-                    contentDescription = if (sniffing) "Stop handshake capture" else "Start handshake capture",
-                )
+                if (moduleStartPending) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (sniffing) Icons.Default.Stop else Icons.Default.PlayArrow,
+                        contentDescription = if (sniffing) "Stop handshake capture" else "Start handshake capture",
+                    )
+                }
             }
         }
     }
@@ -457,7 +476,7 @@ private fun HandshakeResultCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    imageVector = Icons.Default.Wifi,
+                    imageVector = Icons.Default.WifiFind,
                     contentDescription = null,
                     tint = statusColor,
                     modifier = Modifier.size(22.dp),

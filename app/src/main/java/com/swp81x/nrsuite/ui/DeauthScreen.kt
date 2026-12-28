@@ -31,7 +31,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiFind
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -55,7 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.swp81x.nrsuite.ui.components.ScanButtonContent
+import com.swp81x.nrsuite.ui.components.TargetScanButton
 import com.swp81x.nrsuite.ui.components.ScanTargetList
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.StatusIndicator
@@ -82,9 +82,12 @@ fun DeauthScreen(
     targetBssid: String,
     activeChannel: Int,
     scanning: Boolean,
+    scanActive: Boolean,
+    moduleStartPending: Boolean = false,
     networks: List<JSONObject>,
     allowedChannels: List<Int> = emptyList(),
     onScanWifi: () -> Unit,
+    onStopScan: () -> Unit,
     onStart: (targets: List<NetworkTarget>, client: String, count: Int, intervalMs: Int, loopMode: Boolean) -> Unit,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
@@ -105,8 +108,8 @@ fun DeauthScreen(
         channel = normalizeWifiChannelForAllowed(channel, effectiveAllowedChannels)
     }
 
-    LaunchedEffect(running) {
-        if (running) configExpanded = false
+    LaunchedEffect(running, moduleStartPending) {
+        if (running || moduleStartPending) configExpanded = false
     }
 
     val validClient = MAC_REGEX.matches(client.trim())
@@ -130,10 +133,12 @@ fun DeauthScreen(
                 intervalMs = intervalMs,
                 validClient = validClient,
                 scanning = scanning,
+                scanActive = scanActive,
                 sentFrames = sentFrames,
                 networks = networks,
                 allowedChannels = allowedChannels,
                 onScanWifi = onScanWifi,
+                onStopScan = onStopScan,
                 onToggle = { configExpanded = !configExpanded },
                 onBssidChange = { bssid = it },
                 onClientChange = { client = it },
@@ -186,6 +191,7 @@ fun DeauthScreen(
         if (connected) {
             ModuleActionFab(
                 onClick = {
+                    if (moduleStartPending) return@ModuleActionFab
                     when {
                         running -> onStop()
                         selectedTargets.isEmpty() -> {
@@ -207,13 +213,21 @@ fun DeauthScreen(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(20.dp),
-                enabled = running || (!scanning && selectedTargets.isNotEmpty() && validClient),
+                enabled = running || (selectedTargets.isNotEmpty() && validClient),
                 statusAction = if (running) NrStatusAction.STOP else NrStatusAction.START,
             ) {
-                Icon(
-                    imageVector = if (running) Icons.Default.Stop else Icons.Default.PlayArrow,
-                    contentDescription = if (running) "Stop deauth" else "Send deauth",
-                )
+                if (moduleStartPending) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (running) Icons.Default.Stop else Icons.Default.PlayArrow,
+                        contentDescription = if (running) "Stop deauth" else "Send deauth",
+                    )
+                }
             }
         }
     }
@@ -249,6 +263,7 @@ fun DeauthScreen(
                 TextButton(
                     onClick = {
                         confirmStart = false
+                        configExpanded = false
                         onStart(
                             selectedTargets.values.toList(),
                             client.trim(),
@@ -283,10 +298,12 @@ private fun ConfigZone(
     intervalMs: Int,
     validClient: Boolean,
     scanning: Boolean,
+    scanActive: Boolean,
     sentFrames: Int,
     networks: List<JSONObject>,
     allowedChannels: List<Int>,
     onScanWifi: () -> Unit,
+    onStopScan: () -> Unit,
     onToggle: () -> Unit,
     onBssidChange: (String) -> Unit,
     onClientChange: (String) -> Unit,
@@ -315,7 +332,7 @@ private fun ConfigZone(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    imageVector = Icons.Default.Wifi,
+                    imageVector = Icons.Default.WifiFind,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(24.dp),
@@ -348,18 +365,15 @@ private fun ConfigZone(
             NrAnimatedVisibility(visible = expanded) {
                 Column {
                     Spacer(Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = onScanWifi,
-                        enabled = connected && !scanning && !running,
-                    ) {
-                        ScanButtonContent(
-                            scanning = scanning,
-                            idleLabel = "Scan WiFi for targets",
-                        )
-                    }
-
-                    if (networks.isNotEmpty()) {
-                        Spacer(Modifier.height(6.dp))
+                    TargetScanButton(
+                        scanActive = scanActive,
+                        scanning = scanning,
+                        enabled = connected && !running,
+                        onStartScan = onScanWifi,
+                        onStopScan = onStopScan,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    if (selectedBssids.isNotEmpty()) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -369,20 +383,23 @@ private fun ConfigZone(
                                 style = MaterialTheme.typography.labelLarge,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (selectedBssids.isNotEmpty() && !running && !scanning) {
+                            if (!running) {
                                 TextButton(onClick = onClearTargets) {
                                     Text("Clear")
                                 }
                             }
                         }
-                        ScanTargetList(
-                            networks = networks,
-                            selectedBssids = selectedBssids,
-                            onToggle = onToggleTarget,
-                            enabled = !running && !scanning,
-                            multiSelect = true,
-                        )
                     }
+                    ScanTargetList(
+                        networks = networks,
+                        selectedBssids = selectedBssids,
+                        onToggle = onToggleTarget,
+                        enabled = !running,
+                        multiSelect = true,
+                        scanActive = scanActive,
+                        emptyTitle = "No target list yet",
+                        emptyMessage = "Scan WiFi networks to populate the list.",
+                    )
 
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(

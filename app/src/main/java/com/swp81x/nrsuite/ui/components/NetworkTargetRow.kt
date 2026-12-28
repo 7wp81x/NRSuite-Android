@@ -1,41 +1,38 @@
 package com.swp81x.nrsuite.ui.components
 
-import com.swp81x.nrsuite.core.wifi.bandForWifiChannel
-import com.swp81x.nrsuite.core.wps.WpsLockState
-
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.swp81x.nrsuite.core.wps.WpsLockState
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
-import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.StatusAmber
-import com.swp81x.nrsuite.ui.theme.StatusGreen
-import com.swp81x.nrsuite.ui.theme.StatusRed
-import com.swp81x.nrsuite.ui.util.ouiStatusColor
-import com.swp81x.nrsuite.ui.util.securityColor
-import com.swp81x.nrsuite.ui.util.signalQualityColor
-import com.swp81x.nrsuite.ui.util.signalQualityLabel
 
 enum class TargetSelectionControl {
     RADIO,
@@ -43,6 +40,17 @@ enum class TargetSelectionControl {
     NONE,
 }
 
+/**
+ * Compact shared scan-target row.
+ *
+ * The visual order is intentionally fixed across modules:
+ *   SSID + WPS/WPS-lock badge + signal badge
+ *   BSSID
+ *   band/channel pill + security pill
+ *
+ * Vendor/OUI fields remain accepted for call-site compatibility but are shown
+ * in [SelectedTargetInfoCard] instead of the dense list row.
+ */
 @Composable
 fun NetworkTargetRow(
     ssid: String,
@@ -58,34 +66,30 @@ fun NetworkTargetRow(
     ouiWhitelisted: Boolean = false,
     ouiBlacklisted: Boolean = false,
     showSelectionIndicator: Boolean = true,
-    selectionControl: TargetSelectionControl = TargetSelectionControl.RADIO,
+    selectionControl: TargetSelectionControl = TargetSelectionControl.NONE,
     enabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     accentColor: androidx.compose.ui.graphics.Color? = null,
 ) {
-    val securityTint = securityColor(security)
-    val ouiTint = ouiStatusColor(
-        vendor = vendor,
-        whitelisted = ouiWhitelisted,
-        blacklisted = ouiBlacklisted,
-    )
-    val signalTint = signalQualityColor(rssi)
     val selectedAccent = accentColor ?: MaterialTheme.colorScheme.primary
+    val containerColor = if (selected) {
+        lerp(NrSurfaceVariant, selectedAccent, 0.14f)
+    } else {
+        NrSurfaceVariant
+    }
 
     Card(
         modifier = modifier
             .fillMaxWidth()
             .clickable(enabled = enabled) { onClick() },
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) selectedAccent.copy(alpha = 0.12f) else NrSurfaceVariant,
-        ),
-        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        shape = RoundedCornerShape(8.dp),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(10.dp),
+                .padding(horizontal = 8.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -93,69 +97,72 @@ fun NetworkTargetRow(
                     Text(
                         text = ssid.ifBlank { "(hidden)" },
                         fontWeight = FontWeight.SemiBold,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 14.sp,
+                            lineHeight = 17.sp,
+                        ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    if (wps) {
-                        Spacer(Modifier.width(6.dp))
-                        NetworkStatusBadge(text = "WPS", color = wpsColor)
-                    }
-                    if (wpsLockState != null) {
+                    if (wps || wpsLockState != null) {
                         Spacer(Modifier.width(4.dp))
-                        val (label, color) = when (wpsLockState) {
-                            WpsLockState.LOCKED -> "WPS LOCKED" to StatusRed
-                            WpsLockState.LIKELY_UNLOCKED -> "LIKELY UNLOCKED" to StatusGreen
-                            WpsLockState.UNKNOWN -> "WPS UNKNOWN" to NrOnSurfaceVariant
-                        }
-                        NetworkStatusBadge(text = label, color = color)
+                        WpsStatusBadge(
+                            wps = wps,
+                            wpsLockState = wpsLockState,
+                            wpsColor = wpsColor,
+                        )
                     }
+                    Spacer(Modifier.width(4.dp))
+                    WifiSignalBadge(rssi = rssi)
                 }
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = bssid,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                    ),
                     color = NrOnSurfaceVariant,
                     maxLines = 1,
                 )
-                Text(
-                    text = "ch $channel · ${bandForWifiChannel(channel).label} · $rssi dBm · ${signalQualityLabel(rssi)}",
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = signalTint,
-                    maxLines = 1,
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = security,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = securityTint,
-                        maxLines = 1,
-                    )
-                    if (!vendor.isNullOrBlank()) {
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "· $vendor",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            color = ouiTint,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    WifiMetadataPill(channel = channel)
+                    SecurityPill(security = security)
                 }
             }
             if (showSelectionIndicator) {
                 when (selectionControl) {
-                    TargetSelectionControl.RADIO -> RadioButton(
-                        selected = selected,
-                        onClick = null,
-                        enabled = enabled,
-                    )
-                    TargetSelectionControl.CHECKBOX -> Checkbox(
-                        checked = selected,
-                        onCheckedChange = null,
-                        enabled = enabled,
-                    )
+                    TargetSelectionControl.CHECKBOX -> {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            imageVector = if (selected) {
+                                Icons.Default.CheckBox
+                            } else {
+                                Icons.Default.CheckBoxOutlineBlank
+                            },
+                            contentDescription = if (selected) "Selected" else "Not selected",
+                            tint = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                NrOnSurfaceVariant
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    TargetSelectionControl.RADIO -> {
+                        Spacer(Modifier.width(4.dp))
+                        RadioButton(
+                            selected = selected,
+                            onClick = null,
+                            enabled = enabled,
+                        )
+                    }
                     TargetSelectionControl.NONE -> Unit
                 }
             }

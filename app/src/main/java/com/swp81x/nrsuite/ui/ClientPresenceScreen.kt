@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,9 +61,10 @@ import com.swp81x.nrsuite.core.wifi.NetworkTarget
 import com.swp81x.nrsuite.core.wifi.WIFI_AUTO_CHANNELS
 import com.swp81x.nrsuite.core.wifi.WifiBand
 import com.swp81x.nrsuite.core.wifi.normalizeWifiChannelForAllowed
-import com.swp81x.nrsuite.ui.components.ScanButtonContent
 import com.swp81x.nrsuite.ui.components.NetworkStatusBadge
+import com.swp81x.nrsuite.ui.components.SelectedTargetInfoCard
 import com.swp81x.nrsuite.ui.components.ScanTargetList
+import com.swp81x.nrsuite.ui.components.TargetScanButton
 import com.swp81x.nrsuite.ui.components.ChannelModeToggle
 import com.swp81x.nrsuite.ui.components.WifiBandConfigSection
 import com.swp81x.nrsuite.ui.components.WifiChannelStepper
@@ -93,6 +95,8 @@ fun ClientPresenceScreen(
     channel: Int,
     targetBssid: String,
     scanning: Boolean,
+    scanActive: Boolean,
+    moduleStartPending: Boolean = false,
     networks: List<JSONObject>,
     clients: List<ClientObservation>,
     frameCount: Long,
@@ -101,6 +105,7 @@ fun ClientPresenceScreen(
     onFixedChange: (Boolean) -> Unit,
     onChannelChange: (Int) -> Unit,
     onScanWifi: () -> Unit,
+    onStopScan: () -> Unit,
     onSelectTarget: (NetworkTarget) -> Unit,
     onStart: (WifiBand) -> Unit,
     onStop: () -> Unit,
@@ -122,11 +127,14 @@ fun ClientPresenceScreen(
         }
     }
     val validTarget = targetBssid.isNotBlank()
-    val canStart = connected && !scanning &&
+    val canStart = connected &&
         (mode == ClientPresenceMode.PASSIVE || validTarget)
+    val selectedTarget = networks.firstOrNull {
+        it.optString("bssid").equals(targetBssid, ignoreCase = true)
+    }
 
-    LaunchedEffect(running) {
-        if (running) configExpanded = false
+    LaunchedEffect(running, moduleStartPending) {
+        if (running || moduleStartPending) configExpanded = false
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -165,6 +173,7 @@ fun ClientPresenceScreen(
                 band = band,
                 targetBssid = targetBssid,
                 scanning = scanning,
+                scanActive = scanActive,
                 networks = networks,
                 onToggle = { configExpanded = !configExpanded },
                 onModeChange = onModeChange,
@@ -172,12 +181,26 @@ fun ClientPresenceScreen(
                 onChannelChange = onChannelChange,
                 onBandSelected = { band = it },
                 onScanWifi = onScanWifi,
+                onStopScan = onStopScan,
                 onSelectTarget = onSelectTarget,
                 showBandSelector = showBandSelector,
                 fiveGhzAvailable = fiveGhzAvailable,
                 fiveGhzUnavailableMessage = fiveGhzUnavailableMessage,
                 allowedChannels = allowedChannels,
             )
+            if (!configExpanded && selectedTarget != null) {
+                SelectedTargetInfoCard(
+                    ssid = selectedTarget.optString("ssid"),
+                    bssid = selectedTarget.optString("bssid"),
+                    channel = selectedTarget.optInt("channel", channel),
+                    rssi = selectedTarget.optInt("rssi", -100),
+                    security = selectedTarget.optString("security").ifBlank { "?" },
+                    wps = selectedTarget.optBoolean("wps"),
+                    vendor = selectedTarget.optString("vendor").takeIf { it.isNotBlank() },
+                    ouiWhitelisted = selectedTarget.optBoolean("oui_whitelisted"),
+                    ouiBlacklisted = selectedTarget.optBoolean("oui_blacklisted"),
+                )
+            }
             Spacer(Modifier.height(10.dp))
 
             ClientListCard(
@@ -192,6 +215,7 @@ fun ClientPresenceScreen(
         if (connected) {
             ModuleActionFab(
                 onClick = {
+                    if (moduleStartPending) return@ModuleActionFab
                     if (running) onStop() else if (canStart) confirmStart = true
                 },
                 modifier = Modifier
@@ -201,10 +225,18 @@ fun ClientPresenceScreen(
                 enabled = running || canStart,
                 statusAction = if (running) NrStatusAction.STOP else NrStatusAction.START,
             ) {
-                Icon(
-                    imageVector = if (running) Icons.Default.Stop else Icons.Default.PlayArrow,
-                    contentDescription = null,
-                )
+                if (moduleStartPending) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (running) Icons.Default.Stop else Icons.Default.PlayArrow,
+                        contentDescription = null,
+                    )
+                }
             }
         }
     }
@@ -229,6 +261,7 @@ fun ClientPresenceScreen(
                 TextButton(
                     onClick = {
                         confirmStart = false
+                        configExpanded = false
                         onStart(band)
                     },
                 ) { Text("Start") }
@@ -291,6 +324,7 @@ private fun ConfigZone(
     band: WifiBand,
     targetBssid: String,
     scanning: Boolean,
+    scanActive: Boolean,
     networks: List<JSONObject>,
     onToggle: () -> Unit,
     onModeChange: (ClientPresenceMode) -> Unit,
@@ -298,6 +332,7 @@ private fun ConfigZone(
     onChannelChange: (Int) -> Unit,
     onBandSelected: (WifiBand) -> Unit,
     onScanWifi: () -> Unit,
+    onStopScan: () -> Unit,
     onSelectTarget: (NetworkTarget) -> Unit,
     showBandSelector: Boolean,
     fiveGhzAvailable: Boolean,
@@ -305,6 +340,9 @@ private fun ConfigZone(
     allowedChannels: List<Int>,
 ) {
     val controlsEnabled = connected && !running
+    val selectedTarget = networks.firstOrNull {
+        it.optString("bssid").equals(targetBssid, ignoreCase = true)
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -372,39 +410,52 @@ private fun ConfigZone(
                             color = StatusAmber,
                         )
                         Spacer(Modifier.height(8.dp))
-                        OutlinedButton(
-                            onClick = onScanWifi,
-                            enabled = controlsEnabled && !scanning,
-                        ) {
-                            ScanButtonContent(
-                                scanning = scanning,
-                                idleLabel = "Scan WiFi for targets",
+                        TargetScanButton(
+                            scanActive = scanActive,
+                            scanning = scanning,
+                            enabled = controlsEnabled,
+                            onStartScan = onScanWifi,
+                            onStopScan = onStopScan,
+                        )
+                        selectedTarget?.let { target ->
+                            Spacer(Modifier.height(8.dp))
+                            SelectedTargetInfoCard(
+                                ssid = target.optString("ssid"),
+                                bssid = target.optString("bssid"),
+                                channel = target.optInt("channel", channel),
+                                rssi = target.optInt("rssi", -100),
+                                security = target.optString("security").ifBlank { "?" },
+                                wps = target.optBoolean("wps"),
+                                vendor = target.optString("vendor").takeIf { it.isNotBlank() },
+                                ouiWhitelisted = target.optBoolean("oui_whitelisted"),
+                                ouiBlacklisted = target.optBoolean("oui_blacklisted"),
                             )
                         }
-                        if (networks.isNotEmpty()) {
-                            Spacer(Modifier.height(6.dp))
-                            ScanTargetList(
-                                networks = networks,
-                                selectedBssids = setOf(targetBssid),
-                                onToggle = { network ->
-                                    val bssid = network.optString("bssid")
-                                    onSelectTarget(
-                                        NetworkTarget(
-                                            ssid = network.optString("ssid").ifBlank { "(hidden)" },
-                                            bssid = bssid,
-                                            channel = network.optInt("channel", 1),
-                                            rssi = network.optInt("rssi", -100),
-                                            security = network.optString("security", "?"),
-                                            wps = network.optBoolean("wps"),
-                                            vendor = network.optString("vendor").takeIf { it.isNotBlank() },
-                                            ouiWhitelisted = network.optBoolean("oui_whitelisted"),
-                                            ouiBlacklisted = network.optBoolean("oui_blacklisted"),
-                                        )
+                        Spacer(Modifier.height(6.dp))
+                        ScanTargetList(
+                            networks = networks,
+                            selectedBssids = setOf(targetBssid),
+                            onToggle = { network ->
+                                val bssid = network.optString("bssid")
+                                onSelectTarget(
+                                    NetworkTarget(
+                                        ssid = network.optString("ssid").ifBlank { "(hidden)" },
+                                        bssid = bssid,
+                                        channel = network.optInt("channel", 1),
+                                        rssi = network.optInt("rssi", -100),
+                                        security = network.optString("security", "?"),
+                                        wps = network.optBoolean("wps"),
+                                        vendor = network.optString("vendor").takeIf { it.isNotBlank() },
+                                        ouiWhitelisted = network.optBoolean("oui_whitelisted"),
+                                        ouiBlacklisted = network.optBoolean("oui_blacklisted"),
                                     )
-                                },
-                                enabled = controlsEnabled && !scanning,
-                            )
-                        }
+                                )
+                            },
+                            enabled = controlsEnabled,
+                            scanActive = scanActive,
+                            emptyTitle = "No target list yet",
+                            emptyMessage = "Scan WiFi networks to populate the list.",
+                        )
                     } else {
                         Spacer(Modifier.height(10.dp))
                         Text("Channel mode", style = MaterialTheme.typography.labelLarge)

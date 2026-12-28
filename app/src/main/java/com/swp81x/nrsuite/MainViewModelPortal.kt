@@ -143,6 +143,12 @@ internal fun MainViewModel.startPortalInternalImpl(
     mode: String,
     saveEvilTwinPcap: Boolean,
 ) {
+    if (deferStartUntilContinuousScanStopped(
+            if (mode == "evil_twin") "Evil Twin" else "Captive Portal",
+        ) {
+            startPortalInternalImpl(ssid, channel, targetBssid, htmlUri, mode, saveEvilTwinPcap)
+        }
+    ) return
     remotePortalSessionActive = false
     val activeSession = session
     if (activeSession == null) {
@@ -830,6 +836,7 @@ internal fun MainViewModel.stopPortalImpl() {
             _portalCaptureActive.value = false
             _portalMode.value = null
             updateForegroundService()
+            resumeContinuousScanAfterModuleImpl()
         }
     }
 }

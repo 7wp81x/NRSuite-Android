@@ -277,6 +277,16 @@ class MainViewModel(internal val app: Application) {
     )
     internal val wifiToolPreferences = WifiToolPreferences(app)
     internal val wordlistGeneratorPreferences = WordlistGeneratorPreferences(app)
+    internal val _wifiAutoScanOnOpen = MutableStateFlow(false)
+    val wifiAutoScanOnOpen: StateFlow<Boolean> = _wifiAutoScanOnOpen.asStateFlow()
+    internal val _wifiResumeScanAfterModule = MutableStateFlow(false)
+    val wifiResumeScanAfterModule: StateFlow<Boolean> = _wifiResumeScanAfterModule.asStateFlow()
+    internal val _wifiContinuousScanActive = MutableStateFlow(false)
+    val wifiContinuousScanActive: StateFlow<Boolean> = _wifiContinuousScanActive.asStateFlow()
+    internal val _moduleStartPending = MutableStateFlow(false)
+    val moduleStartPending: StateFlow<Boolean> = _moduleStartPending.asStateFlow()
+    internal val _channelAnalyzerScanning = MutableStateFlow(false)
+    val channelAnalyzerScanning: StateFlow<Boolean> = _channelAnalyzerScanning.asStateFlow()
     internal val _wifiAutoAuditState = MutableStateFlow(WifiAutoAuditUiState())
     val wifiAutoAuditState: StateFlow<WifiAutoAuditUiState> =
         _wifiAutoAuditState.asStateFlow()
@@ -1699,6 +1709,15 @@ class MainViewModel(internal val app: Application) {
         mutableListOf<com.swp81x.nrsuite.core.wpa.CapturedPmkid>()
     internal var autoPmkidJob: Job? = null
     internal var autoPmkidStopRequested = false
+    internal var continuousScanJob: Job? = null
+    internal var continuousScanMode: ContinuousScanMode? = null
+    internal var continuousScanScreenMode: ContinuousScanMode? = null
+    internal var continuousScanUserStopped = false
+    internal var continuousScanPausedForModule = false
+    internal var continuousScanResumeAfterModule = false
+    internal var continuousScanScreenActive = false
+    internal val wpsScanBatchSeen = mutableSetOf<String>()
+    internal val wpsLockScanBatchSeen = mutableSetOf<String>()
 
     private fun initSafely(name: String, block: () -> Unit) {
         runCatching(block).onFailure { error ->
@@ -1758,7 +1777,7 @@ class MainViewModel(internal val app: Application) {
                 }
             }
 
-            "pmkid_capture" -> {
+            "pmkid_capture", "wifi_auto_audit" -> {
                 _networks.value = emptyList()
             }
 
@@ -2339,6 +2358,13 @@ class MainViewModel(internal val app: Application) {
     fun scanWifi() = this.scanWifiImpl()
     fun scanWifiForTargets() = this.scanWifiForTargetsImpl()
     fun clearPmkidScanResults() = this.clearPmkidScanResultsImpl()
+    fun startContinuousWifiScan() = this.startContinuousWifiScanImpl(ContinuousScanMode.WIFI_SCAN)
+    fun startContinuousTargetScan() = this.startContinuousWifiScanImpl(ContinuousScanMode.TARGETS)
+    fun startContinuousWpsPixieScan() = this.startContinuousWifiScanImpl(ContinuousScanMode.WPS_PIXIE)
+    fun startContinuousWpsLockScan() = this.startContinuousWifiScanImpl(ContinuousScanMode.WPS_LOCK)
+    fun stopContinuousScan() = this.stopContinuousWifiScanImpl(userInitiated = true)
+    fun setWifiAutoScanOnOpen(enabled: Boolean) = this.setWifiAutoScanOnOpenImpl(enabled)
+    fun setWifiResumeScanAfterModule(enabled: Boolean) = this.setWifiResumeScanAfterModuleImpl(enabled)
 
     fun loadWifiAutoAuditSessions() = this.loadWifiAutoAuditSessionsImpl()
 

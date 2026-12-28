@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import com.swp81x.nrsuite.ContinuousScanMode
 import com.swp81x.nrsuite.MainViewModel
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.onWifiAutoAuditScreenClosedImpl
@@ -24,7 +25,10 @@ internal fun WifiAutoAuditRoute(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    ContinuousScanRouteEffect(viewModel, ContinuousScanMode.TARGETS)
     val state by viewModel.wifiAutoAuditState.collectAsState()
+    val scanActive by viewModel.wifiContinuousScanActive.collectAsState()
+    val moduleStartPending by viewModel.moduleStartPending.collectAsState()
     val connectionState by viewModel.connectionState.collectAsState()
     val wordlistLibrary by viewModel.wordlistLibraryState.collectAsState()
     val htmlTemplates by viewModel.htmlTemplates.collectAsState()
@@ -81,7 +85,10 @@ internal fun WifiAutoAuditRoute(
         evilTwinHtmlComplete = evilTwinHtmlComplete,
         htmlTemplateMessage = htmlTemplateMessage,
         htmlTemplateMessageIsError = htmlTemplateMessageIsError,
-        onScan = viewModel::scanWifiAutoAuditNetworks,
+        scanActive = scanActive,
+        moduleStartPending = moduleStartPending,
+        onScan = viewModel::startContinuousTargetScan,
+        onStopScan = viewModel::stopContinuousScan,
         onSelectTarget = viewModel::selectWifiAutoAuditTarget,
         onSelectWordlist = viewModel::selectWifiAutoAuditWordlist,
         onCaptureTimeoutChange = viewModel::setWifiAutoAuditCaptureTimeoutSeconds,
