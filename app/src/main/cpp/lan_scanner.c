@@ -27,9 +27,9 @@
 #define LOG_TAG "NRSuiteLan"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
-#define LAN_MAX_HOSTS 1024
+#define LAN_MAX_HOSTS 65536
 #define LAN_MAX_PORTS 128
-#define LAN_MAX_PROBES 65536
+#define LAN_MAX_PROBES 1048576
 #define LAN_MAX_CONCURRENCY 128
 #define LAN_MAX_TIMEOUT_MS 5000
 #define LAN_MIN_TIMEOUT_MS 100

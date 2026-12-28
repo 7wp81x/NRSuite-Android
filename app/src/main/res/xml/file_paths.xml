@@ -21,4 +21,7 @@
     <cache-path
         name="shared_wifi_qr"
         path="wifi-qr/" />
+    <cache-path
+        name="lan_share"
+        path="lan-share/" />
 </paths>

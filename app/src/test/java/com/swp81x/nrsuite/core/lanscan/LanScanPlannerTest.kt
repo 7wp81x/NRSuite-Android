@@ -52,6 +52,121 @@ class LanScanPlannerTest {
     }
 
     @Test
+    fun `parses full range last octet shorthand and third octet range`() {
+        val full = parseLanTargets("192.168.1.10-192.168.1.50")
+        assertTrue(full.isSuccess)
+        assertEquals(41, full.hosts.size)
+        assertEquals("192.168.1.10", formatIpv4(full.hosts.first()))
+        assertEquals("192.168.1.50", formatIpv4(full.hosts.last()))
+        assertEquals(1, full.rangeCount)
+
+        val shorthand = parseLanTargets("192.168.1.10-50")
+        assertTrue(shorthand.isSuccess)
+        assertEquals(41, shorthand.hosts.size)
+        assertEquals("192.168.1.10", formatIpv4(shorthand.hosts.first()))
+        assertEquals("192.168.1.50", formatIpv4(shorthand.hosts.last()))
+
+        val thirdOctet = parseLanTargets("192.168.0-225.1")
+        assertTrue(thirdOctet.isSuccess)
+        assertEquals(226, thirdOctet.hosts.size)
+        assertEquals("192.168.0.1", formatIpv4(thirdOctet.hosts.first()))
+        assertEquals("192.168.1.1", formatIpv4(thirdOctet.hosts[1]))
+        assertEquals("192.168.225.1", formatIpv4(thirdOctet.hosts.last()))
+        assertEquals(1, thirdOctet.rangeCount)
+        assertEquals("226 hosts", thirdOctet.summary)
+    }
+
+    @Test
+    fun `parses cidr single ip and multi-entry newline input`() {
+        val cidr = parseLanTargets("192.168.1.0/24")
+        assertTrue(cidr.isSuccess)
+        assertEquals(254, cidr.hosts.size)
+
+        val single = parseLanTargets("10.0.0.5")
+        assertTrue(single.isSuccess)
+        assertEquals(listOf("10.0.0.5"), single.hosts.map(::formatIpv4))
+
+        val multi = parseLanTargets("192.168.1.0/30, 192.168.1.1-3\n10.0.0.5")
+        assertTrue(multi.isSuccess)
+        assertEquals(
+            listOf("10.0.0.5", "192.168.1.1", "192.168.1.2", "192.168.1.3"),
+            multi.hosts.map(::formatIpv4),
+        )
+        assertEquals(2, multi.rangeCount)
+        assertEquals("4 hosts from 2 ranges", multi.summary)
+    }
+
+    @Test
+    fun `merges overlapping and adjacent ranges and sorts unsigned`() {
+        val merged = parseLanTargets("192.168.1.10-12, 192.168.1.13-15")
+        assertTrue(merged.isSuccess)
+        assertEquals(6, merged.hosts.size)
+        assertEquals(1, merged.rangeCount)
+        assertEquals("6 hosts", merged.summary)
+
+        val acrossHighBit = parseLanTargets("127.255.255.254-128.0.0.1")
+        assertTrue(acrossHighBit.isSuccess)
+        assertEquals(
+            listOf("127.255.255.254", "127.255.255.255", "128.0.0.0", "128.0.0.1"),
+            acrossHighBit.hosts.map(::formatIpv4),
+        )
+    }
+
+    @Test
+    fun `rejects invalid reversed and oversized target specs`() {
+        assertTrue(parseLanTargets("").error.contains("at least one"))
+        assertTrue(parseLanTargets("192.168.1.50-10").error.contains("must not exceed"))
+        assertTrue(parseLanTargets("192.168.1.50-192.168.1.10").error.contains("must not exceed"))
+        assertTrue(parseLanTargets("192.168.225-0.1").error.contains("must not exceed"))
+        assertTrue(parseLanTargets("192.168.1.256").error.contains("Invalid IPv4"))
+        assertTrue(parseLanTargets("192.168.1.0/33").error.contains("0-32"))
+        assertTrue(parseLanTargets("192.168.1.10-abc").error.isNotBlank())
+        assertTrue(parseLanTargets("10.0.0.0/15").error.contains("65536"))
+    }
+
+    @Test
+    fun `removes hard slash 22 prefix limit while retaining host and probe caps`() {
+        val slash19 = buildLanScanPlan("192.168.0.0/19", LanScanProfile.QUICK, "")
+        val plan = slash19.plan
+        assertNotNull(plan)
+        assertEquals(8190, plan!!.hosts.size)
+        assertEquals(8190 * LAN_QUICK_PORTS.size, plan.totalProbes)
+
+        val slash16Quick = buildLanScanPlan("10.0.0.0/16", LanScanProfile.QUICK, "")
+        assertNotNull(slash16Quick.plan)
+        assertEquals(65_534, slash16Quick.plan!!.hosts.size)
+        assertEquals(65_534 * LAN_QUICK_PORTS.size, slash16Quick.plan!!.totalProbes)
+
+        val overProbeCap = buildLanScanPlan("10.0.0.0/16", LanScanProfile.COMMON, "")
+        assertNull(overProbeCap.plan)
+        assertTrue(overProbeCap.error.contains("$LAN_SCAN_MAX_PROBES"))
+    }
+
+    @Test
+    fun `discovery first permits large common-profile plans and reports discovery probes`() {
+        val plan = buildLanScanPlan(
+            subnetCidr = "10.0.0.0/16",
+            profile = LanScanProfile.COMMON,
+            customPortsInput = "",
+            discoveryFirst = true,
+        ).plan
+        assertNotNull(plan)
+        assertTrue(plan!!.discoveryFirst)
+        assertEquals(65_534 * LAN_DISCOVERY_PORTS.size, plan.discoveryProbes)
+        assertTrue(plan.isLargeTarget)
+    }
+
+    @Test
+    fun `estimates and formats scan durations`() {
+        assertEquals(0L, estimateLanScanDurationMs(0, 200))
+        assertEquals(9_000L, estimateLanScanDurationMs(1771, 200))
+        assertEquals(2_000L, estimateLanScanDurationMs(201, 200))
+        assertEquals("9s", formatLanScanDuration(9_000L))
+        assertEquals("1m 5s", formatLanScanDuration(65_000L))
+        assertEquals("1h 5m", formatLanScanDuration(3_900_000L))
+    }
+
+    @Test
     fun `parses port lists and ranges`() {
         assertEquals(listOf(22, 80, 443, 8000, 8001, 8002), parseLanPortList("22, 80,443,8000-8002,22"))
         assertNull(parseLanPortList(""))
@@ -77,27 +192,14 @@ class LanScanPlannerTest {
             timeoutMs = 400,
         )
         val plan = result.plan!!
+        assertEquals("254 hosts", plan.targetSummary)
+        assertEquals("192.168.1.0/24", plan.targetExpression)
         assertEquals(254, plan.hosts.size)
         assertEquals(LAN_QUICK_PORTS.size, plan.ports.size)
         assertEquals(254 * LAN_QUICK_PORTS.size, plan.totalProbes)
         assertEquals(400, plan.timeoutMs)
         assertEquals(DEFAULT_MAX_CONCURRENT, plan.maxConcurrent)
         assertEquals(DEFAULT_RATE_LIMIT_PER_SECOND, plan.rateLimitPerSecond)
-    }
-
-    @Test
-    fun `rejects oversized subnet and probe count`() {
-        val tooLarge = buildLanScanPlan("10.0.0.0/16", LanScanProfile.QUICK, "")
-        assertNull(tooLarge.plan)
-        assertTrue(tooLarge.error.contains("/22"))
-
-        val tooManyProbes = buildLanScanPlan(
-            "10.0.0.0/22",
-            LanScanProfile.CUSTOM,
-            (1..100).joinToString(","),
-        )
-        assertNull(tooManyProbes.plan)
-        assertTrue(tooManyProbes.error.contains("65536"))
     }
 
     @Test
@@ -130,7 +232,7 @@ class LanScanPlannerTest {
     }
 
     @Test
-    fun `aggregates probe events into host results`() {
+    fun `aggregates probe events into host results and tracks responders`() {
         val aggregates = linkedMapOf<Int, LanHostAggregate>()
         val ip = parseIpv4("192.168.1.20")!!
         val aggregate = LanHostAggregate(ip)
@@ -167,10 +269,24 @@ class LanScanPlannerTest {
         assertEquals(listOf(80, 443), hosts.first().openPorts)
         assertEquals(3L, hosts.first().latencyMs)
         assertFalse(hosts.first().isGateway)
+        assertTrue(aggregate.responded)
+
+        val refusedOnly = LanHostAggregate(parseIpv4("192.168.1.21")!!)
+        refusedOnly.merge(
+            LanProbeEvent(
+                ip = "192.168.1.21",
+                ipInt = refusedOnly.ipInt,
+                port = 80,
+                latencyMs = 8,
+                status = LanProbeStatus.REFUSED,
+            ),
+        )
+        assertTrue(refusedOnly.responded)
+        assertTrue(refusedOnly.openPorts.isEmpty())
     }
 
     @Test
-    fun `topology layout is deterministic bounded and marks gateway edges`() {
+    fun `topology layout is deterministic includes every host and marks gateway edges`() {
         val hosts = listOf(
             LanHostResult("192.168.1.1", LanHostRole.GATEWAY, isGateway = true, openPorts = listOf(80)),
             LanHostResult("192.168.1.20", LanHostRole.SERVER, openPorts = listOf(80)),
@@ -195,17 +311,22 @@ class LanScanPlannerTest {
         assertTrue(layout.nodes.all { it.x in 0f..1f && it.y in 0f..1f })
         assertTrue(layout.edges.any { it.fromId == "phone" && it.toId == "gateway" })
         assertEquals(2, layout.edges.count { it.fromId == "gateway" })
+        assertEquals("192.168.1.1", layout.nodes.first { it.isGateway }.hostIp)
     }
 
     @Test
-    fun `topology caps large host sets and reports hidden count`() {
-        val hosts = (1..25).map { index ->
-            LanHostResult("192.168.1.${index + 10}")
+    fun `topology renders all 97 hosts without a 20-host cap`() {
+        val hosts = (1..97).map { index ->
+            LanHostResult(
+                ip = "192.168.1.${index + 10}",
+                role = if (index % 3 == 0) LanHostRole.SERVER else LanHostRole.UNKNOWN,
+                openPorts = if (index % 2 == 0) listOf(80) else emptyList(),
+            )
         }
         val result = LanScanResult(
-            id = "scan-2",
+            id = "scan-97",
             subnetCidr = "192.168.1.0/24",
-            phoneIp = "192.168.1.50",
+            phoneIp = "192.168.1.104",
             gatewayIp = "192.168.1.1",
             startedAtMs = 1L,
             finishedAtMs = 2L,
@@ -214,9 +335,10 @@ class LanScanPlannerTest {
             completedProbes = 100,
             hosts = hosts,
         )
-        val layout = buildLanTopologyLayout(result, maxHosts = 20)
-        assertEquals(5, layout.hiddenHostCount)
-        assertEquals(1 + 1 + 20, layout.nodes.size)
+        val layout = buildLanTopologyLayout(result)
+        assertEquals(0, layout.hiddenHostCount)
+        assertEquals(1 + 1 + 97, layout.nodes.size)
+        assertEquals(97, layout.edges.count { it.fromId == "gateway" })
     }
 
     @Test
@@ -256,10 +378,10 @@ class LanScanPlannerTest {
         assertEquals(0.5f, LanScanUiState(totalProbes = 10, completedProbes = 5).progressFraction)
         assertEquals(1f, LanScanUiState(totalProbes = 10, completedProbes = 20).progressFraction)
     }
+
     @Test
     fun `custom profile starts without seeded default ports`() {
         assertEquals("", DEFAULT_CUSTOM_PORTS)
         assertNull(resolveLanPorts(LanScanProfile.CUSTOM, ""))
     }
-
 }
