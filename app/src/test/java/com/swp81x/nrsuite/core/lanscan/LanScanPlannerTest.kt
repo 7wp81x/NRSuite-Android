@@ -384,4 +384,157 @@ class LanScanPlannerTest {
         assertEquals("", DEFAULT_CUSTOM_PORTS)
         assertNull(resolveLanPorts(LanScanProfile.CUSTOM, ""))
     }
+    @Test
+    fun `preserves target groups and classifies on-link versus routed private targets`() {
+        val parsed = parseLanTargets("192.168.0.0/30, 192.168.8.0/30\n192.168.50.1")
+        assertTrue(parsed.isSuccess)
+        assertEquals(3, parsed.groups.size)
+        assertEquals("192.168.0.0/30", parsed.groups[0].label)
+        assertEquals("192.168.8.0/30", parsed.groups[1].label)
+        assertEquals("192.168.50.1", parsed.groups[2].label)
+
+        val classified = classifyLanTargetGroups(
+            groups = parsed.groups,
+            localSubnetCidr = "192.168.0.0/24",
+            networkAvailable = true,
+        )
+        assertEquals(LanRouteClass.ON_LINK, classified[0].routeClass)
+        assertEquals(LanRouteClass.ROUTED_PRIVATE, classified[1].routeClass)
+        assertEquals(LanRouteClass.ROUTED_PRIVATE, classified[2].routeClass)
+    }
+
+    @Test
+    fun `weighted role heuristics avoid classifying generic web ports as server`() {
+        assertEquals(LanHostRole.UNKNOWN, guessLanHostRole(listOf(80, 443)))
+        assertEquals(LanHostRole.SERVER, guessLanHostRole(listOf(22, 443)))
+        assertEquals(LanHostRole.CAMERA, guessLanHostRole(listOf(80, 554)))
+        assertEquals(LanHostRole.PRINTER, guessLanHostRole(listOf(80, 9100)))
+        assertEquals(LanHostRole.IOT, guessLanHostRole(listOf(80, 1883)))
+        assertEquals(LanHostRole.PHONE, guessLanHostRole(listOf(62078)))
+    }
+
+    @Test
+    fun `filters hosts by open-port inclusion rules`() {
+        val hosts = listOf(
+            LanHostResult("192.168.1.1", openPorts = emptyList()),
+            LanHostResult("192.168.1.2", openPorts = listOf(80)),
+            LanHostResult("192.168.1.3", openPorts = listOf(554, 80)),
+        )
+        assertEquals(2, filterLanHostsByOpenPortRule(hosts, true, emptyList()).size)
+        assertEquals(
+            listOf("192.168.1.3"),
+            filterLanHostsByOpenPortRule(hosts, false, listOf(554)).map { it.ip },
+        )
+        assertEquals(3, filterLanHostsByOpenPortRule(hosts, false, emptyList()).size)
+    }
+
+    @Test
+    fun `builds private route subnet candidates and excludes public and duplicate hops`() {
+        val hops = listOf(
+            LanRouteHop(1, "192.168.0.1", parseIpv4("192.168.0.1")!!),
+            LanRouteHop(2, "192.168.8.1", parseIpv4("192.168.8.1")!!),
+            LanRouteHop(3, "8.8.8.8", parseIpv4("8.8.8.8")!!),
+            LanRouteHop(4),
+            LanRouteHop(5, "192.168.8.1", parseIpv4("192.168.8.1")!!),
+        )
+        val classified = hops.map { classifyRouteHop(it, "192.168.0.0/24") }
+        assertEquals(LanRouteClass.ON_LINK, classified[0].routeClass)
+        assertEquals(LanRouteClass.ROUTED_PRIVATE, classified[1].routeClass)
+        assertEquals(LanRouteClass.PUBLIC, classified[2].routeClass)
+        assertEquals(LanRouteClass.UNKNOWN, classified[3].routeClass)
+
+        val candidates = buildPrivateSubnetCandidates(classified, "192.168.0.0/24")
+        assertEquals(listOf("192.168.0.0/24", "192.168.8.0/24"), candidates.map { it.cidr })
+        assertEquals(LanRouteClass.ON_LINK, candidates[0].routeClass)
+        assertEquals(LanRouteClass.ROUTED_PRIVATE, candidates[1].routeClass)
+    }
+
+    @Test
+    fun `topology separates multiple subnet groups into clusters with routed edges`() {
+        val g1 = LanTargetGroup(
+            id = "g1",
+            label = "192.168.0.0/24",
+            hosts = listOf(parseIpv4("192.168.0.10")!!, parseIpv4("192.168.0.11")!!),
+            subnetCidr = "192.168.0.0/24",
+            routeClass = LanRouteClass.ON_LINK,
+        )
+        val g2 = LanTargetGroup(
+            id = "g2",
+            label = "192.168.50.0/24",
+            hosts = listOf(parseIpv4("192.168.50.10")!!, parseIpv4("192.168.50.11")!!),
+            subnetCidr = "192.168.50.0/24",
+            routeClass = LanRouteClass.ROUTED_PRIVATE,
+        )
+        val hosts = (g1.hosts + g2.hosts).map { ipInt ->
+            LanHostResult(
+                ip = formatIpv4(ipInt),
+                subnetGroupId = if (g1.hosts.contains(ipInt)) g1.id else g2.id,
+                subnetLabel = if (g1.hosts.contains(ipInt)) g1.label else g2.label,
+            )
+        }
+        val result = LanScanResult(
+            id = "multi-subnet",
+            subnetCidr = "192.168.0.0/24, 192.168.50.0/24",
+            phoneIp = "192.168.0.100",
+            gatewayIp = "192.168.0.1",
+            startedAtMs = 1L,
+            finishedAtMs = 2L,
+            totalHosts = 4,
+            totalProbes = 4,
+            completedProbes = 4,
+            hosts = hosts,
+            targetGroups = listOf(g1, g2),
+        )
+        val layout = buildLanTopologyLayout(result)
+        assertEquals(2, layout.nodes.count { it.isCluster })
+        assertEquals(4, layout.nodes.count { !it.isPhone && !it.isGateway && !it.isCluster })
+        assertTrue(layout.edges.any { it.kind == LanTopologyEdgeKind.ROUTED })
+        assertEquals(0, layout.hiddenHostCount)
+    }
+
+    @Test
+    fun `required ports validate against port profile and port ranges accept spaced hyphens`() {
+        assertEquals(listOf(8000, 8001), parseLanPortList("8000 - 8001"))
+        val invalid = buildLanScanPlan(
+            subnetCidr = "192.168.1.0/30",
+            profile = LanScanProfile.QUICK,
+            customPortsInput = "",
+            requiredPortsInput = "12345",
+        )
+        assertNull(invalid.plan)
+        assertTrue(invalid.error.contains("not in the selected port profile"))
+
+        val valid = buildLanScanPlan(
+            subnetCidr = "192.168.1.0/30",
+            profile = LanScanProfile.QUICK,
+            customPortsInput = "",
+            requiredPortsInput = "80",
+            onlyHostsWithOpenPorts = true,
+        ).plan!!
+        assertTrue(valid.onlyHostsWithOpenPorts)
+        assertEquals(listOf(80), valid.requiredPorts)
+    }
+
+    @Test
+    fun `route candidates are capped and plan groups are classified`() {
+        val hops = (1..10).map { index ->
+            val ip = parseIpv4("192.168.$index.1")!!
+            LanRouteHop(index, formatIpv4(ip), ip)
+        }
+        val candidates = buildPrivateSubnetCandidates(hops, maxCandidates = 6)
+        assertEquals(6, candidates.size)
+        assertEquals("192.168.1.0/24", candidates.first().cidr)
+
+        val plan = buildLanScanPlan(
+            subnetCidr = "192.168.0.0/30, 192.168.50.0/30",
+            profile = LanScanProfile.QUICK,
+            customPortsInput = "",
+            localSubnetCidr = "192.168.0.0/24",
+            networkAvailable = true,
+        ).plan!!
+        assertEquals(2, plan.targetGroups.size)
+        assertEquals(LanRouteClass.ON_LINK, plan.targetGroups[0].routeClass)
+        assertEquals(LanRouteClass.ROUTED_PRIVATE, plan.targetGroups[1].routeClass)
+    }
+
 }

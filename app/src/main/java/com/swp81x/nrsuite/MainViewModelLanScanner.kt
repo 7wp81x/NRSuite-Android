@@ -22,6 +22,7 @@ import com.swp81x.nrsuite.core.lanscan.buildLanHostResults
 import com.swp81x.nrsuite.core.lanscan.buildLanScanPlan
 import com.swp81x.nrsuite.core.lanscan.exportLanScanCsv
 import com.swp81x.nrsuite.core.lanscan.exportLanScanJson
+import com.swp81x.nrsuite.core.lanscan.filterLanHostsByOpenPortRule
 import com.swp81x.nrsuite.core.lanscan.formatIpv4
 import com.swp81x.nrsuite.core.lanscan.parseIpv4
 import com.swp81x.nrsuite.core.lanscan.scanLanWithKotlinFallback
@@ -65,7 +66,9 @@ internal fun MainViewModel.clearLanScanResultImpl() {
             totalHosts = 0,
             totalProbes = 0,
             completedProbes = 0,
+            hiddenHostCount = 0,
             hosts = emptyList(),
+            targetGroups = emptyList(),
             startedAtMs = 0L,
             finishedAtMs = 0L,
             cancelled = false,
@@ -82,6 +85,8 @@ internal fun MainViewModel.updateLanScanConfigImpl(
     customPortsInput: String? = null,
     timeoutMs: Int? = null,
     discoveryFirst: Boolean? = null,
+    onlyHostsWithOpenPorts: Boolean? = null,
+    requiredPortsInput: String? = null,
 ) {
     _lanScanState.update { state ->
         if (state.running) {
@@ -94,6 +99,8 @@ internal fun MainViewModel.updateLanScanConfigImpl(
                 timeoutMs = (timeoutMs ?: state.timeoutMs)
                     .coerceIn(LAN_SCAN_MIN_TIMEOUT_MS, LAN_SCAN_MAX_TIMEOUT_MS),
                 discoveryFirst = discoveryFirst ?: state.discoveryFirst,
+                onlyHostsWithOpenPorts = onlyHostsWithOpenPorts ?: state.onlyHostsWithOpenPorts,
+                requiredPortsInput = requiredPortsInput ?: state.requiredPortsInput,
                 error = "",
             )
         }
@@ -180,6 +187,10 @@ internal fun MainViewModel.startLanScanImpl() {
         customPortsInput = state.customPortsInput,
         timeoutMs = state.timeoutMs,
         discoveryFirst = state.discoveryFirst,
+        localSubnetCidr = state.detectedSubnetCidr,
+        networkAvailable = state.phoneIp.isNotBlank(),
+        onlyHostsWithOpenPorts = state.onlyHostsWithOpenPorts,
+        requiredPortsInput = state.requiredPortsInput,
     )
     val basePlan = planResult.plan
     if (basePlan == null) {
@@ -221,7 +232,9 @@ internal fun MainViewModel.startLanScanImpl() {
             totalHosts = plan.hosts.size,
             totalProbes = initialProbeCount,
             completedProbes = 0,
+            hiddenHostCount = 0,
             hosts = emptyList(),
+            targetGroups = plan.targetGroups,
             startedAtMs = startedAtMs,
             finishedAtMs = 0L,
             cancelled = false,
@@ -337,10 +350,17 @@ private suspend fun MainViewModel.executeLanScanImpl(
         lanScanNativeSession = null
     }
 
-    val hosts: List<LanHostResult> = buildLanHostResults(
+    val allHosts: List<LanHostResult> = buildLanHostResults(
         aggregates = aggregates,
         gatewayIp = _lanScanState.value.gatewayIp,
+        targetGroups = plan.targetGroups,
     )
+    val hosts = filterLanHostsByOpenPortRule(
+        hosts = allHosts,
+        onlyHostsWithOpenPorts = plan.onlyHostsWithOpenPorts,
+        requiredPorts = plan.requiredPorts,
+    )
+    val hiddenHostCount = (allHosts.size - hosts.size).coerceAtLeast(0)
     val finishedAtMs = System.currentTimeMillis()
     val safeTotal = totalExecuted.coerceAtLeast(0)
     val safeCompleted = completed.coerceIn(0, safeTotal)
@@ -357,6 +377,8 @@ private suspend fun MainViewModel.executeLanScanImpl(
         hosts = hosts,
         cancelled = cancelled,
         error = failure,
+        targetGroups = plan.targetGroups,
+        hiddenHostCount = hiddenHostCount,
     )
     val updatedHistory = if (failure.isBlank()) {
         runCatching { lanScanHistoryStore.save(result) }
@@ -372,7 +394,8 @@ private suspend fun MainViewModel.executeLanScanImpl(
     Log.i(
         LAN_SCAN_LOG_TAG,
         "Scan finished cancelled=$cancelled completed=$safeCompleted/$safeTotal " +
-            "hosts=${hosts.size} openPorts=${hosts.sumOf { it.openPorts.size }} " +
+            "hosts=${hosts.size} hiddenHosts=$hiddenHostCount " +
+            "openPorts=${hosts.sumOf { it.openPorts.size }} " +
             "discoveryFirst=${plan.discoveryFirst} failure=${failure.ifBlank { "none" }}",
     )
     _lanScanState.update {
@@ -380,7 +403,9 @@ private suspend fun MainViewModel.executeLanScanImpl(
             running = false,
             completedProbes = safeCompleted,
             totalProbes = safeTotal,
+            hiddenHostCount = hiddenHostCount,
             hosts = hosts,
+            targetGroups = plan.targetGroups,
             finishedAtMs = finishedAtMs,
             cancelled = cancelled,
             error = failure,
@@ -499,14 +524,25 @@ private fun MainViewModel.publishLanScanProgress(
     aggregates: Map<Int, LanHostAggregate>,
     statusMessage: String,
 ) {
-    val hosts = buildLanHostResults(aggregates, _lanScanState.value.gatewayIp)
+    val allHosts = buildLanHostResults(
+        aggregates = aggregates,
+        gatewayIp = _lanScanState.value.gatewayIp,
+        targetGroups = plan.targetGroups,
+    )
+    val hosts = filterLanHostsByOpenPortRule(
+        hosts = allHosts,
+        onlyHostsWithOpenPorts = plan.onlyHostsWithOpenPorts,
+        requiredPorts = plan.requiredPorts,
+    )
     _lanScanState.update {
         it.copy(
             running = true,
             totalHosts = targetHostCount,
             totalProbes = totalProbes.coerceAtLeast(0),
             completedProbes = completed.coerceIn(0, totalProbes.coerceAtLeast(0)),
+            hiddenHostCount = (allHosts.size - hosts.size).coerceAtLeast(0),
             hosts = hosts,
+            targetGroups = plan.targetGroups,
             statusMessage = statusMessage,
         )
     }

@@ -2,10 +2,13 @@
 
 Authorized lab/testing use only. The scanner may only be used on networks and
 devices you own or are explicitly authorized to test. It performs ordinary
-TCP connect probes: no raw sockets, no SYN/packet crafting, no credential
-guessing, and no automatic exploitation or recording.
+TCP connect probes and bounded UDP/TTL route discovery: no raw sockets, no
+SYN/packet crafting, no credential guessing, and no automatic exploitation or
+recording.
 
 ## Scope (Phase 1 — app-only)
+
+### Target Scan
 
 - Detect the phone's current Wi-Fi/Ethernet IPv4 subnet and default gateway
   from `ConnectivityManager` link properties.
@@ -16,8 +19,9 @@ guessing, and no automatic exploitation or recording.
   - third-octet shorthand (`192.168.0-225.1` → `192.168.0.1` … `192.168.225.1`)
   - comma/newline/whitespace-separated entries
 - Validate, de-duplicate, merge adjacent/overlapping entries, sort in unsigned
-  IPv4 order, and show host count plus an estimated duration at the configured
-  probe rate.
+  IPv4 order, preserve target groups, and show host count plus estimated
+  duration at the configured probe rate.
+- Classify target groups as on-link, routed private, public, or unrouted.
 - Run configurable TCP connect probes with:
   - Quick / Common / custom port profiles
   - per-connect timeout selection
@@ -25,23 +29,53 @@ guessing, and no automatic exploitation or recording.
   - bounded concurrency (default 64 workers)
   - optional **Discovery-first** pass: probe a small discovery port set first,
     then run the selected profile only on hosts that responded
+  - optional **Only hosts with open ports** and **Require open port(s)** final
+    result filters
   - cancellation and partial-result preservation
 - Aggregate probe results into hosts with:
-  - IP address, open TCP ports, service labels, guessed role, RTT
-  - one gateway marking only (no duplicate gateway badge)
+  - IP address, open TCP ports, service labels, role, RTT, subnet group
+  - one gateway marking only
+- Role inference uses weighted port signatures so generic HTTP/HTTPS-only
+  devices are not automatically labelled as servers.
 - Render a deterministic interactive logical topology graph:
-  - phone → gateway → every discovered host in concentric rings
+  - phone → gateway → every discovered host
+  - separate subnet clusters with local vs routed edges for multi-subnet scans
   - pinch zoom, pan, node tap, selection ring, and selected-host details
   - `−` / `+` / `Fit` / `Full screen` controls
   - low-zoom label hiding with labels on zoom or selection
-  - All / With ports / Gateway / Unknown filter chips
+  - All / With ports / role filters (Gateway, Router, Server, Camera, Printer,
+    NAS, Phone, IoT, Unknown)
   - selection synchronised with the independently scrolling host list
-  - edges represent subnet/gateway reachability, **not** physical L2 topology
+  - edges represent logical subnet/gateway reachability, **not** physical L2
+    topology
 - Persist a bounded recent-scan history (`NetworkScanner/history.json`).
 - Share the active result as JSON or CSV through the Android share sheet
   (generated in app cache and exposed with `FileProvider`).
 - Clear the current result from the share sheet; clear recent history from the
   Recent scans section.
+
+### Route Discovery
+
+- Second tab (`Target Scan` / `Route Discovery`) for bounded private-subnet
+  discovery along an IPv4 route.
+- Default anchor: `google.com`, resolved on a background dispatcher, with
+  `8.8.8.8` as a Google fallback if DNS resolution fails.
+- Native unprivileged UDP/TTL traceroute in `libnrsuitelan.so`:
+  - ordinary UDP sockets + `IP_TTL` + `IP_RECVERR` / `MSG_ERRQUEUE`
+  - no raw sockets and no root-required APIs
+  - bounded probes, hop timeout, overall deadline, cancellation, and explicit
+    statuses (`OK`, `PARTIAL`, `NO_RESPONSE`, `MAX_HOPS`, `CANCELLED`,
+    `UNSUPPORTED`, `NETWORK_ERROR`)
+  - stops at the first public hop and after consecutive silent hops
+  - displays `* * *` rows for unresponsive hops while preserving partial paths
+- Private RFC1918 hops become bounded `/24` subnet candidates; public,
+  loopback, link-local, multicast, and CGNAT hops are excluded.
+- Route candidate safety caps:
+  - max 6 private subnet candidates
+  - max 1,024 total hosts selected for a route-driven scan
+  - only `/24` ranges are auto-derived from hops
+- User selects discovered subnets and explicitly starts the existing TCP
+  connect scan against them. Results reuse subnet-grouped topology.
 
 ## Role colors
 
@@ -65,7 +99,7 @@ small monospace text, matching the shared Wi-Fi scan pill language.
 ## Android 16 / targetSdk 36 audit
 
 The app already declares `INTERNET` and `ACCESS_NETWORK_STATE`. The LAN scanner
-uses only outbound TCP sockets and `ConnectivityManager` link properties, so
+uses only outbound TCP/UDP sockets and `ConnectivityManager` link properties, so
 no SSID/location or nearby-Wi-Fi permission is required.
 
 SDK API 36 findings:
@@ -76,37 +110,44 @@ SDK API 36 findings:
 - API 36 does not expose an `ACCESS_LOCAL_NETWORK` constant in
   `android.Manifest.permission`; only `INTERNET`, `ACCESS_NETWORK_STATE`,
   `ACCESS_WIFI_STATE`, and `NEARBY_WIFI_DEVICES` are present.
-- This initial scanner does not call `WifiManager` for scan results or SSID,
-  so `NEARBY_WIFI_DEVICES` is not needed.
+- This scanner does not call `WifiManager` for scan results or SSID, so
+  `NEARBY_WIFI_DEVICES` is not needed.
 
-Keep local-network access isolated in `MainViewModelLanScanner` so a future
-platform permission/gate can be added in one place when Android enforces it.
+Keep local-network access isolated in `MainViewModelLanScanner` and
+`MainViewModelLanRouteDiscovery` so a future platform permission/gate can be
+added in one place when Android enforces it.
 
 ## Architecture
 
-- `core/lanscan/LanScanModels.kt` — plans, probe events, host results,
-  history results, limits, and UI state.
+- `core/lanscan/LanScanModels.kt` — plans, probe events, target groups, route
+  discovery models, host results, limits, and UI state.
 - `core/lanscan/LanScanPlanner.kt` — pure multi-target parsing/merging,
-  port validation, duration estimation, role heuristics, deterministic
-  topology layout, and JSON/CSV export.
+  target-group/route classification, port validation, duration estimation,
+  weighted role heuristics, subnet-cluster topology layout, and JSON/CSV export.
 - `core/lanscan/LanTopologyViewport.kt` — zoom/pan transform and node hit-test
   helpers shared by the card and fullscreen topology views.
 - `core/lanscan/LanScanHistoryStore.kt` — bounded JSON persistence.
 - `core/lanscan/NativeLanScanner.kt` + `src/main/cpp/lan_scanner.c` — native
   worker-pool TCP connect engine with rate limiting, timeouts, and cancellation.
+- `core/lanscan/NativeLanRouteScanner.kt` + `src/main/cpp/lan_traceroute.c` —
+  native unprivileged UDP/TTL route discovery engine.
 - `core/lanscan/LanScanFallback.kt` — coroutine-based fallback if the native
-  library is unavailable.
+  scanner library is unavailable.
 - `MainViewModelLanScanner.kt` — network detection, scan ownership, discovery-
-  first phase orchestration, progress, history, and export.
-- `ui/LanScannerScreen.kt` — compact Network-category UI, dedicated host
-  `LazyColumn`, interactive Compose Canvas topology, fullscreen dialog, and
-  share bottom sheet.
+  first phase orchestration, progress, host filtering, history, and export.
+- `MainViewModelLanRouteDiscovery.kt` — Google anchor resolution, route trace
+  polling, /24 candidate selection, and route-driven scan start.
+- `ui/LanScannerScreen.kt` — scrollable LAN Scanner page, Target Scan and
+  Route Discovery tabs, role filters, host rows, interactive topology,
+  fullscreen view, and share bottom sheet.
 - `ui/LanScanPresentation.kt` — role colors, pill labels, port summaries, and
   topology/list filter helpers.
 
 ## Native engine
 
-`libnrsuitelan.so` exposes a session-based JNI API:
+`libnrsuitelan.so` exposes two session-based JNI APIs.
+
+TCP connect scanner:
 
 - `nativeCreate` / `nativeDestroy`
 - `nativeStart(hosts[], ports[], timeoutMs, maxConcurrent, ratePerSecond)`
@@ -114,21 +155,34 @@ platform permission/gate can be added in one place when Android enforces it.
 - `nativeProgress()` — completed/open/refused/failed counters
 - `nativeIsDone` / `nativeCancel`
 
-The C worker pool uses non-blocking `connect()` + `poll()` and never invokes
-JNI callbacks from worker threads. Kotlin polls every 100 ms on the main
-coroutine and updates UI state.
+UDP/TTL route discovery:
+
+- `nativeTraceCreate` / `nativeTraceDestroy`
+- `nativeTraceStart(targetIp, maxHops, probesPerHop, hopTimeoutMs, overallTimeoutMs, stopAtPublicHop)`
+- `nativeTracePoll()` — packed `[hop, ipInt, rtt0, rtt1, rtt2, responseCount]`
+- `nativeTraceProgress()` — current hop, completed hops, status
+- `nativeTraceStatus` / `nativeTraceIsDone` / `nativeTraceCancel`
+
+Both engines perform blocking socket work on native worker threads and never
+invoke JNI callbacks from worker threads. Kotlin polls and updates UI state.
 
 ## Limits
 
 There is no hard subnet-prefix limit such as `/22`; safety is based on total
 hosts and probes instead:
 
-- At most 65,536 unique target hosts per scan (covers a full `/16`).
-- At most 128 unique ports.
-- At most 1,048,576 probes per scan. Discovery-first validates the smaller
-  discovery pass and applies the selected profile only to responding hosts.
-- Timeout clamped to 100–5000 ms.
-- Concurrency clamped to 1–128; dispatch rate clamped to 10–1000 probes/sec.
+- General Target Scan:
+  - at most 65,536 unique target hosts (covers a full `/16`)
+  - at most 128 unique ports
+  - at most 1,048,576 probes per scan
+  - timeouts clamped to 100–5000 ms
+  - concurrency clamped to 1–128; dispatch rate clamped to 10–1000 probes/sec
+- Route Discovery:
+  - default 5 hops, hard max 8
+  - 3 probes per hop, 700 ms per-hop window, 10 s overall deadline
+  - stop after 3 consecutive silent hops
+  - max 6 private `/24` candidates
+  - max 1,024 hosts for selected route subnets
 - Large target sets show an estimated-time warning and highlight the
   Discovery-first option.
 

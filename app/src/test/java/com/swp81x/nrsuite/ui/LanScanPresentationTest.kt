@@ -52,6 +52,8 @@ class LanScanPresentationTest {
         assertEquals(hosts, filterLanHosts(hosts, LanTopologyFilter.ALL))
         assertEquals(listOf("192.168.1.1", "192.168.1.2", "192.168.1.4"), filterLanHosts(hosts, LanTopologyFilter.WITH_PORTS).map { it.ip })
         assertEquals(listOf("192.168.1.1"), filterLanHosts(hosts, LanTopologyFilter.GATEWAY).map { it.ip })
+        assertEquals(listOf("192.168.1.2"), filterLanHosts(hosts, LanTopologyFilter.SERVER).map { it.ip })
+        assertEquals(listOf("192.168.1.4"), filterLanHosts(hosts, LanTopologyFilter.CAMERA).map { it.ip })
         assertEquals(listOf("192.168.1.3"), filterLanHosts(hosts, LanTopologyFilter.UNKNOWN).map { it.ip })
     }
 }

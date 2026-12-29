@@ -88,7 +88,7 @@ include $(BUILD_SHARED_LIBRARY)
 include $(CLEAR_VARS)
 
 LOCAL_MODULE := nrsuitelan
-LOCAL_SRC_FILES := lan_scanner.c
+LOCAL_SRC_FILES := lan_scanner.c lan_traceroute.c
 LOCAL_CFLAGS := -O3 -pthread -Wall -Wextra -Wno-unused-parameter
 LOCAL_LDLIBS := -llog
 

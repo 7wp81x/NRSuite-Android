@@ -47,6 +47,13 @@ enum class LanTopologyFilter(val label: String) {
     ALL("All"),
     WITH_PORTS("With ports"),
     GATEWAY("Gateway"),
+    ROUTER("Router"),
+    SERVER("Server"),
+    CAMERA("Camera"),
+    PRINTER("Printer"),
+    NAS("NAS"),
+    PHONE("Phone"),
+    IOT("IoT"),
     UNKNOWN("Unknown"),
     ;
 
@@ -54,6 +61,13 @@ enum class LanTopologyFilter(val label: String) {
         ALL -> true
         WITH_PORTS -> host.openPorts.isNotEmpty()
         GATEWAY -> host.isGateway || host.role == LanHostRole.GATEWAY
+        ROUTER -> host.role == LanHostRole.ROUTER
+        SERVER -> host.role == LanHostRole.SERVER
+        CAMERA -> host.role == LanHostRole.CAMERA
+        PRINTER -> host.role == LanHostRole.PRINTER
+        NAS -> host.role == LanHostRole.NAS
+        PHONE -> host.role == LanHostRole.PHONE
+        IOT -> host.role == LanHostRole.IOT
         UNKNOWN -> host.role == LanHostRole.UNKNOWN
     }
 }

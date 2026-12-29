@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,11 +37,14 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Router
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -48,8 +53,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -61,17 +69,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -84,16 +98,24 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.swp81x.nrsuite.MainViewModel
+import com.swp81x.nrsuite.cancelLanRouteDiscoveryImpl
 import com.swp81x.nrsuite.cancelLanScanImpl
 import com.swp81x.nrsuite.clearLanScanHistoryImpl
 import com.swp81x.nrsuite.clearLanScanResultImpl
+import com.swp81x.nrsuite.core.lanscan.LAN_ROUTE_MAX_SCAN_HOSTS
 import com.swp81x.nrsuite.core.lanscan.LAN_TOPOLOGY_LABEL_ZOOM_THRESHOLD
 import com.swp81x.nrsuite.core.lanscan.LanExportFormat
 import com.swp81x.nrsuite.core.lanscan.LanHostResult
+import com.swp81x.nrsuite.core.lanscan.LanRouteClass
+import com.swp81x.nrsuite.core.lanscan.LanRouteHop
+import com.swp81x.nrsuite.core.lanscan.LanRouteTraceStatus
+import com.swp81x.nrsuite.core.lanscan.LanRouteUiState
 import com.swp81x.nrsuite.core.lanscan.LanScanPlan
 import com.swp81x.nrsuite.core.lanscan.LanScanProfile
 import com.swp81x.nrsuite.core.lanscan.LanScanResult
 import com.swp81x.nrsuite.core.lanscan.LanScanUiState
+import com.swp81x.nrsuite.core.lanscan.LanScannerTab
+import com.swp81x.nrsuite.core.lanscan.LanTopologyEdgeKind
 import com.swp81x.nrsuite.core.lanscan.LanTopologyNode
 import com.swp81x.nrsuite.core.lanscan.LanTopologyViewport
 import com.swp81x.nrsuite.core.lanscan.buildLanScanPlan
@@ -105,7 +127,10 @@ import com.swp81x.nrsuite.core.lanscan.formatLanScanDuration
 import com.swp81x.nrsuite.core.lanscan.resolveLanPorts
 import com.swp81x.nrsuite.detectLanNetworkImpl
 import com.swp81x.nrsuite.loadLanScanHistoryImpl
+import com.swp81x.nrsuite.scanSelectedLanRouteSubnetsImpl
+import com.swp81x.nrsuite.startLanRouteDiscoveryImpl
 import com.swp81x.nrsuite.startLanScanImpl
+import com.swp81x.nrsuite.toggleLanRouteCandidateImpl
 import com.swp81x.nrsuite.ui.components.NrAnimatedVisibility
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.NrQuietButton
@@ -123,6 +148,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 @Composable
 internal fun LanScannerRoute(
@@ -130,6 +156,7 @@ internal fun LanScannerRoute(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.lanScanState.collectAsState()
+    val routeState by viewModel.lanRouteState.collectAsState()
     val context = LocalContext.current
     LaunchedEffect(Unit) {
         viewModel.loadLanScanHistoryImpl()
@@ -138,11 +165,21 @@ internal fun LanScannerRoute(
 
     LanScannerScreen(
         state = state,
+        routeState = routeState,
         onTargetsChange = { viewModel.updateLanScanConfigImpl(subnetCidr = it) },
         onProfileChange = { viewModel.updateLanScanConfigImpl(profile = it) },
         onCustomPortsChange = { viewModel.updateLanScanConfigImpl(customPortsInput = it) },
         onTimeoutChange = { viewModel.updateLanScanConfigImpl(timeoutMs = it) },
         onDiscoveryFirstChange = { viewModel.updateLanScanConfigImpl(discoveryFirst = it) },
+        onOnlyHostsWithOpenPortsChange = { enabled ->
+            viewModel.updateLanScanConfigImpl(
+                onlyHostsWithOpenPorts = enabled,
+                requiredPortsInput = if (enabled) "" else null,
+            )
+        },
+        onRequiredPortsChange = {
+            viewModel.updateLanScanConfigImpl(requiredPortsInput = it)
+        },
         onDetectNetwork = viewModel::detectLanNetworkImpl,
         onStart = viewModel::startLanScanImpl,
         onCancel = viewModel::cancelLanScanImpl,
@@ -154,6 +191,10 @@ internal fun LanScannerRoute(
         onShareCsv = {
             state.activeResult?.let { shareLanScanResult(context, it, LanExportFormat.CSV) }
         },
+        onStartRouteDiscovery = viewModel::startLanRouteDiscoveryImpl,
+        onCancelRouteDiscovery = viewModel::cancelLanRouteDiscoveryImpl,
+        onToggleRouteCandidate = viewModel::toggleLanRouteCandidateImpl,
+        onScanSelectedRouteSubnets = { viewModel.scanSelectedLanRouteSubnetsImpl() },
         modifier = modifier,
     )
 }
@@ -162,11 +203,14 @@ internal fun LanScannerRoute(
 @Composable
 internal fun LanScannerScreen(
     state: LanScanUiState,
+    routeState: LanRouteUiState,
     onTargetsChange: (String) -> Unit,
     onProfileChange: (LanScanProfile) -> Unit,
     onCustomPortsChange: (String) -> Unit,
     onTimeoutChange: (Int) -> Unit,
     onDiscoveryFirstChange: (Boolean) -> Unit,
+    onOnlyHostsWithOpenPortsChange: (Boolean) -> Unit,
+    onRequiredPortsChange: (String) -> Unit,
     onDetectNetwork: () -> Unit,
     onStart: () -> Unit,
     onCancel: () -> Unit,
@@ -174,7 +218,90 @@ internal fun LanScannerScreen(
     onClearResult: () -> Unit,
     onShareJson: () -> Unit,
     onShareCsv: () -> Unit,
+    onStartRouteDiscovery: () -> Unit,
+    onCancelRouteDiscovery: () -> Unit,
+    onToggleRouteCandidate: (String, Boolean) -> Unit,
+    onScanSelectedRouteSubnets: () -> Boolean,
     modifier: Modifier = Modifier,
+) {
+    var selectedTab by rememberSaveable { mutableStateOf(LanScannerTab.TARGET_SCAN) }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        TabRow(
+            selectedTabIndex = selectedTab.ordinal,
+            containerColor = Color.Transparent,
+            divider = {},
+        ) {
+            LanScannerTab.entries.forEach { tab ->
+                Tab(
+                    selected = selectedTab == tab,
+                    onClick = { selectedTab = tab },
+                    text = {
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selectedTab == tab) FontWeight.SemiBold else FontWeight.Medium,
+                        )
+                    },
+                )
+            }
+        }
+        when (selectedTab) {
+            LanScannerTab.TARGET_SCAN -> {
+                LanTargetScanContent(
+                    state = state,
+                    onTargetsChange = onTargetsChange,
+                    onProfileChange = onProfileChange,
+                    onCustomPortsChange = onCustomPortsChange,
+                    onTimeoutChange = onTimeoutChange,
+                    onDiscoveryFirstChange = onDiscoveryFirstChange,
+                    onOnlyHostsWithOpenPortsChange = onOnlyHostsWithOpenPortsChange,
+                    onRequiredPortsChange = onRequiredPortsChange,
+                    onDetectNetwork = onDetectNetwork,
+                    onStart = onStart,
+                    onCancel = onCancel,
+                    onClearHistory = onClearHistory,
+                    onClearResult = onClearResult,
+                    onShareJson = onShareJson,
+                    onShareCsv = onShareCsv,
+                )
+            }
+            LanScannerTab.ROUTE_DISCOVERY -> {
+                LanRouteDiscoveryContent(
+                    routeState = routeState,
+                    scanState = state,
+                    onStart = onStartRouteDiscovery,
+                    onCancel = onCancelRouteDiscovery,
+                    onToggleCandidate = onToggleRouteCandidate,
+                    onScanSelected = {
+                        if (onScanSelectedRouteSubnets()) {
+                            selectedTab = LanScannerTab.TARGET_SCAN
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LanTargetScanContent(
+    state: LanScanUiState,
+    onTargetsChange: (String) -> Unit,
+    onProfileChange: (LanScanProfile) -> Unit,
+    onCustomPortsChange: (String) -> Unit,
+    onTimeoutChange: (Int) -> Unit,
+    onDiscoveryFirstChange: (Boolean) -> Unit,
+    onOnlyHostsWithOpenPortsChange: (Boolean) -> Unit,
+    onRequiredPortsChange: (String) -> Unit,
+    onDetectNetwork: () -> Unit,
+    onStart: () -> Unit,
+    onCancel: () -> Unit,
+    onClearHistory: () -> Unit,
+    onClearResult: () -> Unit,
+    onShareJson: () -> Unit,
+    onShareCsv: () -> Unit,
 ) {
     var showAuthorizedConfirm by rememberSaveable { mutableStateOf(false) }
     var settingsExpanded by rememberSaveable { mutableStateOf(false) }
@@ -184,6 +311,10 @@ internal fun LanScannerScreen(
     var selectedHostIp by rememberSaveable { mutableStateOf<String?>(null) }
     var topologyFilter by rememberSaveable { mutableStateOf(LanTopologyFilter.ALL) }
     val listState = rememberLazyListState()
+    val customPortsFocusRequester = remember { FocusRequester() }
+    val customPortsBringIntoView = remember { BringIntoViewRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     val planResult = remember(
         state.subnetCidr,
@@ -191,6 +322,10 @@ internal fun LanScannerScreen(
         state.customPortsInput,
         state.timeoutMs,
         state.discoveryFirst,
+        state.detectedSubnetCidr,
+        state.phoneIp,
+        state.onlyHostsWithOpenPorts,
+        state.requiredPortsInput,
     ) {
         buildLanScanPlan(
             subnetCidr = state.subnetCidr,
@@ -198,6 +333,10 @@ internal fun LanScannerScreen(
             customPortsInput = state.customPortsInput,
             timeoutMs = state.timeoutMs,
             discoveryFirst = state.discoveryFirst,
+            localSubnetCidr = state.detectedSubnetCidr,
+            networkAvailable = state.phoneIp.isNotBlank(),
+            onlyHostsWithOpenPorts = state.onlyHostsWithOpenPorts,
+            requiredPortsInput = state.requiredPortsInput,
         )
     }
     val plan = planResult.plan
@@ -207,6 +346,16 @@ internal fun LanScannerScreen(
 
     LaunchedEffect(state.running) {
         if (state.running) settingsExpanded = false
+    }
+    LaunchedEffect(state.profile) {
+        if (state.profile == LanScanProfile.CUSTOM) {
+            focusManager.clearFocus()
+            withFrameNanos { }
+            runCatching { customPortsFocusRequester.requestFocus() }
+            keyboardController?.show()
+            delay(120)
+            runCatching { customPortsBringIntoView.bringIntoView() }
+        }
     }
     LaunchedEffect(state.activeResult?.id) {
         selectedHostIp = null
@@ -221,7 +370,10 @@ internal fun LanScannerScreen(
         val selected = selectedHostIp ?: return@LaunchedEffect
         val index = filteredHosts.indexOfFirst { it.ip == selected }
         if (index >= 0) {
-            listState.animateScrollToItem(index)
+            val hostStartIndex = 2 +
+                (if (state.running || state.error.isNotBlank()) 1 else 0) +
+                (if (state.hosts.isNotEmpty() || state.running || state.activeResult != null) 1 else 0)
+            listState.animateScrollToItem(hostStartIndex + index)
         }
     }
 
@@ -238,6 +390,8 @@ internal fun LanScannerScreen(
         state.completedProbes,
         state.cancelled,
         state.error,
+        state.targetGroups,
+        state.hiddenHostCount,
     ) {
         state.activeResult ?: LanScanResult(
             id = "live",
@@ -252,126 +406,106 @@ internal fun LanScannerScreen(
             hosts = state.hosts,
             cancelled = state.cancelled,
             error = state.error,
+            targetGroups = state.targetGroups,
+            hiddenHostCount = state.hiddenHostCount,
         )
     }
     val filteredResult = remember(baseResult, topologyFilter) {
         baseResult.copy(hosts = filterLanHosts(baseResult.hosts, topologyFilter))
     }
+    val showStatus = state.running || state.error.isNotBlank()
     val showTopology = state.hosts.isNotEmpty() || state.running || state.activeResult != null
-    val showStatus = state.running || state.activeResult != null || state.error.isNotBlank()
 
-    Box(modifier = modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp)
-                .padding(bottom = 78.dp),
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 98.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Spacer(Modifier.height(10.dp))
-            LanScanSetupCard(
-                state = state,
-                plan = plan,
-                planError = planResult.error,
-                expanded = settingsExpanded,
-                onToggleExpanded = { settingsExpanded = !settingsExpanded },
-                onTargetsChange = onTargetsChange,
-                onProfileChange = onProfileChange,
-                onCustomPortsChange = onCustomPortsChange,
-                onTimeoutChange = onTimeoutChange,
-                onDiscoveryFirstChange = onDiscoveryFirstChange,
-                onDetectNetwork = onDetectNetwork,
-            )
+            item(key = "setup") {
+                LanScanSetupCard(
+                    state = state,
+                    plan = plan,
+                    planError = planResult.error,
+                    expanded = settingsExpanded,
+                    customPortsFocusRequester = customPortsFocusRequester,
+                    customPortsBringIntoView = customPortsBringIntoView,
+                    onToggleExpanded = { settingsExpanded = !settingsExpanded },
+                    onTargetsChange = onTargetsChange,
+                    onProfileChange = onProfileChange,
+                    onCustomPortsChange = onCustomPortsChange,
+                    onTimeoutChange = onTimeoutChange,
+                    onDiscoveryFirstChange = onDiscoveryFirstChange,
+                    onOnlyHostsWithOpenPortsChange = onOnlyHostsWithOpenPortsChange,
+                    onRequiredPortsChange = onRequiredPortsChange,
+                    onDetectNetwork = onDetectNetwork,
+                )
+            }
 
             if (showStatus) {
-                Spacer(Modifier.height(8.dp))
-                LanCompactStatusRow(state = state)
+                item(key = "status") { LanCompactStatusRow(state = state) }
             }
 
             if (showTopology) {
-                Spacer(Modifier.height(8.dp))
-                LanTopologyCard(
-                    result = filteredResult,
-                    totalHostCount = state.hosts.size,
-                    selectedHostIp = selectedHostIp,
+                item(key = "topology") {
+                    LanTopologyCard(
+                        result = filteredResult,
+                        totalHostCount = state.hosts.size,
+                        selectedHostIp = selectedHostIp,
+                        onSelectHost = { ip ->
+                            selectedHostIp = if (selectedHostIp == ip) null else ip
+                        },
+                        onFullScreen = { fullScreenTopology = true },
+                    )
+                }
+            }
+
+            item(key = "hosts-header") {
+                LanHostsHeader(
+                    totalCount = state.hosts.size,
+                    visibleCount = filteredHosts.size,
+                    openPortCount = state.openPortCount,
+                    hiddenHostCount = state.hiddenHostCount,
+                    activeFilter = topologyFilter,
                     filter = topologyFilter,
+                    shareEnabled = state.activeResult != null,
                     onFilterChange = { topologyFilter = it },
-                    onSelectHost = { ip -> selectedHostIp = if (selectedHostIp == ip) null else ip },
-                    onFullScreen = { fullScreenTopology = true },
+                    onShareClick = { shareSheetVisible = true },
                 )
             }
 
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = if (topologyFilter == LanTopologyFilter.ALL) {
-                            "Hosts (${state.hosts.size})"
-                        } else {
-                            "Hosts (${filteredHosts.size}/${state.hosts.size})"
+            if (filteredHosts.isEmpty()) {
+                item(key = "empty") {
+                    LanEmptyHostsCard(
+                        running = state.running,
+                        hasAnyHosts = state.hosts.isNotEmpty(),
+                        filter = topologyFilter,
+                        hiddenHostCount = state.hiddenHostCount,
+                    )
+                }
+            } else {
+                items(filteredHosts, key = { it.ip }) { host ->
+                    LanHostRow(
+                        host = host,
+                        selected = host.ip == selectedHostIp,
+                        showSubnet = state.targetGroups.size > 1,
+                        onClick = {
+                            selectedHostIp = if (selectedHostIp == host.ip) null else host.ip
                         },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    if (state.openPortCount > 0) {
-                        Text(
-                            text = "${state.openPortCount} open port${if (state.openPortCount == 1) "" else "s"}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                            color = NrOnSurfaceVariant,
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = { shareSheetVisible = true },
-                    enabled = state.activeResult != null,
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Share,
-                        contentDescription = "Share LAN scan result",
                     )
                 }
-            }
-
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                contentPadding = PaddingValues(top = 2.dp, bottom = 8.dp),
-            ) {
-                if (filteredHosts.isEmpty()) {
-                    item {
-                        LanEmptyHostsCard(
-                            running = state.running,
-                            hasAnyHosts = state.hosts.isNotEmpty(),
-                            filter = topologyFilter,
-                        )
-                    }
-                } else {
-                    items(filteredHosts, key = { it.ip }) { host ->
-                        LanHostRow(
-                            host = host,
-                            selected = host.ip == selectedHostIp,
-                            onClick = {
-                                selectedHostIp = if (selectedHostIp == host.ip) null else host.ip
-                            },
-                        )
-                    }
-                }
-                item { Spacer(Modifier.height(6.dp)) }
             }
 
             if (state.history.isNotEmpty()) {
-                LanRecentScansCard(
-                    history = state.history,
-                    expanded = historyExpanded,
-                    onToggleExpanded = { historyExpanded = !historyExpanded },
-                    onClear = onClearHistory,
-                )
-                Spacer(Modifier.height(6.dp))
+                item(key = "history") {
+                    LanRecentScansCard(
+                        history = state.history,
+                        expanded = historyExpanded,
+                        onToggleExpanded = { historyExpanded = !historyExpanded },
+                        onClear = onClearHistory,
+                    )
+                }
             }
         }
 
@@ -433,9 +567,7 @@ internal fun LanScannerScreen(
     }
 
     if (shareSheetVisible) {
-        ModalBottomSheet(
-            onDismissRequest = { shareSheetVisible = false },
-        ) {
+        ModalBottomSheet(onDismissRequest = { shareSheetVisible = false }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -482,9 +614,7 @@ internal fun LanScannerScreen(
     if (fullScreenTopology) {
         Dialog(
             onDismissRequest = { fullScreenTopology = false },
-            properties = DialogProperties(
-                usePlatformDefaultWidth = false,
-            ),
+            properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
@@ -522,7 +652,9 @@ internal fun LanScannerScreen(
                     LanTopologyGraph(
                         result = filteredResult,
                         selectedHostIp = selectedHostIp,
-                        onSelectHost = { ip -> selectedHostIp = if (selectedHostIp == ip) null else ip },
+                        onSelectHost = { ip ->
+                            selectedHostIp = if (selectedHostIp == ip) null else ip
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
@@ -542,17 +674,83 @@ internal fun LanScannerScreen(
 }
 
 @Composable
+private fun LanHostsHeader(
+    totalCount: Int,
+    visibleCount: Int,
+    openPortCount: Int,
+    hiddenHostCount: Int,
+    activeFilter: LanTopologyFilter,
+    filter: LanTopologyFilter,
+    shareEnabled: Boolean,
+    onFilterChange: (LanTopologyFilter) -> Unit,
+    onShareClick: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = if (visibleCount == totalCount) {
+                        "Hosts ($totalCount)"
+                    } else {
+                        "Hosts ($visibleCount/$totalCount)"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                val meta = buildList {
+                    if (openPortCount > 0) {
+                        add("$openPortCount open port${if (openPortCount == 1) "" else "s"}")
+                    }
+                    if (hiddenHostCount > 0) {
+                        add("$hiddenHostCount hidden by port filter")
+                    }
+                }.joinToString(" · ")
+                if (meta.isNotBlank()) {
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = NrOnSurfaceVariant,
+                    )
+                }
+            }
+            IconButton(
+                onClick = onShareClick,
+                enabled = shareEnabled,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Share,
+                    contentDescription = "Share LAN scan result",
+                )
+            }
+        }
+        if (totalCount > 0 || activeFilter != LanTopologyFilter.ALL) {
+            LanTopologyFilterRow(
+                filter = filter,
+                onFilterChange = onFilterChange,
+            )
+        }
+    }
+}
+
+@Composable
 private fun LanScanSetupCard(
     state: LanScanUiState,
     plan: LanScanPlan?,
     planError: String,
     expanded: Boolean,
+    customPortsFocusRequester: FocusRequester,
+    customPortsBringIntoView: BringIntoViewRequester,
     onToggleExpanded: () -> Unit,
     onTargetsChange: (String) -> Unit,
     onProfileChange: (LanScanProfile) -> Unit,
     onCustomPortsChange: (String) -> Unit,
     onTimeoutChange: (Int) -> Unit,
     onDiscoveryFirstChange: (Boolean) -> Unit,
+    onOnlyHostsWithOpenPortsChange: (Boolean) -> Unit,
+    onRequiredPortsChange: (String) -> Unit,
     onDetectNetwork: () -> Unit,
 ) {
     val resolvedPorts = remember(state.profile, state.customPortsInput) {
@@ -681,7 +879,12 @@ private fun LanScanSetupCard(
                                     "~${formatLanScanDuration(plan.estimatedDurationMs)} at " +
                                         "${plan.rateLimitPerSecond}/s · ${plan.totalProbes} probes"
                                 }
-                                "${plan.targetSummary} · $estimate"
+                                val groupText = if (plan.targetGroups.size > 1) {
+                                    " · ${plan.targetGroups.size} groups"
+                                } else {
+                                    ""
+                                }
+                                "${plan.targetSummary}$groupText · $estimate"
                             } else {
                                 planError.ifBlank {
                                     "CIDR, single IP, full/last-octet/third-octet ranges, or comma/newline-separated entries."
@@ -745,18 +948,22 @@ private fun LanScanSetupCard(
                         OutlinedTextField(
                             value = state.customPortsInput,
                             onValueChange = onCustomPortsChange,
-                            label = { Text("Ports / ranges") },
+                            label = { Text("Custom ports / ranges") },
                             placeholder = { Text("22,80,443,8000-8010") },
-                            singleLine = true,
+                            minLines = 2,
+                            maxLines = 4,
                             enabled = !state.running,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .bringIntoViewRequester(customPortsBringIntoView)
+                                .focusRequester(customPortsFocusRequester),
                             isError = resolvedPorts == null && state.customPortsInput.isNotBlank(),
                             supportingText = {
                                 Text(
                                     if (resolvedPorts != null) {
                                         "${resolvedPorts.size} unique TCP port${if (resolvedPorts.size == 1) "" else "s"}"
                                     } else if (state.customPortsInput.isBlank()) {
-                                        "Enter ports or ranges (1-65535, max 128)."
+                                        "Custom ports are required. Enter ports or ranges (1-65535, max 128)."
                                     } else {
                                         "Enter comma-separated ports or inclusive ranges (1-65535, max 128)."
                                     },
@@ -774,6 +981,41 @@ private fun LanScanSetupCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+
+                    Text("Host inclusion", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        NrFilterChip(
+                            selected = state.onlyHostsWithOpenPorts,
+                            onClick = { onOnlyHostsWithOpenPortsChange(!state.onlyHostsWithOpenPorts) },
+                            label = "Only hosts with open ports",
+                            enabled = !state.running,
+                        )
+                    }
+                    OutlinedTextField(
+                        value = state.requiredPortsInput,
+                        onValueChange = onRequiredPortsChange,
+                        label = { Text("Require open port(s) — optional") },
+                        placeholder = { Text("e.g. 554, 9100") },
+                        singleLine = true,
+                        enabled = !state.running && !state.onlyHostsWithOpenPorts,
+                        modifier = Modifier.fillMaxWidth(),
+                        isError = plan == null &&
+                            state.requiredPortsInput.isNotBlank() &&
+                            planError.contains("Required", ignoreCase = true),
+                        supportingText = {
+                            Text(
+                                if (state.onlyHostsWithOpenPorts) {
+                                    "Hosts with no open ports are ignored."
+                                } else {
+                                    "Only include hosts where at least one listed port is open."
+                                },
+                            )
+                        },
+                    )
 
                     Text("Per-connect timeout", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -817,8 +1059,11 @@ private fun LanCompactStatusRow(state: LanScanUiState) {
                     Spacer(Modifier.width(7.dp))
                 }
                 Text(
-                    text = state.statusMessage.ifBlank {
-                        if (state.running) "Scanning…" else "Scan finished"
+                    text = when {
+                        state.error.isNotBlank() -> "Scan failed"
+                        state.statusMessage.isNotBlank() -> state.statusMessage
+                        state.running -> "Scanning…"
+                        else -> "Scan interrupted"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
@@ -828,7 +1073,7 @@ private fun LanCompactStatusRow(state: LanScanUiState) {
                     modifier = Modifier.weight(1f),
                 )
             }
-            if (state.running || state.totalProbes > 0) {
+            if (state.running) {
                 LinearProgressIndicator(
                     progress = { state.progressFraction },
                     modifier = Modifier
@@ -848,12 +1093,6 @@ private fun LanCompactStatusRow(state: LanScanUiState) {
                     style = MaterialTheme.typography.bodySmall,
                     color = StatusRed,
                 )
-            } else if (state.cancelled) {
-                Text(
-                    text = "Partial results retained.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = StatusAmber,
-                )
             }
         }
     }
@@ -863,6 +1102,7 @@ private fun LanCompactStatusRow(state: LanScanUiState) {
 private fun LanHostRow(
     host: LanHostResult,
     selected: Boolean,
+    showSubnet: Boolean,
     onClick: () -> Unit,
 ) {
     val containerColor = if (selected) {
@@ -899,8 +1139,13 @@ private fun LanHostRow(
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val portsSummary = lanHostPortsSummary(host)
                 Text(
-                    text = lanHostPortsSummary(host),
+                    text = if (showSubnet && host.subnetLabel.isNotBlank()) {
+                        "${host.subnetLabel} · $portsSummary"
+                    } else {
+                        portsSummary
+                    },
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                     color = if (host.openPorts.isEmpty()) NrOnSurfaceVariant else StatusGreen,
                     maxLines = 1,
@@ -925,6 +1170,7 @@ private fun LanEmptyHostsCard(
     running: Boolean,
     hasAnyHosts: Boolean,
     filter: LanTopologyFilter,
+    hiddenHostCount: Int,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -934,19 +1180,47 @@ private fun LanEmptyHostsCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(18.dp),
+                .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
+            if (running) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(26.dp),
+                    strokeWidth = 2.5.dp,
+                )
+            } else {
+                Icon(
+                    imageVector = if (hasAnyHosts && filter != LanTopologyFilter.ALL) {
+                        Icons.Default.Search
+                    } else {
+                        Icons.Default.Router
+                    },
+                    contentDescription = null,
+                    tint = NrOnSurfaceVariant,
+                    modifier = Modifier.size(30.dp),
+                )
+            }
             Text(
                 text = when {
                     hasAnyHosts && filter != LanTopologyFilter.ALL ->
                         "No hosts match the ${filter.label.lowercase(Locale.US)} filter."
+                    hiddenHostCount > 0 ->
+                        "All responsive hosts were hidden by the open-port filter."
                     running -> "Waiting for hosts to respond…"
                     else -> "No hosts discovered yet."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = NrOnSurfaceVariant,
             )
+            if (!running && hiddenHostCount > 0) {
+                Text(
+                    text = "$hiddenHostCount responsive host${if (hiddenHostCount == 1) "" else "s"} " +
+                        "hidden by the port filter.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StatusAmber,
+                )
+            }
         }
     }
 }
@@ -956,8 +1230,6 @@ private fun LanTopologyCard(
     result: LanScanResult,
     totalHostCount: Int,
     selectedHostIp: String?,
-    filter: LanTopologyFilter,
-    onFilterChange: (LanTopologyFilter) -> Unit,
     onSelectHost: (String) -> Unit,
     onFullScreen: () -> Unit,
 ) {
@@ -977,11 +1249,15 @@ private fun LanTopologyCard(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
+                val groupCount = result.targetGroups.count { it.hosts.isNotEmpty() }
                 Text(
-                    text = if (result.hosts.size == totalHostCount) {
-                        "${result.hosts.size} host${if (result.hosts.size == 1) "" else "s"}"
-                    } else {
-                        "${result.hosts.size} of $totalHostCount"
+                    text = buildString {
+                        if (result.hosts.size == totalHostCount) {
+                            append("${result.hosts.size} host${if (result.hosts.size == 1) "" else "s"}")
+                        } else {
+                            append("${result.hosts.size} of $totalHostCount")
+                        }
+                        if (groupCount > 1) append(" · $groupCount groups")
                     },
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                     color = NrOnSurfaceVariant,
@@ -996,10 +1272,6 @@ private fun LanTopologyCard(
                     .height(174.dp),
                 showFullScreenButton = true,
                 onFullScreen = onFullScreen,
-            )
-            LanTopologyFilterRow(
-                filter = filter,
-                onFilterChange = onFilterChange,
             )
         }
     }
@@ -1038,7 +1310,7 @@ private fun LanTopologyGraph(
     showFullScreenButton: Boolean = true,
     onFullScreen: () -> Unit = {},
 ) {
-    val layout = remember(result.id, result.hosts, result.gatewayIp, result.phoneIp) {
+    val layout = remember(result.id, result.hosts, result.gatewayIp, result.phoneIp, result.targetGroups) {
         buildLanTopologyLayout(result)
     }
     var viewport by remember(result.id) { mutableStateOf(LanTopologyViewport()) }
@@ -1051,6 +1323,7 @@ private fun LanTopologyGraph(
     val onSurface = NrOnSurface
     val labelColor = NrOnSurfaceVariant
     val selectionRingColor = MaterialTheme.colorScheme.onSurface
+    val routedEdgeColor = StatusAmber
     val paint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
@@ -1080,12 +1353,7 @@ private fun LanTopologyGraph(
                                 size.height.toFloat(),
                             )
                             val maxDistance = 0.09f / viewport.zoom.coerceAtLeast(1f)
-                            val node = findLanTopologyNode(
-                                currentLayout,
-                                world.x,
-                                world.y,
-                                maxDistance,
-                            )
+                            val node = findLanTopologyNode(currentLayout, world.x, world.y, maxDistance)
                             if (node != null && node.hostIp.isNotBlank()) {
                                 currentOnSelectHost(node.hostIp)
                             }
@@ -1094,10 +1362,14 @@ private fun LanTopologyGraph(
                     .pointerInput(result.id) {
                         detectTransformGestures { centroid, pan, zoom, _ ->
                             if (size.width <= 0 || size.height <= 0) return@detectTransformGestures
-                            val width = size.width.toFloat()
-                            val height = size.height.toFloat()
                             viewport = viewport
-                                .zoomedAround(zoom, centroid.x, centroid.y, width, height)
+                                .zoomedAround(
+                                    zoomChange = zoom,
+                                    focusX = centroid.x,
+                                    focusY = centroid.y,
+                                    width = size.width.toFloat(),
+                                    height = size.height.toFloat(),
+                                )
                                 .panBy(pan.x, pan.y)
                         }
                     },
@@ -1113,11 +1385,17 @@ private fun LanTopologyGraph(
                 layout.edges.forEach { edge ->
                     val start = screenById[edge.fromId] ?: return@forEach
                     val end = screenById[edge.toId] ?: return@forEach
+                    val isRouted = edge.kind == LanTopologyEdgeKind.ROUTED
                     drawLine(
-                        color = outline.copy(alpha = 0.65f),
+                        color = if (isRouted) routedEdgeColor.copy(alpha = 0.65f) else outline.copy(alpha = 0.65f),
                         start = start,
                         end = end,
                         strokeWidth = 1.dp.toPx(),
+                        pathEffect = if (isRouted) {
+                            PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+                        } else {
+                            null
+                        },
                     )
                 }
 
@@ -1127,7 +1405,7 @@ private fun LanTopologyGraph(
                     val center = screenById[node.id] ?: return@forEach
                     val color = lanRoleColor(node.role)
                     val baseRadius = when {
-                        node.isPhone || node.isGateway -> 6.dp.toPx()
+                        node.isPhone || node.isGateway || node.isCluster -> 6.dp.toPx()
                         highDensity -> 3.dp.toPx()
                         else -> 4.dp.toPx()
                     }
@@ -1137,24 +1415,18 @@ private fun LanTopologyGraph(
                         radius = radius * 2.2f,
                         center = center,
                     )
-                    drawCircle(
-                        color = color,
-                        radius = radius,
-                        center = center,
-                    )
+                    drawCircle(color = color, radius = radius, center = center)
                     val selected = node.hostIp.isNotBlank() && node.hostIp == selectedHostIp
                     if (selected) {
                         drawCircle(
                             color = selectionRingColor,
                             radius = radius * 2.55f,
                             center = center,
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(
-                                width = 2.dp.toPx(),
-                            ),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()),
                         )
                     }
 
-                    val showLabel = selected || node.isGateway || node.isPhone || showAllLabels
+                    val showLabel = selected || node.isGateway || node.isPhone || node.isCluster || showAllLabels
                     if (showLabel) {
                         val horizontalInset = 42.dp.toPx().coerceAtMost(width / 2f)
                         val rightInset = (width - horizontalInset).coerceAtLeast(horizontalInset)
@@ -1163,11 +1435,7 @@ private fun LanTopologyGraph(
                         val labelY = (center.y + radius + 11.dp.toPx()).coerceAtMost(maxLabelY)
                         paint.textSize = 10.sp.toPx()
                         paint.typeface = Typeface.DEFAULT_BOLD
-                        paint.color = if (selected) {
-                            selectionRingColor.toArgb()
-                        } else {
-                            onSurface.toArgb()
-                        }
+                        paint.color = if (selected) selectionRingColor.toArgb() else onSurface.toArgb()
                         drawContext.canvas.nativeCanvas.drawText(node.label, labelX, labelY, paint)
                         paint.textSize = 8.5.sp.toPx()
                         paint.typeface = Typeface.DEFAULT
@@ -1277,7 +1545,9 @@ private fun LanSelectedHostDetails(
     selectedNode: LanTopologyNode?,
     selectedIp: String,
 ) {
-    val role = selectedHost?.role ?: selectedNode?.role ?: com.swp81x.nrsuite.core.lanscan.LanHostRole.UNKNOWN
+    val role = selectedHost?.role
+        ?: selectedNode?.role
+        ?: com.swp81x.nrsuite.core.lanscan.LanHostRole.UNKNOWN
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant.copy(alpha = 0.72f)),
@@ -1311,11 +1581,7 @@ private fun LanSelectedHostDetails(
                     else -> "No open ports"
                 },
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                color = if (selectedHost?.openPorts?.isNotEmpty() == true) {
-                    StatusGreen
-                } else {
-                    NrOnSurfaceVariant
-                },
+                color = if (selectedHost?.openPorts?.isNotEmpty() == true) StatusGreen else NrOnSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1372,9 +1638,7 @@ private fun LanRecentScansCard(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onClear) {
-                    Text("Clear history")
-                }
+                TextButton(onClick = onClear) { Text("Clear history") }
                 Icon(
                     imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                     contentDescription = if (expanded) "Collapse recent scans" else "Expand recent scans",
@@ -1420,6 +1684,327 @@ private fun LanRecentScansCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LanRouteDiscoveryContent(
+    routeState: LanRouteUiState,
+    scanState: LanScanUiState,
+    onStart: () -> Unit,
+    onCancel: () -> Unit,
+    onToggleCandidate: (String, Boolean) -> Unit,
+    onScanSelected: () -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item(key = "route-header") {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Router,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "Route Discovery",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "Traceroute to Google to discover private subnets",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NrOnSurfaceVariant,
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Anchor: ${routeState.anchorLabel}" +
+                            if (routeState.anchorIp.isNotBlank()) " (${routeState.anchorIp})" else "",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = NrOnSurfaceVariant,
+                    )
+                    Text(
+                        text = "Max ${routeState.maxHops} hops · private /24 candidates only · " +
+                            "max $LAN_ROUTE_MAX_SCAN_HOSTS scan hosts",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = NrOnSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (routeState.running) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Text(
+                                text = routeState.statusMessage.ifBlank { "Tracing route…" },
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedButton(onClick = onCancel) { Text("Cancel") }
+                        } else {
+                            Button(
+                                onClick = onStart,
+                                enabled = !scanState.running,
+                            ) {
+                                Text(if (routeState.status == LanRouteTraceStatus.IDLE) {
+                                    "Start route discovery"
+                                } else {
+                                    "Run again"
+                                })
+                            }
+                            Text(
+                                text = routeState.statusMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (routeState.error.isNotBlank()) StatusRed else NrOnSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    if (routeState.error.isNotBlank()) {
+                        Text(
+                            text = routeState.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusRed,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (routeState.hops.isNotEmpty()) {
+            item(key = "route-hops") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "Route hops (${routeState.hops.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        routeState.hops.forEach { hop ->
+                            LanRouteHopRow(hop)
+                            if (hop != routeState.hops.last()) {
+                                HorizontalDivider(color = NrOutline.copy(alpha = 0.4f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (routeState.candidates.isNotEmpty()) {
+            item(key = "route-candidates") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Text(
+                            text = "Private subnet candidates",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Select bounded /24 subnets to scan. Public hops are excluded.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NrOnSurfaceVariant,
+                        )
+                        routeState.candidates.forEach { candidate ->
+                            val checked = candidate.id in routeState.selectedCandidateIds
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(NrSurfaceVariant.copy(alpha = 0.48f))
+                                    .clickable { onToggleCandidate(candidate.id, !checked) }
+                                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { onToggleCandidate(candidate.id, it) },
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = candidate.cidr,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                        ),
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = "hop ${candidate.hopIp} · ${candidate.routeClass.label} · " +
+                                            "${candidate.hostEstimate} hosts max",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = NrOnSurfaceVariant,
+                                    )
+                                }
+                                LanValuePill(
+                                    text = candidate.routeClass.label,
+                                    color = if (candidate.routeClass == LanRouteClass.ON_LINK) {
+                                        StatusGreen
+                                    } else {
+                                        StatusAmber
+                                    },
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Using current scan profile: ${scanState.profile.label} · " +
+                                "selected ${routeState.selectedCandidateIds.size} subnet(s) · " +
+                                "~${routeState.selectedHostEstimate} hosts max",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = NrOnSurfaceVariant,
+                        )
+                        if (routeState.selectedHostEstimate > LAN_ROUTE_MAX_SCAN_HOSTS) {
+                            Text(
+                                text = "Selection exceeds the $LAN_ROUTE_MAX_SCAN_HOSTS host route-scan cap. Select fewer subnets.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StatusAmber,
+                            )
+                        }
+                        Button(
+                            onClick = onScanSelected,
+                            enabled = routeState.selectedCandidateIds.isNotEmpty() &&
+                                !scanState.running &&
+                                routeState.selectedHostEstimate <= LAN_ROUTE_MAX_SCAN_HOSTS,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Scan selected subnets")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!routeState.running &&
+            routeState.status != LanRouteTraceStatus.IDLE &&
+            routeState.status != LanRouteTraceStatus.RESOLVING &&
+            routeState.candidates.isEmpty()
+        ) {
+            item(key = "route-empty") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = NrSurfaceVariant.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = NrOnSurfaceVariant,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Text(
+                            text = when (routeState.status) {
+                                LanRouteTraceStatus.NO_RESPONSE ->
+                                    "No hop responses. The router or firewall may block ICMP time-exceeded replies."
+                                LanRouteTraceStatus.UNSUPPORTED ->
+                                    "Route discovery is not supported on this device/network. Target Scan is still available."
+                                LanRouteTraceStatus.CANCELLED ->
+                                    "Route discovery was cancelled."
+                                else ->
+                                    "No additional private subnets were discovered. Only the local gateway or public hops responded."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NrOnSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun LanRouteHopRow(hop: LanRouteHop) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "#${hop.hopNumber}",
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+            color = NrOnSurfaceVariant,
+            modifier = Modifier.width(24.dp),
+        )
+        Column(Modifier.weight(1f)) {
+            if (!hop.hasResponse) {
+                Text(
+                    text = "* * *",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = NrOnSurfaceVariant,
+                )
+                Text(
+                    text = "No response",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NrOnSurfaceVariant,
+                )
+            } else {
+                Text(
+                    text = hop.ip,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    fontWeight = FontWeight.SemiBold,
+                )
+                val rttText = hop.rttSamplesMs.joinToString(" · ") { "${it}ms" }
+                val candidate = hop.candidateSubnetCidr
+                Text(
+                    text = buildString {
+                        if (rttText.isNotBlank()) append(rttText)
+                        if (candidate != null) {
+                            if (isNotEmpty()) append(" · ")
+                            append(candidate)
+                        }
+                    }.ifBlank { "RTT unavailable" },
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = NrOnSurfaceVariant,
+                )
+            }
+        }
+        if (hop.hasResponse) {
+            val isPrivate = hop.routeClass != LanRouteClass.PUBLIC
+            LanValuePill(
+                text = if (isPrivate) "Private" else "Public",
+                color = if (isPrivate) StatusAmber else NrOnSurfaceVariant,
+            )
         }
     }
 }

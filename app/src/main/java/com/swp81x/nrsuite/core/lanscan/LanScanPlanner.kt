@@ -106,6 +106,7 @@ data class LanTargetParseResult(
     val hosts: List<Int> = emptyList(),
     val rangeCount: Int = 0,
     val normalizedInput: String = "",
+    val groups: List<LanTargetGroup> = emptyList(),
     val error: String = "",
 ) {
     val isSuccess: Boolean get() = error.isBlank() && hosts.isNotEmpty()
@@ -144,9 +145,11 @@ fun parseLanTargets(input: String): LanTargetParseResult {
     }
 
     val ranges = mutableListOf<LongRange>()
+    val tokenSpecs = mutableListOf<ParsedTokenRanges>()
     for (token in tokens) {
         val parsed = parseLanTargetToken(token)
         if (parsed.error.isNotBlank()) return LanTargetParseResult(error = parsed.error)
+        tokenSpecs += parsed
         ranges += parsed.ranges
     }
 
@@ -177,13 +180,159 @@ fun parseLanTargets(input: String): LanTargetParseResult {
         // by never reporting more ranges than input entries.
         rangeCount = minOf(merged.size, tokens.size),
         normalizedInput = tokens.joinToString(", "),
+        groups = buildLanTargetGroups(tokens, tokenSpecs, hosts),
     )
 }
 
 private data class ParsedTokenRanges(
     val ranges: List<LongRange> = emptyList(),
+    val explicitSubnet: LanIpv4Subnet? = null,
     val error: String = "",
 )
+
+private fun buildLanTargetGroups(
+    tokens: List<String>,
+    specs: List<ParsedTokenRanges>,
+    hosts: List<Int>,
+): List<LanTargetGroup> {
+    val mergedSpecs = specs.map { mergeIpv4Ranges(it.ranges) }
+    val assigned = List(tokens.size) { mutableListOf<Int>() }
+    for (host in hosts) {
+        val value = ipv4Unsigned(host)
+        for (index in tokens.indices) {
+            if (rangesContain(mergedSpecs[index], value)) {
+                assigned[index] += host
+                break
+            }
+        }
+    }
+    return tokens.indices.mapNotNull { index ->
+        val groupHosts = assigned[index]
+        if (groupHosts.isEmpty()) return@mapNotNull null
+        val explicit = specs[index].explicitSubnet
+        val uniformSlash24 = if (explicit == null) inferUniformSlash24(groupHosts) else ""
+        val subnetCidr = explicit?.cidr ?: uniformSlash24
+        val label = when {
+            explicit != null -> explicit.cidr
+            uniformSlash24.isNotBlank() && groupHosts.size > 1 -> uniformSlash24
+            else -> tokens[index]
+        }
+        LanTargetGroup(
+            id = "group-$index",
+            label = label,
+            hosts = groupHosts,
+            subnetCidr = subnetCidr,
+        )
+    }
+}
+
+private fun rangesContain(ranges: List<LongRange>, value: Long): Boolean {
+    var low = 0
+    var high = ranges.lastIndex
+    while (low <= high) {
+        val middle = (low + high) ushr 1
+        val range = ranges[middle]
+        when {
+            value < range.first -> high = middle - 1
+            value > range.last -> low = middle + 1
+            else -> return true
+        }
+    }
+    return false
+}
+
+private fun inferUniformSlash24(hosts: List<Int>): String {
+    if (hosts.size <= 1) return ""
+    val firstNetwork = ipv4Unsigned(hosts.first()) and 0xFFFF_FF00L
+    return if (hosts.all { (ipv4Unsigned(it) and 0xFFFF_FF00L) == firstNetwork }) {
+        "${formatIpv4(firstNetwork.toInt())}/24"
+    } else {
+        ""
+    }
+}
+
+fun isPrivateIpv4(ip: Int): Boolean {
+    val value = ipv4Unsigned(ip)
+    return value in 0x0A00_0000L..0x0AFF_FFFFL || // 10.0.0.0/8
+        value in 0xAC10_0000L..0xAC1F_FFFFL || // 172.16.0.0/12
+        value in 0xC0A8_0000L..0xC0A8_FFFFL // 192.168.0.0/16
+}
+
+fun candidatePrivateSlash24(ip: Int): String? {
+    if (!isPrivateIpv4(ip)) return null
+    val network = (ipv4Unsigned(ip) and 0xFFFF_FF00L).toInt()
+    return "${formatIpv4(network)}/24"
+}
+
+/** Classifies target groups using the phone's connected subnet and route availability. */
+fun classifyLanTargetGroups(
+    groups: List<LanTargetGroup>,
+    localSubnetCidr: String,
+    networkAvailable: Boolean,
+): List<LanTargetGroup> {
+    val localSubnet = LanIpv4Subnet.parse(localSubnetCidr)
+    return groups.map { group ->
+        val allOnLink = localSubnet != null &&
+            group.hosts.isNotEmpty() &&
+            group.hosts.all(localSubnet::contains)
+        val hasPrivate = group.hosts.any(::isPrivateIpv4)
+        val hasPublic = group.hosts.any { !isPrivateIpv4(it) }
+        val routeClass = when {
+            allOnLink -> LanRouteClass.ON_LINK
+            !networkAvailable -> LanRouteClass.UNROUTED
+            hasPrivate && !hasPublic -> LanRouteClass.ROUTED_PRIVATE
+            hasPublic -> LanRouteClass.PUBLIC
+            else -> LanRouteClass.UNKNOWN
+        }
+        group.copy(routeClass = routeClass)
+    }
+}
+
+/** Converts responding private route hops to deduplicated /24 scan candidates. */
+fun buildPrivateSubnetCandidates(
+    hops: List<LanRouteHop>,
+    localSubnetCidr: String = "",
+    maxCandidates: Int = LAN_ROUTE_MAX_CANDIDATE_SUBNETS,
+): List<LanDiscoveredSubnet> {
+    val localSubnet = LanIpv4Subnet.parse(localSubnetCidr)
+    val seen = linkedSetOf<String>()
+    val result = mutableListOf<LanDiscoveredSubnet>()
+    for (hop in hops.sortedBy { it.hopNumber }) {
+        if (!hop.hasResponse) continue
+        val cidr = hop.candidateSubnetCidr ?: continue
+        if (!seen.add(cidr)) continue
+        val hopIpInt = parseIpv4(hop.ip) ?: 0
+        val routeClass = if (hop.routeClass == LanRouteClass.ON_LINK ||
+            localSubnet?.contains(hopIpInt) == true
+        ) {
+            LanRouteClass.ON_LINK
+        } else {
+            LanRouteClass.ROUTED_PRIVATE
+        }
+        result += LanDiscoveredSubnet(
+            id = "subnet-${result.size}",
+            cidr = cidr,
+            hopIp = hop.ip,
+            hostEstimate = 254,
+            routeClass = routeClass,
+        )
+        if (result.size >= maxCandidates) break
+    }
+    return result
+}
+
+fun classifyRouteHop(
+    hop: LanRouteHop,
+    localSubnetCidr: String = "",
+): LanRouteHop {
+    if (!hop.hasResponse) return hop
+    val routeClass = when {
+        !isPrivateIpv4(hop.ipInt) -> LanRouteClass.PUBLIC
+        LanIpv4Subnet.parse(localSubnetCidr)?.contains(hop.ipInt) == true -> LanRouteClass.ON_LINK
+        else -> LanRouteClass.ROUTED_PRIVATE
+    }
+    return hop.copy(routeClass = routeClass)
+}
 
 private fun parseLanTargetToken(token: String): ParsedTokenRanges {
     if (token.isBlank()) return ParsedTokenRanges(error = "Invalid empty target.")
@@ -218,7 +367,7 @@ private fun parseCidrToken(token: String): ParsedTokenRanges {
     if (range.first > range.last) {
         return ParsedTokenRanges(error = "CIDR '$token' contains no scannable IPv4 hosts.")
     }
-    return ParsedTokenRanges(ranges = listOf(range))
+    return ParsedTokenRanges(ranges = listOf(range), explicitSubnet = subnet)
 }
 
 private fun parseRangeToken(token: String): ParsedTokenRanges {
@@ -340,7 +489,8 @@ fun resolveLanPorts(profile: LanScanProfile, customInput: String): List<Int>? = 
  * `22,80,443,8000-8010`. Sorted and de-duplicated; capped to keep scans bounded.
  */
 fun parseLanPortList(input: String): List<Int>? {
-    val tokens = input
+    val normalized = input.replace(Regex("\\s*-\\s*"), "-")
+    val tokens = normalized
         .split(',', ' ', '\n', '\t')
         .map { it.trim() }
         .filter { it.isNotEmpty() }
@@ -374,6 +524,10 @@ fun buildLanScanPlan(
     maxConcurrent: Int = DEFAULT_MAX_CONCURRENT,
     rateLimitPerSecond: Int = DEFAULT_RATE_LIMIT_PER_SECOND,
     discoveryFirst: Boolean = false,
+    localSubnetCidr: String = "",
+    networkAvailable: Boolean = false,
+    onlyHostsWithOpenPorts: Boolean = false,
+    requiredPortsInput: String = "",
 ): LanScanPlanResult {
     val parsed = parseLanTargets(subnetCidr)
     if (!parsed.isSuccess) {
@@ -389,6 +543,20 @@ fun buildLanScanPlan(
                 "Could not resolve the selected port profile."
             },
         )
+    val requiredPorts = if (requiredPortsInput.isBlank()) {
+        emptyList()
+    } else {
+        parseLanPortList(requiredPortsInput)
+            ?: return LanScanPlanResult(
+                error = "Enter valid required ports or ranges (1-65535, max $LAN_SCAN_MAX_PORTS ports).",
+            )
+    }
+    val missingRequired = requiredPorts.filterNot(ports::contains)
+    if (missingRequired.isNotEmpty()) {
+        return LanScanPlanResult(
+            error = "Required port(s) ${missingRequired.joinToString(", ")} are not in the selected port profile.",
+        )
+    }
 
     val rate = rateLimitPerSecond.coerceIn(10, 1_000)
     val probesToValidate = if (discoveryFirst) {
@@ -415,6 +583,13 @@ fun buildLanScanPlan(
             rateLimitPerSecond = rate,
             discoveryFirst = discoveryFirst,
             discoveryPorts = LAN_DISCOVERY_PORTS,
+            targetGroups = classifyLanTargetGroups(
+                groups = parsed.groups,
+                localSubnetCidr = localSubnetCidr,
+                networkAvailable = networkAvailable,
+            ),
+            onlyHostsWithOpenPorts = onlyHostsWithOpenPorts,
+            requiredPorts = requiredPorts,
         ),
     )
 }
@@ -456,36 +631,80 @@ fun guessLanHostRole(
     if (isGateway) return LanHostRole.GATEWAY
     val ports = openPorts.toSet()
     val lowerHost = hostname.lowercase()
-    return when {
-        ports.any { it in setOf(554, 8554, 8899, 34567) } -> LanHostRole.CAMERA
-        ports.any { it in setOf(9100, 631, 515) } -> LanHostRole.PRINTER
-        ports.any { it in setOf(445, 139, 548, 2049) } -> LanHostRole.NAS
-        lowerHost.contains("router") || lowerHost.contains("gateway") -> LanHostRole.ROUTER
-        ports.any { it in setOf(21, 22, 23) } -> LanHostRole.SERVER
-        ports.any { it in setOf(80, 443, 8080, 8443, 3389) } -> LanHostRole.SERVER
-        ports.any { it in setOf(1883, 5353) } -> LanHostRole.IOT
-        ports.contains(62078) -> LanHostRole.PHONE
-        else -> LanHostRole.UNKNOWN
+    if (lowerHost.contains("router") || lowerHost.contains("gateway")) {
+        return LanHostRole.ROUTER
     }
+
+    fun score(vararg weights: Pair<Int, Int>): Int = weights.sumOf { (port, weight) ->
+        if (port in ports) weight else 0
+    }
+
+    val scores = linkedMapOf(
+        LanHostRole.CAMERA to score(
+            554 to 5, 8554 to 5, 8899 to 4, 34567 to 5,
+        ),
+        LanHostRole.PRINTER to score(
+            9100 to 5, 631 to 5, 515 to 5, 5357 to 4,
+        ),
+        LanHostRole.NAS to score(
+            445 to 4, 139 to 3, 548 to 5, 2049 to 5, 5000 to 3, 5001 to 3,
+        ),
+        LanHostRole.SERVER to score(
+            22 to 5, 23 to 3, 3389 to 5, 21 to 2,
+            1433 to 5, 3306 to 5, 5432 to 5, 6379 to 5, 27017 to 5,
+            80 to 1, 443 to 1, 8080 to 1, 8443 to 1,
+        ),
+        LanHostRole.IOT to score(
+            1883 to 5, 8883 to 5, 5353 to 2,
+        ),
+        LanHostRole.PHONE to score(
+            62078 to 6,
+        ),
+    )
+    val best = scores.maxByOrNull { it.value }
+    return if (best != null && best.value >= 3) best.key else LanHostRole.UNKNOWN
 }
 
 fun buildLanHostResults(
     aggregates: Map<Int, LanHostAggregate>,
     gatewayIp: String,
-): List<LanHostResult> = aggregates.values
-    .sortedWith(compareBy(UnsignedIpv4Comparator) { it.ipInt })
-    .map { aggregate ->
-        val ip = formatIpv4(aggregate.ipInt)
-        val gateway = gatewayIp.isNotBlank() && ip == gatewayIp
-        val ports = aggregate.openPorts.sorted()
-        LanHostResult(
-            ip = ip,
-            role = guessLanHostRole(ports, isGateway = gateway),
-            isGateway = gateway,
-            openPorts = ports,
-            latencyMs = aggregate.latencyMs,
-        )
+    targetGroups: List<LanTargetGroup> = emptyList(),
+): List<LanHostResult> {
+    val groupById = HashMap<Int, LanTargetGroup>()
+    targetGroups.forEach { group ->
+        group.hosts.forEach { host -> groupById.putIfAbsent(host, group) }
     }
+    return aggregates.values
+        .sortedWith(compareBy(UnsignedIpv4Comparator) { it.ipInt })
+        .map { aggregate ->
+            val ip = formatIpv4(aggregate.ipInt)
+            val gateway = gatewayIp.isNotBlank() && ip == gatewayIp
+            val ports = aggregate.openPorts.sorted()
+            val group = groupById[aggregate.ipInt]
+            LanHostResult(
+                ip = ip,
+                role = guessLanHostRole(ports, isGateway = gateway),
+                isGateway = gateway,
+                openPorts = ports,
+                latencyMs = aggregate.latencyMs,
+                subnetGroupId = group?.id.orEmpty(),
+                subnetLabel = group?.label.orEmpty(),
+            )
+        }
+}
+
+/** Applies the final-result open-port host inclusion rules. */
+fun filterLanHostsByOpenPortRule(
+    hosts: List<LanHostResult>,
+    onlyHostsWithOpenPorts: Boolean,
+    requiredPorts: List<Int>,
+): List<LanHostResult> = when {
+    requiredPorts.isNotEmpty() -> hosts.filter { host ->
+        requiredPorts.any { port -> port in host.openPorts }
+    }
+    onlyHostsWithOpenPorts -> hosts.filter { it.openPorts.isNotEmpty() }
+    else -> hosts
+}
 
 data class LanHostAggregate(
     val ipInt: Int,
@@ -503,20 +722,29 @@ data class LanHostAggregate(
 
 data class LanTopologyNode(
     val id: String,
-    /** IPv4 address represented by this node, or blank for the phone node. */
+    /** IPv4 address represented by this node, or blank for the phone/cluster nodes. */
     val hostIp: String = "",
     val label: String,
     val subtitle: String,
     val role: LanHostRole,
     val isPhone: Boolean = false,
     val isGateway: Boolean = false,
+    val isCluster: Boolean = false,
+    val groupId: String = "",
     val x: Float,
     val y: Float,
 )
 
+enum class LanTopologyEdgeKind {
+    INFRASTRUCTURE,
+    LOCAL,
+    ROUTED,
+}
+
 data class LanTopologyEdge(
     val fromId: String,
     val toId: String,
+    val kind: LanTopologyEdgeKind = LanTopologyEdgeKind.INFRASTRUCTURE,
 )
 
 data class LanTopologyLayout(
@@ -525,18 +753,121 @@ data class LanTopologyLayout(
     val hiddenHostCount: Int = 0,
 )
 
+/** Deterministic ring layout used for all hosts in a single subnet cluster. */
+private fun ringSizesFor(hostCount: Int): IntArray {
+    val ringCount = when {
+        hostCount <= 12 -> 1
+        hostCount <= 40 -> 2
+        hostCount <= 90 -> 3
+        else -> kotlin.math.ceil(kotlin.math.sqrt(hostCount / 10.0)).toInt().coerceAtLeast(3)
+    }
+    val ringSizes = IntArray(ringCount)
+    var assigned = 0
+    for (ring in 0 until ringCount) {
+        val remainingRings = ringCount - ring
+        val remainingHosts = hostCount - assigned
+        val size = if (remainingRings == 1) {
+            remainingHosts
+        } else {
+            val weight = ring + 1
+            val remainingWeight = (ring + 1..ringCount).sum()
+            ((remainingHosts.toDouble() * weight / remainingWeight).toInt())
+                .coerceAtLeast(1)
+                .coerceAtMost(remainingHosts - (remainingRings - 1))
+        }
+        ringSizes[ring] = size
+        assigned += size
+    }
+    return ringSizes
+}
+
+private fun placeGroupHosts(
+    nodes: MutableList<LanTopologyNode>,
+    edges: MutableList<LanTopologyEdge>,
+    hosts: List<LanHostResult>,
+    group: LanTargetGroup,
+    centerX: Float,
+    centerY: Float,
+    maxRadiusX: Float,
+    maxRadiusY: Float,
+    parentId: String,
+    edgeKind: LanTopologyEdgeKind,
+    clampTop: Float = 0.06f,
+    clampBottom: Float = 0.86f,
+) {
+    if (hosts.isEmpty()) return
+    val ringSizes = ringSizesFor(hosts.size)
+    val ringCount = ringSizes.size
+    var hostIndex = 0
+    for (ring in 0 until ringCount) {
+        val ringHostCount = ringSizes[ring]
+        if (ringHostCount <= 0) continue
+        val progress = if (ringCount == 1) 1f else (ring + 1).toFloat() / ringCount.toFloat()
+        val radiusX = maxRadiusX * (0.28f + 0.72f * progress)
+        val radiusY = maxRadiusY * (0.28f + 0.72f * progress)
+        for (position in 0 until ringHostCount) {
+            val host = hosts[hostIndex++]
+            val angle = -PI / 2.0 + (2.0 * PI * (position + 0.5) / ringHostCount)
+            val x = (centerX + cos(angle) * radiusX).toFloat().coerceIn(0.03f, 0.97f)
+            val y = (centerY + sin(angle) * radiusY).toFloat().coerceIn(clampTop, clampBottom)
+            val id = "host-${host.ip}"
+            nodes += LanTopologyNode(
+                id = id,
+                hostIp = host.ip,
+                label = host.ip,
+                subtitle = host.role.shortLabel,
+                role = host.role,
+                groupId = group.id,
+                x = x,
+                y = y,
+            )
+            edges += LanTopologyEdge(parentId, id, edgeKind)
+        }
+    }
+}
+
 /**
- * Deterministic radial/ring layout with the gateway at the center, the phone
- * below it, and every discovered host distributed across concentric rings.
- * Edges represent logical subnet/gateway reachability, not physical L2 links.
+ * Deterministic logical topology. A single target group is rendered as rings
+ * around the gateway. Multiple target/subnet groups are rendered as separate
+ * subnet clusters with explicit local vs routed edges.
  */
 fun buildLanTopologyLayout(result: LanScanResult): LanTopologyLayout {
     val nodes = mutableListOf<LanTopologyNode>()
     val edges = mutableListOf<LanTopologyEdge>()
     val phoneId = "phone"
     val gatewayId = "gateway"
-    val centerX = 0.5f
-    val centerY = 0.46f
+
+    val gatewayHost = result.hosts.firstOrNull {
+        it.isGateway || (result.gatewayIp.isNotBlank() && it.ip == result.gatewayIp)
+    }
+    val effectiveGatewayIp = result.gatewayIp.ifBlank { gatewayHost?.ip.orEmpty() }
+    val hasGateway = effectiveGatewayIp.isNotBlank() || gatewayHost != null
+
+    val fallbackGroup = LanTargetGroup(
+        id = "group-0",
+        label = result.subnetCidr.ifBlank { "LAN" },
+        hosts = result.hosts.mapNotNull { parseIpv4(it.ip) },
+        routeClass = LanRouteClass.ON_LINK,
+    )
+    val declaredGroups = result.targetGroups.ifEmpty { listOf(fallbackGroup) }
+    val groupById = declaredGroups.associateBy { it.id }
+    val otherHosts = result.hosts
+        .filterNot { host ->
+            effectiveGatewayIp.isNotBlank() && host.ip == effectiveGatewayIp
+        }
+        .sortedWith(compareBy(UnsignedIpv4Comparator) { parseIpv4(it.ip) ?: 0 })
+
+    val groupedHosts = LinkedHashMap<String, Pair<LanTargetGroup, MutableList<LanHostResult>>>()
+    for (host in otherHosts) {
+        val ipInt = parseIpv4(host.ip) ?: 0
+        val group = groupById[host.subnetGroupId]
+            ?: declaredGroups.firstOrNull { it.hosts.any { candidate -> candidate == ipInt } }
+            ?: fallbackGroup
+        val entry = groupedHosts.getOrPut(group.id) { group to mutableListOf() }
+        entry.second += host
+    }
+    val activeGroups = groupedHosts.values.toList()
+    val multiGroup = activeGroups.size > 1
 
     nodes += LanTopologyNode(
         id = phoneId,
@@ -546,14 +877,11 @@ fun buildLanTopologyLayout(result: LanScanResult): LanTopologyLayout {
         role = LanHostRole.PHONE,
         isPhone = true,
         x = 0.5f,
-        y = 0.92f,
+        y = 0.93f,
     )
 
-    val gatewayHost = result.hosts.firstOrNull {
-        it.isGateway || (result.gatewayIp.isNotBlank() && it.ip == result.gatewayIp)
-    }
-    val effectiveGatewayIp = result.gatewayIp.ifBlank { gatewayHost?.ip.orEmpty() }
-    val hasGateway = effectiveGatewayIp.isNotBlank() || gatewayHost != null
+    val gatewayX = 0.5f
+    val gatewayY = if (multiGroup) 0.78f else 0.46f
     if (hasGateway) {
         nodes += LanTopologyNode(
             id = gatewayId,
@@ -562,71 +890,79 @@ fun buildLanTopologyLayout(result: LanScanResult): LanTopologyLayout {
             subtitle = LanHostRole.GATEWAY.shortLabel,
             role = LanHostRole.GATEWAY,
             isGateway = true,
-            x = centerX,
-            y = centerY,
+            x = gatewayX,
+            y = gatewayY,
         )
         edges += LanTopologyEdge(phoneId, gatewayId)
     }
 
-    val otherHosts = result.hosts
-        .filterNot { host ->
-            effectiveGatewayIp.isNotBlank() && host.ip == effectiveGatewayIp
+    if (activeGroups.size == 1) {
+        val (group, hosts) = activeGroups.first()
+        val parentId = if (hasGateway) gatewayId else phoneId
+        val edgeKind = if (group.routeClass == LanRouteClass.ON_LINK) {
+            LanTopologyEdgeKind.LOCAL
+        } else {
+            LanTopologyEdgeKind.ROUTED
         }
-        .sortedWith(compareBy(UnsignedIpv4Comparator) { parseIpv4(it.ip) ?: 0 })
-
-    if (otherHosts.isNotEmpty()) {
-        val ringCount = when {
-            otherHosts.size <= 12 -> 1
-            otherHosts.size <= 40 -> 2
-            otherHosts.size <= 90 -> 3
-            else -> kotlin.math.ceil(kotlin.math.sqrt(otherHosts.size / 10.0)).toInt().coerceAtLeast(3)
-        }
-        val ringSizes = IntArray(ringCount)
-        var assigned = 0
-        for (ring in 0 until ringCount) {
-            val remainingRings = ringCount - ring
-            val remainingHosts = otherHosts.size - assigned
-            val size = if (remainingRings == 1) {
-                remainingHosts
+        placeGroupHosts(
+            nodes = nodes,
+            edges = edges,
+            hosts = hosts,
+            group = group,
+            centerX = if (hasGateway) gatewayX else 0.5f,
+            centerY = if (hasGateway) gatewayY else 0.48f,
+            maxRadiusX = 0.34f,
+            maxRadiusY = 0.27f,
+            parentId = parentId,
+            edgeKind = edgeKind,
+            clampBottom = 0.86f,
+        )
+    } else if (activeGroups.isNotEmpty()) {
+        val columnCount = kotlin.math.ceil(kotlin.math.sqrt(activeGroups.size.toDouble())).toInt()
+            .coerceAtLeast(1)
+        val rowCount = kotlin.math.ceil(activeGroups.size.toDouble() / columnCount.toDouble()).toInt()
+        activeGroups.forEachIndexed { index, (group, hosts) ->
+            val column = index % columnCount
+            val row = index / columnCount
+            val centerX = if (columnCount == 1) {
+                0.5f
             } else {
-                val weight = ring + 1
-                val remainingWeight = (ring + 1..ringCount).sum()
-                ((remainingHosts.toDouble() * weight / remainingWeight).toInt())
-                    .coerceAtLeast(1)
-                    .coerceAtMost(remainingHosts - (remainingRings - 1))
+                (0.16f + 0.68f * column / (columnCount - 1).toFloat()).coerceIn(0.16f, 0.84f)
             }
-            ringSizes[ring] = size
-            assigned += size
-        }
-
-        var hostIndex = 0
-        for (ring in 0 until ringCount) {
-            val ringHostCount = ringSizes[ring]
-            if (ringHostCount <= 0) continue
-            val progress = if (ringCount == 1) 1f else (ring + 1).toFloat() / ringCount.toFloat()
-            val radiusX = 0.09f + 0.34f * progress
-            val radiusY = 0.07f + 0.27f * progress
-            for (position in 0 until ringHostCount) {
-                val host = otherHosts[hostIndex++]
-                val angle = -PI / 2.0 + (2.0 * PI * (position + 0.5) / ringHostCount)
-                val x = (centerX + cos(angle) * radiusX).toFloat().coerceIn(0.06f, 0.94f)
-                val y = (centerY + sin(angle) * radiusY).toFloat().coerceIn(0.06f, 0.86f)
-                val id = "host-${host.ip}"
-                nodes += LanTopologyNode(
-                    id = id,
-                    hostIp = host.ip,
-                    label = host.ip,
-                    subtitle = host.role.shortLabel,
-                    role = host.role,
-                    x = x,
-                    y = y,
-                )
-                if (hasGateway) {
-                    edges += LanTopologyEdge(gatewayId, id)
-                } else {
-                    edges += LanTopologyEdge(phoneId, id)
-                }
+            val centerY = if (rowCount == 1) {
+                0.34f
+            } else {
+                (0.16f + 0.34f * row / (rowCount - 1).toFloat()).coerceIn(0.14f, 0.54f)
             }
+            val clusterId = "subnet-${group.id}"
+            val isLocal = group.routeClass == LanRouteClass.ON_LINK
+            nodes += LanTopologyNode(
+                id = clusterId,
+                label = group.label,
+                subtitle = group.routeClass.label,
+                role = if (isLocal) LanHostRole.GATEWAY else LanHostRole.ROUTER,
+                isCluster = true,
+                groupId = group.id,
+                x = centerX,
+                y = centerY,
+            )
+            val parentId = if (hasGateway) gatewayId else phoneId
+            val edgeKind = if (isLocal) LanTopologyEdgeKind.LOCAL else LanTopologyEdgeKind.ROUTED
+            edges += LanTopologyEdge(parentId, clusterId, edgeKind)
+            placeGroupHosts(
+                nodes = nodes,
+                edges = edges,
+                hosts = hosts,
+                group = group,
+                centerX = centerX,
+                centerY = centerY,
+                maxRadiusX = 0.085f,
+                maxRadiusY = 0.085f,
+                parentId = clusterId,
+                edgeKind = edgeKind,
+                clampTop = 0.04f,
+                clampBottom = 0.72f,
+            )
         }
     }
     return LanTopologyLayout(nodes = nodes, edges = edges, hiddenHostCount = 0)
@@ -655,6 +991,7 @@ fun exportLanScanJson(result: LanScanResult): String {
                     put("hostname", host.hostname)
                     put("latency_ms", host.latencyMs ?: org.json.JSONObject.NULL)
                     put("open_ports", org.json.JSONArray(host.openPorts))
+                    put("subnet_group", host.subnetLabel)
                 },
             )
         }
