@@ -140,6 +140,7 @@ enum class LanExportFormat(val mimeType: String, val extension: String) {
 
 data class LanScanUiState(
     val running: Boolean = false,
+    val stopping: Boolean = false,
     /** Raw multi-target input; kept under the historical field name for history/API compatibility. */
     val subnetCidr: String = "",
     val detectedSubnetCidr: String = "",
@@ -150,6 +151,7 @@ data class LanScanUiState(
     val timeoutMs: Int = DEFAULT_TIMEOUT_MS,
     val discoveryFirst: Boolean = false,
     val onlyHostsWithOpenPorts: Boolean = false,
+    val requireOpenPortsEnabled: Boolean = false,
     val requiredPortsInput: String = "",
     val scanMode: LanScanMode = LanScanMode.MANUAL_TARGETS,
     val routeHops: List<LanRouteHop> = emptyList(),

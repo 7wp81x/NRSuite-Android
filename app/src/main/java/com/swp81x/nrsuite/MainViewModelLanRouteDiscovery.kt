@@ -63,12 +63,14 @@ internal fun MainViewModel.startLanRouteDiscoveryScanImpl() {
         localSubnetCidr = state.detectedSubnetCidr,
         networkAvailable = state.phoneIp.isNotBlank(),
         onlyHostsWithOpenPorts = state.onlyHostsWithOpenPorts,
+        requireOpenPortsEnabled = state.requireOpenPortsEnabled,
         requiredPortsInput = state.requiredPortsInput,
     )
     if (validation.plan == null) {
         _lanScanState.update {
             it.copy(
                 running = false,
+                stopping = false,
                 error = validation.error,
                 statusMessage = "",
                 routeStatus = LanRouteTraceStatus.IDLE,
@@ -81,6 +83,7 @@ internal fun MainViewModel.startLanRouteDiscoveryScanImpl() {
     _lanScanState.update {
         it.copy(
             running = true,
+            stopping = false,
             scanMode = LanScanMode.ROUTE_DISCOVERY,
             totalHosts = 0,
             totalProbes = 0,
@@ -112,6 +115,7 @@ private suspend fun MainViewModel.executeRouteDiscoveryScanImpl(startedAtMs: Lon
             _lanScanState.update {
                 it.copy(
                     running = false,
+                    stopping = false,
                     routeStatus = LanRouteTraceStatus.NETWORK_ERROR,
                     statusMessage = "No active network connection.",
                     error = "Connect to Wi-Fi or Ethernet before running route discovery.",
@@ -161,6 +165,7 @@ private suspend fun MainViewModel.executeRouteDiscoveryScanImpl(startedAtMs: Lon
             _lanScanState.update {
                 it.copy(
                     running = false,
+                    stopping = false,
                     routeStatus = LanRouteTraceStatus.UNSUPPORTED,
                     statusMessage = "Route discovery is unavailable on this device.",
                     error = "The native UDP/TTL traceroute could not be started.",
@@ -192,6 +197,7 @@ private suspend fun MainViewModel.executeRouteDiscoveryScanImpl(startedAtMs: Lon
             _lanScanState.update {
                 it.copy(
                     running = false,
+                    stopping = false,
                     routeStatus = LanRouteTraceStatus.CANCELLED,
                     statusMessage = "Route discovery cancelled.",
                     finishedAtMs = System.currentTimeMillis(),
@@ -304,6 +310,7 @@ private suspend fun MainViewModel.executeRouteDiscoveryScanImpl(startedAtMs: Lon
             localSubnetCidr = localSubnet,
             networkAvailable = _lanScanState.value.phoneIp.isNotBlank(),
             onlyHostsWithOpenPorts = _lanScanState.value.onlyHostsWithOpenPorts,
+            requireOpenPortsEnabled = _lanScanState.value.requireOpenPortsEnabled,
             requiredPortsInput = _lanScanState.value.requiredPortsInput,
         )
         var plan = planResult.plan
@@ -340,6 +347,7 @@ private suspend fun MainViewModel.executeRouteDiscoveryScanImpl(startedAtMs: Lon
         _lanScanState.update {
             it.copy(
                 running = true,
+                stopping = false,
                 totalHosts = plan.hosts.size,
                 totalProbes = initialProbes,
                 completedProbes = 0,
@@ -358,6 +366,7 @@ private suspend fun MainViewModel.executeRouteDiscoveryScanImpl(startedAtMs: Lon
         _lanScanState.update {
             it.copy(
                 running = false,
+                stopping = false,
                 routeStatus = LanRouteTraceStatus.CANCELLED,
                 routeHops = collected.values.sortedBy { hop -> hop.hopNumber },
                 statusMessage = "Route discovery cancelled.",
@@ -369,6 +378,7 @@ private suspend fun MainViewModel.executeRouteDiscoveryScanImpl(startedAtMs: Lon
         _lanScanState.update {
             it.copy(
                 running = false,
+                stopping = false,
                 routeStatus = LanRouteTraceStatus.NETWORK_ERROR,
                 routeHops = collected.values.sortedBy { hop -> hop.hopNumber },
                 statusMessage = "Route discovery failed.",
@@ -401,6 +411,7 @@ private fun MainViewModel.finalizeRouteFailure(
     _lanScanState.update {
         it.copy(
             running = false,
+            stopping = false,
             routeStatus = traceStatus,
             routeHops = hops,
             statusMessage = statusMessage,

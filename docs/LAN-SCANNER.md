@@ -10,8 +10,9 @@ recording.
 
 ### Manual Target mode
 
-- Selected with the **Manual Target** / **Route Discovery** mode buttons above
-  Scan Setup (no separate tab view).
+- Selected with the **Manual Target** / **Route Discovery** buttons inside the
+  expanded Scan Setup card. Switching modes preserves the previous result and
+  topology until a new scan is started.
 - Detect the phone's current Wi-Fi/Ethernet IPv4 subnet and default gateway
   from `ConnectivityManager` link properties.
 - Accept one or more IPv4 targets in a single field:
@@ -31,8 +32,10 @@ recording.
   - bounded concurrency (default 64 workers)
   - optional **Discovery-first** pass: probe a small discovery port set first,
     then run the selected profile only on hosts that responded
-  - optional **Only hosts with open ports** and **Require open port(s)** final
-    result filters
+  - optional switches for **Only hosts with open ports** and **Require specific
+    open port(s)** final result filters
+  - required ports are merged into the effective probe and discovery port sets
+    when missing from the selected profile
   - cancellation and partial-result preservation
 - Aggregate probe results into hosts with:
   - IP address, open TCP ports, service labels, role, RTT, subnet group
@@ -43,12 +46,13 @@ recording.
   - phone → gateway → every discovered host
   - local ON_LINK hosts fold into the actual gateway node
   - route discovery renders the private hop chain as a vertical route spine;
-    routed subnet clusters branch beside their exact source hop
+    hosts connect directly to their source hop and each subnet is shown as a
+    non-interactive caption around its host ring instead of an extra graph node
   - repeated hop IPs (for example the same `192.168.0.1` on two NAT hops) stay
     distinct and are labelled with hop numbers (`#1`, `#3`, etc.)
   - subnet-to-hop parent lookup uses the source hop number, never IP-only
     matching
-  - filter changes hide hosts while preserving hop/subnet ancestry
+  - filter changes hide hosts while preserving hop/subnet group captions
   - pinch zoom, pan, node tap, selection ring, and selected-host details
   - floating top-right fullscreen icon plus `−` / `+` / `Fit` overlay controls
   - low-zoom label hiding, collision-culled labels, and adaptive host rings
@@ -70,7 +74,9 @@ recording.
 - Integrated into the same Scan Setup screen via the **Route Discovery** mode
   button. The Targets input is hidden because the route supplies the targets.
 - Default anchor: `google.com`, resolved on a background dispatcher, with
-  `8.8.8.8` as a Google fallback if DNS resolution fails.
+  `8.8.8.8` as a Google fallback if DNS resolution fails. The anchor and
+  technical hop limits are intentionally kept out of the primary UI and shown
+  only in the Start confirmation dialog.
 - Pressing Start runs one combined operation:
   1. resolve anchor
   2. native UDP/TTL route discovery
@@ -159,11 +165,13 @@ added in one place when Android enforces it.
   first phase orchestration, progress, host filtering, history, and export.
 - `MainViewModelLanRouteDiscovery.kt` — Google anchor resolution, route trace
   polling, /24 candidate selection, and route-driven scan start.
-- `ui/LanScannerScreen.kt` — naturally scrollable page following the attack
-  module pattern, Manual Target / Route Discovery mode selector inside Scan
-  Setup, compact setup, bounded accordion host list (`heightIn(max = 320dp)`),
-  Recent scans below the list, role filters, share bottom sheet, and fullscreen
-  topology dialog.
+- `ui/LanScannerScreen.kt` — `RoundedTabRow` with **Scanner** / **History (N)**
+  tabs, naturally scrollable Scanner page following the attack-module pattern,
+  Manual Target / Route Discovery selector inside expanded Scan Setup, switch
+  controls for discovery-first and host inclusion, compact setup, bounded
+  accordion host list (`heightIn(max = 320dp)`) with indented child rows,
+  History tab with Clear history, role filters, share bottom sheet, and
+  fullscreen topology dialog.
 - `ui/LanTopologyView.kt` — interactive topology canvas, overlay controls,
   floating fullscreen icon, collision-culled labels, selected-host details,
   and topology filter row.

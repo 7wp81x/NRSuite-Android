@@ -486,12 +486,13 @@ class LanScanPlannerTest {
             targetGroups = listOf(g1, g2),
         )
         val layout = buildLanTopologyLayout(result)
-        // The local ON_LINK group is folded into the gateway; only the routed
-        // subnet gets its own cluster node.
-        assertEquals(1, layout.nodes.count { it.isCluster })
-        assertEquals("subnet-g2", layout.nodes.first { it.isCluster }.id)
-        assertEquals(4, layout.nodes.count { !it.isPhone && !it.isGateway && !it.isCluster })
-        assertTrue(layout.edges.any { it.kind == LanTopologyEdgeKind.ROUTED })
+        // Subnets are captions now, not intermediate graph nodes. Hosts connect
+        // directly to the gateway/hop, and the local ON_LINK group folds into
+        // the gateway.
+        assertEquals(0, layout.nodes.count { it.isCluster })
+        assertEquals(4, layout.nodes.count { !it.isPhone && !it.isGateway })
+        assertTrue(layout.groupLabels.any { it.groupId == "g2" && it.label == "192.168.50.0/24" })
+        assertTrue(layout.edges.any { it.fromId == "gateway" && it.toId == "host-192.168.50.10" && it.kind == LanTopologyEdgeKind.ROUTED })
         assertTrue(layout.edges.any { it.fromId == "gateway" && it.toId == "host-192.168.0.10" && it.kind == LanTopologyEdgeKind.LOCAL })
         assertEquals(0, layout.hiddenHostCount)
     }
@@ -556,30 +557,43 @@ class LanScanPlannerTest {
         assertTrue(layout.nodes.any { it.id == "hop-1" })
         assertTrue(layout.nodes.any { it.id == "hop-2" })
         assertTrue(layout.nodes.any { it.id == "hop-3" })
-        assertTrue(layout.nodes.any { it.id == "subnet-g8" })
-        assertTrue(layout.nodes.any { it.id == "subnet-g50" })
+        assertTrue(layout.nodes.none { it.isCluster })
+        assertTrue(layout.groupLabels.any { it.groupId == "g50" && it.label == "192.168.50.0/24" })
+        assertTrue(layout.groupLabels.any { it.groupId == "g8" && it.label == "192.168.8.0/24" })
         assertTrue(layout.edges.any { it.fromId == "hop-2" && it.toId == "hop-3" })
-        assertTrue(layout.edges.any { it.fromId == "hop-3" && it.toId == "subnet-g50" })
-        assertTrue(layout.edges.any { it.fromId == "subnet-g50" && it.toId == "host-192.168.50.10" })
-        assertFalse(layout.edges.any { it.fromId == "gateway" && it.toId == "subnet-g50" })
+        assertTrue(layout.edges.any { it.fromId == "hop-3" && it.toId == "host-192.168.50.10" })
+        assertFalse(layout.edges.any { it.fromId == "gateway" && it.toId == "host-192.168.50.10" })
     }
 
     @Test
-    fun `required ports validate against port profile and port ranges accept spaced hyphens`() {
+    fun `required ports merge into scan ports and port ranges accept spaced hyphens`() {
         assertEquals(listOf(8000, 8001), parseLanPortList("8000 - 8001"))
-        val invalid = buildLanScanPlan(
+        val missingInProfile = buildLanScanPlan(
             subnetCidr = "192.168.1.0/30",
             profile = LanScanProfile.QUICK,
             customPortsInput = "",
+            requireOpenPortsEnabled = true,
             requiredPortsInput = "12345",
+        ).plan!!
+        assertTrue(12345 in missingInProfile.ports)
+        assertEquals(listOf(12345), missingInProfile.requiredPorts)
+        assertTrue(12345 in missingInProfile.discoveryPorts)
+
+        val emptyRequired = buildLanScanPlan(
+            subnetCidr = "192.168.1.0/30",
+            profile = LanScanProfile.QUICK,
+            customPortsInput = "",
+            requireOpenPortsEnabled = true,
+            requiredPortsInput = "",
         )
-        assertNull(invalid.plan)
-        assertTrue(invalid.error.contains("not in the selected port profile"))
+        assertNull(emptyRequired.plan)
+        assertTrue(emptyRequired.error.contains("at least one required port", ignoreCase = true))
 
         val valid = buildLanScanPlan(
             subnetCidr = "192.168.1.0/30",
             profile = LanScanProfile.QUICK,
             customPortsInput = "",
+            requireOpenPortsEnabled = true,
             requiredPortsInput = "80",
             onlyHostsWithOpenPorts = true,
         ).plan!!
@@ -660,10 +674,11 @@ class LanScanPlannerTest {
         assertEquals("192.168.0.1", hop3.label)
         assertTrue(hop1.subtitle.contains("repeated"))
         assertTrue(hop3.subtitle.contains("repeated"))
-        // The group explicitly tied to hop 3 must not attach to hop 1 merely
-        // because both hops share the same IP address.
-        assertTrue(layout.edges.any { it.fromId == "hop-3" && it.toId == "subnet-gdup" })
-        assertFalse(layout.edges.any { it.fromId == "hop-1" && it.toId == "subnet-gdup" })
+        // The group explicitly tied to hop 3 must connect directly to hop 3,
+        // not hop 1, merely because both hops share the same IP address.
+        assertTrue(layout.edges.any { it.fromId == "hop-3" && it.toId == "host-192.168.99.10" })
+        assertFalse(layout.edges.any { it.fromId == "hop-1" && it.toId == "host-192.168.99.10" })
+        assertTrue(layout.groupLabels.any { it.groupId == "gdup" && it.label == "192.168.99.0/24" })
     }
 
 }

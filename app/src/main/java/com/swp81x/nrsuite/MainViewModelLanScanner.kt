@@ -64,6 +64,7 @@ internal fun MainViewModel.clearLanScanResultImpl() {
     if (_lanScanState.value.running) return
     _lanScanState.update {
         it.copy(
+            stopping = false,
             totalHosts = 0,
             totalProbes = 0,
             completedProbes = 0,
@@ -89,6 +90,7 @@ internal fun MainViewModel.updateLanScanConfigImpl(
     timeoutMs: Int? = null,
     discoveryFirst: Boolean? = null,
     onlyHostsWithOpenPorts: Boolean? = null,
+    requireOpenPortsEnabled: Boolean? = null,
     requiredPortsInput: String? = null,
     scanMode: LanScanMode? = null,
 ) {
@@ -96,8 +98,9 @@ internal fun MainViewModel.updateLanScanConfigImpl(
         if (state.running) {
             state
         } else {
-            val modeChanged = scanMode != null && scanMode != state.scanMode
-            val updated = state.copy(
+            // Mode changes intentionally keep the previous scan/topology
+            // visible until the user starts a new scan.
+            state.copy(
                 subnetCidr = subnetCidr ?: state.subnetCidr,
                 profile = profile ?: state.profile,
                 customPortsInput = customPortsInput ?: state.customPortsInput,
@@ -105,29 +108,11 @@ internal fun MainViewModel.updateLanScanConfigImpl(
                     .coerceIn(LAN_SCAN_MIN_TIMEOUT_MS, LAN_SCAN_MAX_TIMEOUT_MS),
                 discoveryFirst = discoveryFirst ?: state.discoveryFirst,
                 onlyHostsWithOpenPorts = onlyHostsWithOpenPorts ?: state.onlyHostsWithOpenPorts,
+                requireOpenPortsEnabled = requireOpenPortsEnabled ?: state.requireOpenPortsEnabled,
                 requiredPortsInput = requiredPortsInput ?: state.requiredPortsInput,
                 scanMode = scanMode ?: state.scanMode,
                 error = "",
             )
-            if (modeChanged) {
-                updated.copy(
-                    totalHosts = 0,
-                    totalProbes = 0,
-                    completedProbes = 0,
-                    hiddenHostCount = 0,
-                    hosts = emptyList(),
-                    targetGroups = emptyList(),
-                    routeHops = emptyList(),
-                    routeStatus = com.swp81x.nrsuite.core.lanscan.LanRouteTraceStatus.IDLE,
-                    startedAtMs = 0L,
-                    finishedAtMs = 0L,
-                    cancelled = false,
-                    activeResult = null,
-                    statusMessage = "",
-                )
-            } else {
-                updated
-            }
         }
     }
 }
@@ -219,6 +204,7 @@ internal fun MainViewModel.startLanScanImpl() {
         localSubnetCidr = state.detectedSubnetCidr,
         networkAvailable = state.phoneIp.isNotBlank(),
         onlyHostsWithOpenPorts = state.onlyHostsWithOpenPorts,
+        requireOpenPortsEnabled = state.requireOpenPortsEnabled,
         requiredPortsInput = state.requiredPortsInput,
     )
     val basePlan = planResult.plan
@@ -258,6 +244,7 @@ internal fun MainViewModel.startLanScanImpl() {
     _lanScanState.update {
         it.copy(
             running = true,
+            stopping = false,
             totalHosts = plan.hosts.size,
             totalProbes = initialProbeCount,
             completedProbes = 0,
@@ -284,10 +271,17 @@ internal fun MainViewModel.startLanScanImpl() {
 }
 
 internal fun MainViewModel.cancelLanScanImpl() {
-    if (!_lanScanState.value.running) return
+    val state = _lanScanState.value
+    if (!state.running || state.stopping) return
     lanScanNativeSession?.cancel()
     lanRouteNativeSession?.cancel()
-    _lanScanState.update { it.copy(statusMessage = "Stopping scan…") }
+    val stoppingRoute = state.scanMode == LanScanMode.ROUTE_DISCOVERY && state.totalProbes == 0
+    _lanScanState.update {
+        it.copy(
+            stopping = true,
+            statusMessage = if (stoppingRoute) "Stopping route discovery…" else "Stopping scan…",
+        )
+    }
     lanScanJob?.cancel()
 }
 
@@ -434,6 +428,7 @@ internal suspend fun MainViewModel.executeLanScanImpl(
     _lanScanState.update {
         it.copy(
             running = false,
+            stopping = false,
             completedProbes = safeCompleted,
             totalProbes = safeTotal,
             hiddenHostCount = hiddenHostCount,

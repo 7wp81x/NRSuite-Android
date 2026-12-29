@@ -222,6 +222,12 @@ internal fun LanTopologyGraph(
             textAlign = Paint.Align.CENTER
         }
     }
+    val groupLabelPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+        }
+    }
 
     LaunchedEffect(focusToken, selectedHostIp, canvasSize.width, canvasSize.height) {
         if (focusToken <= 0 || selectedHostIp == null ||
@@ -310,6 +316,20 @@ internal fun LanTopologyGraph(
                         } else {
                             null
                         },
+                    )
+                }
+
+                // Non-interactive subnet captions sit above their host rings;
+                // hosts still connect directly to the parent hop.
+                layout.groupLabels.forEach { caption ->
+                    val point = viewport.worldToScreen(caption.x, caption.y, width, height)
+                    groupLabelPaint.textSize = 9.sp.toPx()
+                    groupLabelPaint.color = labelColor.copy(alpha = 0.92f).toArgb()
+                    drawContext.canvas.nativeCanvas.drawText(
+                        caption.label,
+                        point.x.coerceIn(34.dp.toPx(), width - 34.dp.toPx()),
+                        point.y.coerceIn(12.dp.toPx(), height - 4.dp.toPx()),
+                        groupLabelPaint,
                     )
                 }
 

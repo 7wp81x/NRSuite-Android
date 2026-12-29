@@ -528,6 +528,7 @@ fun buildLanScanPlan(
     localSubnetCidr: String = "",
     networkAvailable: Boolean = false,
     onlyHostsWithOpenPorts: Boolean = false,
+    requireOpenPortsEnabled: Boolean = false,
     requiredPortsInput: String = "",
 ): LanScanPlanResult {
     val parsed = parseLanTargets(subnetCidr)
@@ -545,6 +546,11 @@ fun buildLanScanPlan(
             },
         )
     val requiredPorts = if (requiredPortsInput.isBlank()) {
+        if (requireOpenPortsEnabled) {
+            return LanScanPlanResult(
+                error = "Enter at least one required port (for example 80,22,21).",
+            )
+        }
         emptyList()
     } else {
         parseLanPortList(requiredPortsInput)
@@ -552,18 +558,19 @@ fun buildLanScanPlan(
                 error = "Enter valid required ports or ranges (1-65535, max $LAN_SCAN_MAX_PORTS ports).",
             )
     }
-    val missingRequired = requiredPorts.filterNot(ports::contains)
-    if (missingRequired.isNotEmpty()) {
+    val effectivePorts = (ports + requiredPorts).distinct().sorted()
+    if (effectivePorts.size > LAN_SCAN_MAX_PORTS) {
         return LanScanPlanResult(
-            error = "Required port(s) ${missingRequired.joinToString(", ")} are not in the selected port profile.",
+            error = "Selected profile plus required ports exceed the $LAN_SCAN_MAX_PORTS port safety cap.",
         )
     }
+    val effectiveDiscoveryPorts = (LAN_DISCOVERY_PORTS + requiredPorts).distinct().sorted()
 
     val rate = rateLimitPerSecond.coerceIn(10, 1_000)
     val probesToValidate = if (discoveryFirst) {
-        parsed.hosts.size.toLong() * LAN_DISCOVERY_PORTS.size.toLong()
+        parsed.hosts.size.toLong() * effectiveDiscoveryPorts.size.toLong()
     } else {
-        parsed.hosts.size.toLong() * ports.size.toLong()
+        parsed.hosts.size.toLong() * effectivePorts.size.toLong()
     }
     if (probesToValidate > LAN_SCAN_MAX_PROBES.toLong()) {
         val label = if (discoveryFirst) "Discovery pass" else "Selected target/port combination"
@@ -578,12 +585,12 @@ fun buildLanScanPlan(
             targetExpression = parsed.normalizedInput,
             targetSummary = parsed.summary,
             hosts = parsed.hosts,
-            ports = ports,
+            ports = effectivePorts,
             timeoutMs = timeoutMs.coerceIn(LAN_SCAN_MIN_TIMEOUT_MS, LAN_SCAN_MAX_TIMEOUT_MS),
             maxConcurrent = maxConcurrent.coerceIn(1, 128),
             rateLimitPerSecond = rate,
             discoveryFirst = discoveryFirst,
-            discoveryPorts = LAN_DISCOVERY_PORTS,
+            discoveryPorts = effectiveDiscoveryPorts,
             targetGroups = classifyLanTargetGroups(
                 groups = parsed.groups,
                 localSubnetCidr = localSubnetCidr,
@@ -750,10 +757,19 @@ data class LanTopologyEdge(
     val kind: LanTopologyEdgeKind = LanTopologyEdgeKind.INFRASTRUCTURE,
 )
 
+/** Non-interactive subnet group caption drawn around a host cluster. */
+data class LanTopologyGroupLabel(
+    val groupId: String,
+    val label: String,
+    val x: Float,
+    val y: Float,
+)
+
 data class LanTopologyLayout(
     val nodes: List<LanTopologyNode>,
     val edges: List<LanTopologyEdge>,
     val hiddenHostCount: Int = 0,
+    val groupLabels: List<LanTopologyGroupLabel> = emptyList(),
 )
 
 /** Deterministic ring allocation that scales with host count. */
@@ -839,6 +855,7 @@ private fun placeGroupHosts(
 fun buildLanTopologyLayout(result: LanScanResult): LanTopologyLayout {
     val nodes = mutableListOf<LanTopologyNode>()
     val edges = mutableListOf<LanTopologyEdge>()
+    val groupLabels = mutableListOf<LanTopologyGroupLabel>()
     val phoneId = "phone"
 
     val gatewayHost = result.hosts.firstOrNull {
@@ -931,7 +948,12 @@ fun buildLanTopologyLayout(result: LanScanResult): LanTopologyLayout {
             edgeKind = LanTopologyEdgeKind.LOCAL,
             clampBottom = 0.90f,
         )
-        return LanTopologyLayout(nodes = nodes, edges = edges, hiddenHostCount = 0)
+        return LanTopologyLayout(
+            nodes = nodes,
+            edges = edges,
+            hiddenHostCount = 0,
+            groupLabels = groupLabels,
+        )
     }
 
     val hopNodeByIp = HashMap<String, String>()
@@ -1075,59 +1097,50 @@ fun buildLanTopologyLayout(result: LanScanResult): LanTopologyLayout {
 
     if (routedGroups.isNotEmpty()) {
         if (privateHops.isNotEmpty()) {
-            // Route-aware branch layout: each subnet cluster sits in a right-hand
-            // lane, ordered by its source hop, with a short edge to that exact hop.
-            val clusterLaneX = 0.74f
+            // Route-aware branch layout: hosts connect directly to their source
+            // hop. The subnet is shown as a non-interactive group caption rather
+            // than an extra graph node/edge.
+            val groupLaneX = 0.78f
             val orderedGroups = routedGroups.sortedWith(
                 compareBy<LanTargetGroup> { it.hopIndex ?: Int.MAX_VALUE }
                     .thenBy { it.label },
             )
             val count = orderedGroups.size
             orderedGroups.forEachIndexed { index, group ->
-                val clusterY = if (count == 1) {
-                    0.54f
+                val centerY = if (count == 1) {
+                    0.50f
                 } else {
-                    (0.78f - 0.62f * index / (count - 1).toFloat()).coerceIn(0.14f, 0.78f)
+                    (0.74f - 0.58f * index / (count - 1).toFloat()).coerceIn(0.16f, 0.74f)
                 }
-                val clusterId = "subnet-${group.id}"
-                val viaLabel = when {
-                    group.hopIndex != null && group.viaHopIp.isNotBlank() ->
-                        "via #${group.hopIndex} ${group.viaHopIp}"
-                    group.viaHopIp.isNotBlank() -> "via ${group.viaHopIp}"
-                    else -> group.routeClass.label
-                }
-                nodes += LanTopologyNode(
-                    id = clusterId,
-                    label = group.label,
-                    subtitle = viaLabel,
-                    role = LanHostRole.ROUTER,
-                    isCluster = true,
-                    groupId = group.id,
-                    x = clusterLaneX,
-                    y = clusterY,
-                )
                 val parentId = group.hopIndex?.let { hopNodeByNumber[it] }
                     ?: hopNodeByIp[group.viaHopIp]
                     ?: gatewayNodeId
-                edges += LanTopologyEdge(parentId, clusterId, LanTopologyEdgeKind.ROUTED)
+                val radiusY = if (count >= 3) 0.065f else 0.08f
+                groupLabels += LanTopologyGroupLabel(
+                    groupId = group.id,
+                    label = group.label,
+                    x = groupLaneX,
+                    y = (centerY - radiusY - 0.025f).coerceAtLeast(0.03f),
+                )
                 placeGroupHosts(
                     nodes = nodes,
                     edges = edges,
                     hosts = hostsByGroup[group.id].orEmpty(),
                     group = group,
-                    centerX = clusterLaneX,
-                    centerY = clusterY,
-                    maxRadiusX = 0.16f,
-                    maxRadiusY = if (count >= 3) 0.065f else 0.09f,
-                    parentId = clusterId,
+                    centerX = groupLaneX,
+                    centerY = centerY,
+                    maxRadiusX = 0.15f,
+                    maxRadiusY = radiusY,
+                    parentId = parentId,
                     edgeKind = LanTopologyEdgeKind.ROUTED,
                     clampTop = 0.03f,
                     clampBottom = 0.91f,
                 )
             }
         } else {
-            // Manual multi-subnet layout: no route hops are known, so clusters
-            // attach to the gateway in a compact grid above it.
+            // Manual multi-subnet layout: no route hops are known. Host groups
+            // are arranged in a compact upper grid and connect directly to the
+            // local gateway; the subnet caption preserves group identity.
             val columnCount = kotlin.math.ceil(kotlin.math.sqrt(routedGroups.size.toDouble())).toInt()
                 .coerceAtLeast(1)
             val rowCount = kotlin.math.ceil(routedGroups.size.toDouble() / columnCount.toDouble()).toInt()
@@ -1144,22 +1157,13 @@ fun buildLanTopologyLayout(result: LanScanResult): LanTopologyLayout {
                 } else {
                     (0.16f + 0.26f * row / (rowCount - 1).toFloat()).coerceIn(0.14f, 0.46f)
                 }
-                val clusterId = "subnet-${group.id}"
-                nodes += LanTopologyNode(
-                    id = clusterId,
-                    label = group.label,
-                    subtitle = if (group.viaHopIp.isNotBlank()) {
-                        "via ${group.viaHopIp}"
-                    } else {
-                        group.routeClass.label
-                    },
-                    role = LanHostRole.ROUTER,
-                    isCluster = true,
+                val radiusY = if (rowCount == 1) 0.14f else 0.075f
+                groupLabels += LanTopologyGroupLabel(
                     groupId = group.id,
+                    label = group.label,
                     x = centerX,
-                    y = centerY,
+                    y = (centerY - radiusY - 0.025f).coerceAtLeast(0.03f),
                 )
-                edges += LanTopologyEdge(gatewayNodeId, clusterId, LanTopologyEdgeKind.ROUTED)
                 placeGroupHosts(
                     nodes = nodes,
                     edges = edges,
@@ -1168,8 +1172,8 @@ fun buildLanTopologyLayout(result: LanScanResult): LanTopologyLayout {
                     centerX = centerX,
                     centerY = centerY,
                     maxRadiusX = if (columnCount == 1) 0.28f else 0.11f,
-                    maxRadiusY = if (rowCount == 1) 0.14f else 0.075f,
-                    parentId = clusterId,
+                    maxRadiusY = radiusY,
+                    parentId = gatewayNodeId,
                     edgeKind = LanTopologyEdgeKind.ROUTED,
                     clampTop = 0.03f,
                     clampBottom = 0.58f,
@@ -1195,7 +1199,12 @@ fun buildLanTopologyLayout(result: LanScanResult): LanTopologyLayout {
         )
     }
 
-    return LanTopologyLayout(nodes = nodes, edges = edges, hiddenHostCount = 0)
+    return LanTopologyLayout(
+        nodes = nodes,
+        edges = edges,
+        hiddenHostCount = 0,
+        groupLabels = groupLabels,
+    )
 }
 
 fun exportLanScanJson(result: LanScanResult): String {
