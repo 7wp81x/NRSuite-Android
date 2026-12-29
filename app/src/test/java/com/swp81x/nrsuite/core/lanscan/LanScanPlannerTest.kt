@@ -609,4 +609,61 @@ class LanScanPlannerTest {
         assertEquals(LanRouteClass.ROUTED_PRIVATE, plan.targetGroups[1].routeClass)
     }
 
+    @Test
+    fun `repeated hop ip stays distinct and parent lookup uses hop number`() {
+        val gLocal = LanTargetGroup(
+            id = "g0",
+            label = "192.168.0.0/24",
+            hosts = listOf(parseIpv4("192.168.0.10")!!),
+            subnetCidr = "192.168.0.0/24",
+            routeClass = LanRouteClass.ON_LINK,
+            viaHopIp = "192.168.0.1",
+            hopIndex = 1,
+        )
+        val gDup = LanTargetGroup(
+            id = "gdup",
+            label = "192.168.99.0/24",
+            hosts = listOf(parseIpv4("192.168.99.10")!!),
+            subnetCidr = "192.168.99.0/24",
+            routeClass = LanRouteClass.ROUTED_PRIVATE,
+            viaHopIp = "192.168.0.1",
+            hopIndex = 3,
+        )
+        val routeHops = listOf(
+            LanRouteHop(1, "192.168.0.1", parseIpv4("192.168.0.1")!!, listOf(1L), LanRouteClass.ON_LINK),
+            LanRouteHop(2, "10.0.0.1", parseIpv4("10.0.0.1")!!, listOf(1L), LanRouteClass.ROUTED_PRIVATE),
+            LanRouteHop(3, "192.168.0.1", parseIpv4("192.168.0.1")!!, listOf(1L), LanRouteClass.ROUTED_PRIVATE),
+        )
+        val result = LanScanResult(
+            id = "duplicate-hop",
+            subnetCidr = "192.168.0.0/24, 192.168.99.0/24",
+            phoneIp = "192.168.0.138",
+            gatewayIp = "192.168.0.1",
+            startedAtMs = 1L,
+            finishedAtMs = 2L,
+            totalHosts = 2,
+            totalProbes = 2,
+            completedProbes = 2,
+            hosts = listOf(
+                LanHostResult("192.168.0.10", subnetGroupId = gLocal.id, subnetLabel = gLocal.label),
+                LanHostResult("192.168.99.10", subnetGroupId = gDup.id, subnetLabel = gDup.label),
+            ),
+            targetGroups = listOf(gLocal, gDup),
+            routeHops = routeHops,
+        )
+        val layout = buildLanTopologyLayout(result)
+        val hop1 = layout.nodes.first { it.id == "hop-1" }
+        val hop3 = layout.nodes.first { it.id == "hop-3" }
+        assertEquals(1, hop1.hopNumber)
+        assertEquals(3, hop3.hopNumber)
+        assertEquals("192.168.0.1", hop1.label)
+        assertEquals("192.168.0.1", hop3.label)
+        assertTrue(hop1.subtitle.contains("repeated"))
+        assertTrue(hop3.subtitle.contains("repeated"))
+        // The group explicitly tied to hop 3 must not attach to hop 1 merely
+        // because both hops share the same IP address.
+        assertTrue(layout.edges.any { it.fromId == "hop-3" && it.toId == "subnet-gdup" })
+        assertFalse(layout.edges.any { it.fromId == "hop-1" && it.toId == "subnet-gdup" })
+    }
+
 }

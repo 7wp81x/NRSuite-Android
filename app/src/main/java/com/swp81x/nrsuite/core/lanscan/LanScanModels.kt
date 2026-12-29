@@ -209,6 +209,7 @@ data class LanDiscoveredSubnet(
     val id: String,
     val cidr: String,
     val hopIp: String,
+    val hopNumber: Int? = null,
     val hostEstimate: Int = 254,
     val routeClass: LanRouteClass = LanRouteClass.ROUTED_PRIVATE,
 )

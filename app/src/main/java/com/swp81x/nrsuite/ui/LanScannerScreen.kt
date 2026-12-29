@@ -401,16 +401,10 @@ internal fun LanScannerScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp),
         ) {
             Spacer(Modifier.height(8.dp))
-            LanModeSelector(
-                selected = state.scanMode,
-                enabled = !state.running,
-                onSelect = onModeChange,
-            )
-            Spacer(Modifier.height(6.dp))
-
             LanScanSetupCard(
                 state = state,
                 plan = activePlan,
@@ -428,6 +422,7 @@ internal fun LanScannerScreen(
                 onOnlyHostsWithOpenPortsChange = onOnlyHostsWithOpenPortsChange,
                 onRequiredPortsChange = onRequiredPortsChange,
                 onDetectNetwork = onDetectNetwork,
+                onModeChange = onModeChange,
             )
 
             if (showStatus) {
@@ -473,74 +468,73 @@ internal fun LanScannerScreen(
             )
             Spacer(Modifier.height(4.dp))
 
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                contentPadding = PaddingValues(
-                    bottom = if (state.history.isEmpty()) 78.dp else 6.dp,
-                ),
-            ) {
-                if (filteredHosts.isEmpty()) {
-                    item(key = "empty") {
-                        LanEmptyHostsCard(
-                            running = state.running,
-                            routePhase = routePhase,
-                            hasAnyHosts = state.hosts.isNotEmpty(),
-                            filter = topologyFilter,
-                            hiddenHostCount = state.hiddenHostCount,
-                        )
-                    }
-                }
-                items(
-                    items = hostListItems,
-                    key = { item ->
+            if (filteredHosts.isEmpty()) {
+                LanEmptyHostsCard(
+                    running = state.running,
+                    routePhase = routePhase,
+                    hasAnyHosts = state.hosts.isNotEmpty(),
+                    filter = topologyFilter,
+                    hiddenHostCount = state.hiddenHostCount,
+                )
+            }
+
+            if (hostListItems.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp),
+                ) {
+                    items(
+                        items = hostListItems,
+                        key = { item ->
+                            when (item) {
+                                is LanHostListItem.GroupHeader -> "group-${item.group.id}"
+                                is LanHostListItem.Host -> "host-${item.host.ip}"
+                            }
+                        },
+                    ) { item ->
                         when (item) {
-                            is LanHostListItem.GroupHeader -> "group-${item.group.id}"
-                            is LanHostListItem.Host -> "host-${item.host.ip}"
+                            is LanHostListItem.GroupHeader -> LanHostGroupHeader(
+                                item = item,
+                                onClick = {
+                                    expandedGroupId = if (expandedGroupId == item.group.id) {
+                                        null
+                                    } else {
+                                        item.group.id
+                                    }
+                                },
+                            )
+                            is LanHostListItem.Host -> LanHostRow(
+                                host = item.host,
+                                selected = item.host.ip == selectedHostIp,
+                                onClick = {
+                                    val next = if (selectedHostIp == item.host.ip) null else item.host.ip
+                                    selectedHostIp = next
+                                    if (next != null) {
+                                        topologyExpanded = true
+                                        topologyFocusToken += 1
+                                    }
+                                },
+                            )
                         }
-                    },
-                ) { item ->
-                    when (item) {
-                        is LanHostListItem.GroupHeader -> LanHostGroupHeader(
-                            item = item,
-                            onClick = {
-                                expandedGroupId = if (expandedGroupId == item.group.id) {
-                                    null
-                                } else {
-                                    item.group.id
-                                }
-                            },
-                        )
-                        is LanHostListItem.Host -> LanHostRow(
-                            host = item.host,
-                            selected = item.host.ip == selectedHostIp,
-                            onClick = {
-                                val next = if (selectedHostIp == item.host.ip) null else item.host.ip
-                                selectedHostIp = next
-                                if (next != null) {
-                                    topologyExpanded = true
-                                    topologyFocusToken += 1
-                                }
-                            },
-                        )
                     }
                 }
-                item(key = "host-list-bottom") { Spacer(Modifier.height(8.dp)) }
             }
 
             if (state.history.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
                 LanRecentScansCard(
                     history = state.history,
                     expanded = historyExpanded,
                     onToggleExpanded = { historyExpanded = !historyExpanded },
                     onClear = onClearHistory,
-                    modifier = Modifier.padding(end = 78.dp),
                 )
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(86.dp))
         }
 
         ModuleActionFab(
@@ -823,11 +817,11 @@ private fun LanScanSetupCard(
     onOnlyHostsWithOpenPortsChange: (Boolean) -> Unit,
     onRequiredPortsChange: (String) -> Unit,
     onDetectNetwork: () -> Unit,
+    onModeChange: (LanScanMode) -> Unit,
 ) {
     val resolvedPorts = remember(state.profile, state.customPortsInput) {
         resolveLanPorts(state.profile, state.customPortsInput)
     }
-    val setupScrollState = rememberScrollState()
     val headerSummary = when {
         plan != null -> buildString {
             append(plan.targetSummary)
@@ -894,11 +888,15 @@ private fun LanScanSetupCard(
                 }
             }
 
+            Spacer(Modifier.height(6.dp))
+            LanModeSelector(
+                selected = state.scanMode,
+                enabled = !state.running,
+                onSelect = onModeChange,
+            )
+
             NrAnimatedVisibility(visible = expanded) {
                 Column(
-                    modifier = Modifier
-                        .heightIn(max = 340.dp)
-                        .verticalScroll(setupScrollState),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Spacer(Modifier.height(2.dp))
@@ -1256,7 +1254,9 @@ private fun LanHostGroupHeader(
                         append(" · ${item.openPortCount} open port${if (item.openPortCount == 1) "" else "s"}")
                     }
                     if (group.viaHopIp.isNotBlank()) {
-                        append(" · via ${group.viaHopIp}")
+                        append(" · via ")
+                        if (group.hopIndex != null) append("#${group.hopIndex} ")
+                        append(group.viaHopIp)
                     }
                 }
                 Text(

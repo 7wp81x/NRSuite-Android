@@ -159,6 +159,13 @@ internal fun LanTopologyCard(
             }
 
             if (expanded) {
+                val responsiveHops = result.routeHops.count { it.hasResponse }
+                val groupCount = result.targetGroups.count { it.hosts.isNotEmpty() }
+                val canvasHeight = when {
+                    responsiveHops >= 4 || groupCount >= 4 -> 330.dp
+                    responsiveHops >= 2 || groupCount >= 2 -> 290.dp
+                    else -> 250.dp
+                }
                 LanTopologyGraph(
                     result = result,
                     selectedHostIp = selectedHostIp,
@@ -166,7 +173,7 @@ internal fun LanTopologyCard(
                     onSelectHost = onSelectHost,
                     canvasModifier = Modifier
                         .fillMaxWidth()
-                        .height(172.dp),
+                        .height(canvasHeight),
                     showFullScreenButton = true,
                     onFullScreen = onFullScreen,
                 )
@@ -184,7 +191,7 @@ internal fun LanTopologyGraph(
     modifier: Modifier = Modifier,
     canvasModifier: Modifier = Modifier
         .fillMaxWidth()
-        .height(172.dp),
+        .height(250.dp),
     showFullScreenButton: Boolean = true,
     onFullScreen: () -> Unit = {},
 ) {
@@ -346,7 +353,7 @@ internal fun LanTopologyGraph(
                     if (showLabel) {
                         val drawSubtitle = selected || coreNode ||
                             viewport.zoom >= labelZoomThreshold + 0.7f
-                        val labelText = node.label
+                        val labelText = node.hopNumber?.let { "#${it} ${node.label}" } ?: node.label
                         paint.textSize = 10.sp.toPx()
                         val labelWidth = paint.measureText(labelText)
                         val subtitleText = if (drawSubtitle) node.subtitle else ""

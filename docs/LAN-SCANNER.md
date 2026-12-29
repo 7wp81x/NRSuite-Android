@@ -42,12 +42,17 @@ recording.
 - Render a deterministic interactive logical topology graph:
   - phone → gateway → every discovered host
   - local ON_LINK hosts fold into the actual gateway node
-  - routed subnet clusters attach to their route-derived hop/gateway when known
-  - route discovery renders the private hop chain explicitly
+  - route discovery renders the private hop chain as a vertical route spine;
+    routed subnet clusters branch beside their exact source hop
+  - repeated hop IPs (for example the same `192.168.0.1` on two NAT hops) stay
+    distinct and are labelled with hop numbers (`#1`, `#3`, etc.)
+  - subnet-to-hop parent lookup uses the source hop number, never IP-only
+    matching
   - filter changes hide hosts while preserving hop/subnet ancestry
   - pinch zoom, pan, node tap, selection ring, and selected-host details
   - floating top-right fullscreen icon plus `−` / `+` / `Fit` overlay controls
   - low-zoom label hiding, collision-culled labels, and adaptive host rings
+  - adaptive topology height (250–330dp) inside the naturally scrollable page
   - All / With ports / role filters (Gateway, Router, Server, Camera, Printer,
     NAS, Phone, IoT, Unknown)
   - selection synchronised with the bounded host list; selecting a host zooms
@@ -154,9 +159,11 @@ added in one place when Android enforces it.
   first phase orchestration, progress, host filtering, history, and export.
 - `MainViewModelLanRouteDiscovery.kt` — Google anchor resolution, route trace
   polling, /24 candidate selection, and route-driven scan start.
-- `ui/LanScannerScreen.kt` — Manual Target / Route Discovery mode selector,
-  compact setup, bounded accordion host list, pinned Recent scans footer,
-  role filters, share bottom sheet, and fullscreen topology dialog.
+- `ui/LanScannerScreen.kt` — naturally scrollable page following the attack
+  module pattern, Manual Target / Route Discovery mode selector inside Scan
+  Setup, compact setup, bounded accordion host list (`heightIn(max = 320dp)`),
+  Recent scans below the list, role filters, share bottom sheet, and fullscreen
+  topology dialog.
 - `ui/LanTopologyView.kt` — interactive topology canvas, overlay controls,
   floating fullscreen icon, collision-culled labels, selected-host details,
   and topology filter row.

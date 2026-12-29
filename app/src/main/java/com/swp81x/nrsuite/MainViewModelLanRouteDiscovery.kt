@@ -434,11 +434,13 @@ private fun attachRouteMetadata(
         val candidate = candidateByCidr[group.subnetCidr]
             ?: candidates.firstOrNull { it.cidr == group.subnetCidr }
         val matchingHop = candidate?.let { selected ->
-            hops.firstOrNull { hop -> hop.ip == selected.hopIp }
+            selected.hopNumber?.let { hopNumber ->
+                hops.firstOrNull { hop -> hop.hopNumber == hopNumber }
+            } ?: hops.firstOrNull { hop -> hop.ip == selected.hopIp }
         }
         group.copy(
             viaHopIp = candidate?.hopIp.orEmpty(),
-            hopIndex = matchingHop?.hopNumber,
+            hopIndex = candidate?.hopNumber ?: matchingHop?.hopNumber,
         )
     }
     return plan.copy(
