@@ -48,6 +48,25 @@ data class LanTopologyViewport(
         )
     }
 
+    /** Centers a world coordinate at the requested zoom. */
+    fun focusedOn(
+        worldX: Float,
+        worldY: Float,
+        targetZoom: Float,
+        width: Float,
+        height: Float,
+        maxZoom: Float = LAN_TOPOLOGY_MAX_ZOOM,
+    ): LanTopologyViewport {
+        if (width <= 0f || height <= 0f) return this
+        val clampedZoom = targetZoom.coerceIn(LAN_TOPOLOGY_MIN_ZOOM, maxZoom)
+        val fit = lanTopologyFitScale(width, height)
+        return LanTopologyViewport(
+            zoom = clampedZoom,
+            panX = -(worldX - 0.5f) * fit * clampedZoom,
+            panY = -(worldY - 0.5f) * fit * clampedZoom,
+        )
+    }
+
     fun worldToScreen(
         worldX: Float,
         worldY: Float,

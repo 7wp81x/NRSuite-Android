@@ -2,9 +2,10 @@ package com.swp81x.nrsuite
 
 import android.net.ConnectivityManager
 import android.util.Log
+import com.swp81x.nrsuite.core.lanscan.LAN_ROUTE_AUTO_MAX_SUBNETS
+import com.swp81x.nrsuite.core.lanscan.LAN_ROUTE_DEFAULT_MAX_HOPS
 import com.swp81x.nrsuite.core.lanscan.LAN_ROUTE_GATEWAY_FALLBACK_IP
 import com.swp81x.nrsuite.core.lanscan.LAN_ROUTE_HOP_TIMEOUT_MS
-import com.swp81x.nrsuite.core.lanscan.LAN_ROUTE_MAX_HOPS
 import com.swp81x.nrsuite.core.lanscan.LAN_ROUTE_MAX_SCAN_HOSTS
 import com.swp81x.nrsuite.core.lanscan.LAN_ROUTE_NATIVE_STATUS_CANCELLED
 import com.swp81x.nrsuite.core.lanscan.LAN_ROUTE_NATIVE_STATUS_DESTINATION
@@ -16,10 +17,15 @@ import com.swp81x.nrsuite.core.lanscan.LAN_ROUTE_NATIVE_STATUS_TIMEOUT
 import com.swp81x.nrsuite.core.lanscan.LAN_ROUTE_NATIVE_STATUS_UNSUPPORTED
 import com.swp81x.nrsuite.core.lanscan.LAN_ROUTE_OVERALL_TIMEOUT_MS
 import com.swp81x.nrsuite.core.lanscan.LAN_ROUTE_PROBES_PER_HOP
+import com.swp81x.nrsuite.core.lanscan.LanDiscoveredSubnet
 import com.swp81x.nrsuite.core.lanscan.LanRouteClass
 import com.swp81x.nrsuite.core.lanscan.LanRouteHop
 import com.swp81x.nrsuite.core.lanscan.LanRouteTraceStatus
+import com.swp81x.nrsuite.core.lanscan.LanScanMode
+import com.swp81x.nrsuite.core.lanscan.LanScanPlan
 import com.swp81x.nrsuite.core.lanscan.NativeLanRouteScanner
+import com.swp81x.nrsuite.core.lanscan.NativeLanRouteSession
+import com.swp81x.nrsuite.core.lanscan.buildLanScanPlan
 import com.swp81x.nrsuite.core.lanscan.buildPrivateSubnetCandidates
 import com.swp81x.nrsuite.core.lanscan.classifyRouteHop
 import com.swp81x.nrsuite.core.lanscan.formatIpv4
@@ -38,288 +44,405 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private const val LAN_ROUTE_LOG_TAG = "NRSuiteLan"
 
-internal fun MainViewModel.startLanRouteDiscoveryImpl() {
-    if (lanRouteJob?.isActive == true || _lanRouteState.value.running) return
-    if (_lanScanState.value.running) return
+/**
+ * Route Discovery mode runs inside the normal scan owner. It resolves the
+ * Google anchor, traces the private hop chain, derives bounded /24 candidates,
+ * and then immediately runs the configured TCP connect scan against them.
+ */
+internal fun MainViewModel.startLanRouteDiscoveryScanImpl() {
+    if (lanScanJob?.isActive == true || _lanScanState.value.running) return
+    val state = _lanScanState.value
+
+    // Fail fast on invalid port/profile settings before sending route probes.
+    val validation = buildLanScanPlan(
+        subnetCidr = "127.0.0.1",
+        profile = state.profile,
+        customPortsInput = state.customPortsInput,
+        timeoutMs = state.timeoutMs,
+        discoveryFirst = state.discoveryFirst,
+        localSubnetCidr = state.detectedSubnetCidr,
+        networkAvailable = state.phoneIp.isNotBlank(),
+        onlyHostsWithOpenPorts = state.onlyHostsWithOpenPorts,
+        requiredPortsInput = state.requiredPortsInput,
+    )
+    if (validation.plan == null) {
+        _lanScanState.update {
+            it.copy(
+                running = false,
+                error = validation.error,
+                statusMessage = "",
+                routeStatus = LanRouteTraceStatus.IDLE,
+            )
+        }
+        return
+    }
+
     val startedAtMs = System.currentTimeMillis()
-    _lanRouteState.update {
+    _lanScanState.update {
         it.copy(
             running = true,
-            status = LanRouteTraceStatus.RESOLVING,
-            anchorLabel = "Google (google.com)",
-            anchorIp = "",
-            maxHops = it.maxHops.coerceIn(1, LAN_ROUTE_MAX_HOPS),
-            currentHop = 0,
-            hops = emptyList(),
-            candidates = emptyList(),
-            selectedCandidateIds = emptySet(),
-            statusMessage = "Resolving Google (google.com)…",
-            error = "",
+            scanMode = LanScanMode.ROUTE_DISCOVERY,
+            totalHosts = 0,
+            totalProbes = 0,
+            completedProbes = 0,
+            hiddenHostCount = 0,
+            hosts = emptyList(),
+            targetGroups = emptyList(),
+            routeHops = emptyList(),
+            routeStatus = LanRouteTraceStatus.RESOLVING,
             startedAtMs = startedAtMs,
             finishedAtMs = 0L,
+            cancelled = false,
+            error = "",
+            activeResult = null,
+            statusMessage = "Resolving Google (google.com)…",
         )
     }
-    lanRouteJob = scope.launch {
-        var finalError = ""
-        try {
-            val connectivity = app.getSystemService(ConnectivityManager::class.java)
-            if (connectivity?.activeNetwork == null) {
-                _lanRouteState.update {
-                    it.copy(
-                        running = false,
-                        status = LanRouteTraceStatus.NETWORK_ERROR,
-                        statusMessage = "No active network connection.",
-                        error = "Connect to Wi-Fi or Ethernet before running route discovery.",
-                        finishedAtMs = System.currentTimeMillis(),
-                    )
-                }
-                return@launch
-            }
+    lanScanJob = scope.launch {
+        executeRouteDiscoveryScanImpl(startedAtMs)
+    }
+}
 
-            val resolved = withTimeoutOrNull(3_000L) {
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        InetAddress.getAllByName("google.com")
-                            .filterIsInstance<Inet4Address>()
-                            .firstOrNull()
-                            ?.address
-                            ?.let { bytes ->
-                                if (bytes.size != 4) return@runCatching null
-                                ((bytes[0].toInt() and 0xFF) shl 24) or
-                                    ((bytes[1].toInt() and 0xFF) shl 16) or
-                                    ((bytes[2].toInt() and 0xFF) shl 8) or
-                                    (bytes[3].toInt() and 0xFF)
-                            }
-                    }.getOrNull()
-                }
-            }
-            val fallbackIp = parseIpv4(LAN_ROUTE_GATEWAY_FALLBACK_IP)!!
-            val targetIp = resolved ?: fallbackIp
-            val anchorLabel = if (resolved != null) {
-                "Google (google.com)"
-            } else {
-                "Google fallback"
-            }
-            val targetIpText = formatIpv4(targetIp)
-            _lanRouteState.update {
-                it.copy(
-                    anchorLabel = anchorLabel,
-                    anchorIp = targetIpText,
-                    status = LanRouteTraceStatus.RUNNING,
-                    statusMessage = "Tracing route to $anchorLabel ($targetIpText)…",
-                )
-            }
-
-            val session = NativeLanRouteScanner.open(
-                targetIp = targetIp,
-                maxHops = _lanRouteState.value.maxHops,
-                probesPerHop = LAN_ROUTE_PROBES_PER_HOP,
-                hopTimeoutMs = LAN_ROUTE_HOP_TIMEOUT_MS,
-                overallTimeoutMs = LAN_ROUTE_OVERALL_TIMEOUT_MS,
-                stopAtPublicHop = true,
-            )
-            if (session == null) {
-                _lanRouteState.update {
-                    it.copy(
-                        running = false,
-                        status = LanRouteTraceStatus.UNSUPPORTED,
-                        statusMessage = "Route discovery is unavailable on this device.",
-                        error = "The native UDP/TTL traceroute could not be started.",
-                        finishedAtMs = System.currentTimeMillis(),
-                    )
-                }
-                return@launch
-            }
-            lanRouteNativeSession = session
-            Log.i(
-                LAN_ROUTE_LOG_TAG,
-                "Route discovery started anchor=$anchorLabel target=$targetIpText " +
-                    "maxHops=${_lanRouteState.value.maxHops}",
-            )
-
-            val collected = linkedMapOf<Int, LanRouteHop>()
-            while (currentCoroutineContext().isActive && !session.isDone()) {
-                delay(100)
-                session.poll().forEach { hop -> collected[hop.hopNumber] = hop }
-                val currentHop = session.progress()
-                _lanRouteState.update { state ->
-                    state.copy(
-                        currentHop = maxOf(state.currentHop, currentHop),
-                        hops = collected.values.sortedBy { it.hopNumber },
-                        statusMessage = if (currentHop > 0) {
-                            "Tracing hop $currentHop of ${state.maxHops}…"
-                        } else {
-                            "Tracing route…"
-                        },
-                    )
-                }
-            }
-            if (!currentCoroutineContext().isActive) {
-                _lanRouteState.update {
-                    it.copy(
-                        running = false,
-                        status = LanRouteTraceStatus.CANCELLED,
-                        statusMessage = "Route discovery cancelled.",
-                        finishedAtMs = System.currentTimeMillis(),
-                    )
-                }
-                return@launch
-            }
-
-            session.poll().forEach { hop -> collected[hop.hopNumber] = hop }
-            val nativeStatus = session.status()
-            val localSubnet = _lanScanState.value.detectedSubnetCidr
-            val classifiedHops = collected.values
-                .map { classifyRouteHop(it, localSubnet) }
-                .sortedBy { it.hopNumber }
-            val candidates = buildPrivateSubnetCandidates(
-                hops = classifiedHops,
-                localSubnetCidr = localSubnet,
-            )
-            val anyResponse = classifiedHops.any { it.hasResponse }
-            val anyGap = classifiedHops.any { !it.hasResponse }
-            val traceStatus = when (nativeStatus) {
-                LAN_ROUTE_NATIVE_STATUS_UNSUPPORTED -> LanRouteTraceStatus.UNSUPPORTED
-                LAN_ROUTE_NATIVE_STATUS_SOCKET_ERROR -> LanRouteTraceStatus.NETWORK_ERROR
-                LAN_ROUTE_NATIVE_STATUS_CANCELLED -> LanRouteTraceStatus.CANCELLED
-                LAN_ROUTE_NATIVE_STATUS_TIMEOUT -> LanRouteTraceStatus.PARTIAL
-                else -> when {
-                    !anyResponse -> LanRouteTraceStatus.NO_RESPONSE
-                    nativeStatus == LAN_ROUTE_NATIVE_STATUS_MAX_HOPS -> LanRouteTraceStatus.MAX_HOPS
-                    nativeStatus == LAN_ROUTE_NATIVE_STATUS_PUBLIC_HOP ->
-                        if (anyGap) LanRouteTraceStatus.PARTIAL else LanRouteTraceStatus.COMPLETE
-                    nativeStatus == LAN_ROUTE_NATIVE_STATUS_DESTINATION ->
-                        if (anyGap) LanRouteTraceStatus.PARTIAL else LanRouteTraceStatus.COMPLETE
-                    nativeStatus == LAN_ROUTE_NATIVE_STATUS_NO_RESPONSE || anyGap -> LanRouteTraceStatus.PARTIAL
-                    else -> LanRouteTraceStatus.COMPLETE
-                }
-            }
-            val additionalPrivateCount = candidates.count { it.routeClass != LanRouteClass.ON_LINK }
-            val statusMessage = when {
-                !anyResponse -> "No hop responses. ICMP may be filtered on this network."
-                additionalPrivateCount > 0 -> "Found $additionalPrivateCount additional private subnet " +
-                    "candidate${if (additionalPrivateCount == 1) "" else "s"} along the route."
-                candidates.isNotEmpty() ->
-                    "Only the local gateway subnet responded; no additional private subnets were discovered."
-                else -> "No additional private subnets discovered."
-            }
-            if (nativeStatus == LAN_ROUTE_NATIVE_STATUS_UNSUPPORTED) {
-                finalError = "This device or network did not expose UDP/TTL route errors."
-            } else if (nativeStatus == LAN_ROUTE_NATIVE_STATUS_SOCKET_ERROR) {
-                finalError = "The route discovery socket could not reach the anchor."
-            }
-            Log.i(
-                LAN_ROUTE_LOG_TAG,
-                "Route discovery finished status=$nativeStatus hops=${classifiedHops.size} " +
-                    "candidates=${candidates.size}",
-            )
-            _lanRouteState.update {
+private suspend fun MainViewModel.executeRouteDiscoveryScanImpl(startedAtMs: Long) {
+    var session: NativeLanRouteSession? = null
+    val collected = linkedMapOf<Int, LanRouteHop>()
+    try {
+        val connectivity = app.getSystemService(ConnectivityManager::class.java)
+        if (connectivity?.activeNetwork == null) {
+            _lanScanState.update {
                 it.copy(
                     running = false,
-                    status = traceStatus,
-                    currentHop = classifiedHops.lastOrNull()?.hopNumber ?: it.currentHop,
-                    hops = classifiedHops,
-                    candidates = candidates,
-                    selectedCandidateIds = candidates.map { candidate -> candidate.id }.toSet(),
-                    statusMessage = statusMessage,
-                    error = finalError,
+                    routeStatus = LanRouteTraceStatus.NETWORK_ERROR,
+                    statusMessage = "No active network connection.",
+                    error = "Connect to Wi-Fi or Ethernet before running route discovery.",
                     finishedAtMs = System.currentTimeMillis(),
                 )
             }
-        } catch (_: CancellationException) {
-            _lanRouteState.update {
+            return
+        }
+
+        val resolved = withTimeoutOrNull(3_000L) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    InetAddress.getAllByName("google.com")
+                        .filterIsInstance<Inet4Address>()
+                        .firstOrNull()
+                        ?.address
+                        ?.let { bytes ->
+                            if (bytes.size != 4) return@runCatching null
+                            ((bytes[0].toInt() and 0xFF) shl 24) or
+                                ((bytes[1].toInt() and 0xFF) shl 16) or
+                                ((bytes[2].toInt() and 0xFF) shl 8) or
+                                (bytes[3].toInt() and 0xFF)
+                        }
+                }.getOrNull()
+            }
+        }
+        val fallbackIp = parseIpv4(LAN_ROUTE_GATEWAY_FALLBACK_IP)!!
+        val targetIp = resolved ?: fallbackIp
+        val anchorLabel = if (resolved != null) "Google (google.com)" else "Google fallback"
+        val targetIpText = formatIpv4(targetIp)
+        _lanScanState.update {
+            it.copy(
+                routeStatus = LanRouteTraceStatus.RUNNING,
+                statusMessage = "Tracing route to $anchorLabel ($targetIpText)… hop 0/$LAN_ROUTE_DEFAULT_MAX_HOPS",
+            )
+        }
+
+        session = NativeLanRouteScanner.open(
+            targetIp = targetIp,
+            maxHops = LAN_ROUTE_DEFAULT_MAX_HOPS,
+            probesPerHop = LAN_ROUTE_PROBES_PER_HOP,
+            hopTimeoutMs = LAN_ROUTE_HOP_TIMEOUT_MS,
+            overallTimeoutMs = LAN_ROUTE_OVERALL_TIMEOUT_MS,
+            stopAtPublicHop = true,
+        )
+        if (session == null) {
+            _lanScanState.update {
                 it.copy(
                     running = false,
-                    status = LanRouteTraceStatus.CANCELLED,
+                    routeStatus = LanRouteTraceStatus.UNSUPPORTED,
+                    statusMessage = "Route discovery is unavailable on this device.",
+                    error = "The native UDP/TTL traceroute could not be started.",
+                    finishedAtMs = System.currentTimeMillis(),
+                )
+            }
+            return
+        }
+        lanRouteNativeSession = session
+        Log.i(
+            LAN_ROUTE_LOG_TAG,
+            "Route discovery started anchor=$anchorLabel target=$targetIpText " +
+                "maxHops=$LAN_ROUTE_DEFAULT_MAX_HOPS",
+        )
+
+        while (currentCoroutineContext().isActive && !session.isDone()) {
+            delay(100)
+            session.poll().forEach { hop -> collected[hop.hopNumber] = hop }
+            val currentHop = session.progress().coerceIn(0, LAN_ROUTE_DEFAULT_MAX_HOPS)
+            _lanScanState.update { state ->
+                state.copy(
+                    routeHops = collected.values.sortedBy { it.hopNumber },
+                    statusMessage = "Tracing route to $anchorLabel ($targetIpText)… " +
+                        "hop $currentHop/$LAN_ROUTE_DEFAULT_MAX_HOPS",
+                )
+            }
+        }
+        if (!currentCoroutineContext().isActive) {
+            _lanScanState.update {
+                it.copy(
+                    running = false,
+                    routeStatus = LanRouteTraceStatus.CANCELLED,
                     statusMessage = "Route discovery cancelled.",
                     finishedAtMs = System.currentTimeMillis(),
                 )
             }
-        } catch (error: Throwable) {
-            Log.e(LAN_ROUTE_LOG_TAG, "Route discovery failed", error)
-            _lanRouteState.update {
-                it.copy(
-                    running = false,
-                    status = LanRouteTraceStatus.NETWORK_ERROR,
-                    statusMessage = "Route discovery failed.",
-                    error = error.message ?: error.javaClass.simpleName,
-                    finishedAtMs = System.currentTimeMillis(),
-                )
-            }
-        } finally {
-            lanRouteNativeSession?.let { runCatching { it.close() } }
-            lanRouteNativeSession = null
-            lanRouteJob = null
+            return
         }
-    }
-}
 
-internal fun MainViewModel.cancelLanRouteDiscoveryImpl() {
-    if (!_lanRouteState.value.running) return
-    lanRouteNativeSession?.cancel()
-    _lanRouteState.update {
-        it.copy(statusMessage = "Stopping route discovery…")
-    }
-    lanRouteJob?.cancel()
-}
-
-internal fun MainViewModel.toggleLanRouteCandidateImpl(
-    id: String,
-    selected: Boolean,
-) {
-    _lanRouteState.update { state ->
-        if (state.candidates.none { it.id == id }) return@update state
-        val updated = if (selected) {
-            state.selectedCandidateIds + id
-        } else {
-            state.selectedCandidateIds - id
-        }
-        state.copy(
-            selectedCandidateIds = updated,
-            error = "",
+        session.poll().forEach { hop -> collected[hop.hopNumber] = hop }
+        val nativeStatus = session.status()
+        val localSubnet = _lanScanState.value.detectedSubnetCidr
+        val classifiedHops = collected.values
+            .map { classifyRouteHop(it, localSubnet) }
+            .sortedBy { it.hopNumber }
+        val allCandidates = buildPrivateSubnetCandidates(
+            hops = classifiedHops,
+            localSubnetCidr = localSubnet,
         )
-    }
-}
+        val selectedCandidates = selectRouteCandidatesForScan(allCandidates)
+        val anyResponse = classifiedHops.any { it.hasResponse }
+        val anyGap = classifiedHops.any { !it.hasResponse }
+        val traceStatus = when (nativeStatus) {
+            LAN_ROUTE_NATIVE_STATUS_UNSUPPORTED -> LanRouteTraceStatus.UNSUPPORTED
+            LAN_ROUTE_NATIVE_STATUS_SOCKET_ERROR -> LanRouteTraceStatus.NETWORK_ERROR
+            LAN_ROUTE_NATIVE_STATUS_CANCELLED -> LanRouteTraceStatus.CANCELLED
+            LAN_ROUTE_NATIVE_STATUS_TIMEOUT -> LanRouteTraceStatus.PARTIAL
+            else -> when {
+                !anyResponse -> LanRouteTraceStatus.NO_RESPONSE
+                nativeStatus == LAN_ROUTE_NATIVE_STATUS_MAX_HOPS -> LanRouteTraceStatus.MAX_HOPS
+                nativeStatus == LAN_ROUTE_NATIVE_STATUS_PUBLIC_HOP ->
+                    if (anyGap) LanRouteTraceStatus.PARTIAL else LanRouteTraceStatus.COMPLETE
+                nativeStatus == LAN_ROUTE_NATIVE_STATUS_DESTINATION ->
+                    if (anyGap) LanRouteTraceStatus.PARTIAL else LanRouteTraceStatus.COMPLETE
+                nativeStatus == LAN_ROUTE_NATIVE_STATUS_NO_RESPONSE || anyGap -> LanRouteTraceStatus.PARTIAL
+                else -> LanRouteTraceStatus.COMPLETE
+            }
+        }
+        val additionalCount = allCandidates.count { it.routeClass != LanRouteClass.ON_LINK }
+        Log.i(
+            LAN_ROUTE_LOG_TAG,
+            "Route hops: " + classifiedHops.joinToString(" | ") { hop ->
+                "#${hop.hopNumber}:${hop.ip.ifBlank { "*" }}:${hop.routeClass.name}"
+            },
+        )
+        Log.i(
+            LAN_ROUTE_LOG_TAG,
+            "Route discovery finished status=$nativeStatus hops=${classifiedHops.size} " +
+                "privateCandidates=${allCandidates.size} selected=${selectedCandidates.size} " +
+                "additionalPrivate=$additionalCount",
+        )
 
-/**
- * Starts the normal TCP connect scan against the selected private route
- * candidates. Each candidate is a bounded /24; the total is capped well below
- * the general scanner limit.
- */
-internal fun MainViewModel.scanSelectedLanRouteSubnetsImpl(): Boolean {
-    if (_lanScanState.value.running) return false
-    val routeState = _lanRouteState.value
-    val selected = routeState.candidates.filter { it.id in routeState.selectedCandidateIds }
-    if (selected.isEmpty()) {
-        _lanRouteState.update { it.copy(error = "Select at least one discovered subnet to scan.") }
-        return false
-    }
-    val totalHosts = selected.sumOf { it.hostEstimate }
-    if (totalHosts > LAN_ROUTE_MAX_SCAN_HOSTS) {
-        _lanRouteState.update {
+        if (nativeStatus == LAN_ROUTE_NATIVE_STATUS_UNSUPPORTED) {
+            finalizeRouteFailure(
+                traceStatus = traceStatus,
+                hops = classifiedHops,
+                statusMessage = "Route discovery is not supported on this device/network.",
+                error = "This device or network did not expose UDP/TTL route errors.",
+            )
+            return
+        }
+        if (nativeStatus == LAN_ROUTE_NATIVE_STATUS_SOCKET_ERROR) {
+            finalizeRouteFailure(
+                traceStatus = traceStatus,
+                hops = classifiedHops,
+                statusMessage = "Route discovery could not reach the Google anchor.",
+                error = "The route discovery socket could not reach the anchor.",
+            )
+            return
+        }
+        if (!anyResponse) {
+            finalizeRouteFailure(
+                traceStatus = LanRouteTraceStatus.NO_RESPONSE,
+                hops = classifiedHops,
+                statusMessage = "No hop responses. ICMP may be filtered on this network.",
+                error = "No route hops responded; TCP scan was not started.",
+            )
+            return
+        }
+        if (selectedCandidates.isEmpty()) {
+            finalizeRouteFailure(
+                traceStatus = traceStatus,
+                hops = classifiedHops,
+                statusMessage = "No private subnet candidates discovered; TCP scan was not started.",
+                error = "Route discovery found no scannable private /24 subnets.",
+            )
+            return
+        }
+
+        val routeStatusMessage = if (additionalCount > 0) {
+            "Found $additionalCount additional private subnet candidate" +
+                "${if (additionalCount == 1) "" else "s"}; starting TCP scan…"
+        } else {
+            "Only the local gateway subnet was discovered; starting local TCP scan…"
+        }
+        _lanScanState.update {
             it.copy(
-                error = "Selected subnets contain about $totalHosts hosts; the route-scan cap is " +
-                    "$LAN_ROUTE_MAX_SCAN_HOSTS. Select fewer subnets.",
+                routeHops = classifiedHops,
+                routeStatus = traceStatus,
+                statusMessage = routeStatusMessage,
             )
         }
-        return false
+
+        val selectedTargets = selectedCandidates.joinToString(", ") { it.cidr }
+        val planResult = buildLanScanPlan(
+            subnetCidr = selectedTargets,
+            profile = _lanScanState.value.profile,
+            customPortsInput = _lanScanState.value.customPortsInput,
+            timeoutMs = _lanScanState.value.timeoutMs,
+            discoveryFirst = _lanScanState.value.discoveryFirst,
+            localSubnetCidr = localSubnet,
+            networkAvailable = _lanScanState.value.phoneIp.isNotBlank(),
+            onlyHostsWithOpenPorts = _lanScanState.value.onlyHostsWithOpenPorts,
+            requiredPortsInput = _lanScanState.value.requiredPortsInput,
+        )
+        var plan = planResult.plan
+        if (plan == null) {
+            finalizeRouteFailure(
+                traceStatus = traceStatus,
+                hops = classifiedHops,
+                statusMessage = "Route subnets were found, but the scan setup is invalid.",
+                error = planResult.error,
+            )
+            return
+        }
+        val phoneIpInt = parseIpv4(_lanScanState.value.phoneIp)
+        val scanHosts = if (phoneIpInt != null) {
+            plan.hosts.filterNot { it == phoneIpInt }
+        } else {
+            plan.hosts
+        }
+        if (scanHosts.isEmpty()) {
+            finalizeRouteFailure(
+                traceStatus = traceStatus,
+                hops = classifiedHops,
+                statusMessage = "Discovered route subnets only contain this phone.",
+                error = "No scannable hosts remain after excluding the phone IP.",
+            )
+            return
+        }
+        plan = attachRouteMetadata(
+            plan = plan.copy(hosts = scanHosts),
+            candidates = selectedCandidates,
+            hops = classifiedHops,
+        )
+        val initialProbes = if (plan.discoveryFirst) plan.discoveryProbes else plan.totalProbes
+        _lanScanState.update {
+            it.copy(
+                running = true,
+                totalHosts = plan.hosts.size,
+                totalProbes = initialProbes,
+                completedProbes = 0,
+                hosts = emptyList(),
+                targetGroups = plan.targetGroups,
+                routeHops = classifiedHops,
+                routeStatus = traceStatus,
+                statusMessage = "Starting TCP scan on ${plan.targetSummary}…",
+            )
+        }
+        lanRouteNativeSession = null
+        runCatching { session.close() }
+        session = null
+        executeLanScanImpl(plan, startedAtMs)
+    } catch (_: CancellationException) {
+        _lanScanState.update {
+            it.copy(
+                running = false,
+                routeStatus = LanRouteTraceStatus.CANCELLED,
+                routeHops = collected.values.sortedBy { hop -> hop.hopNumber },
+                statusMessage = "Route discovery cancelled.",
+                finishedAtMs = System.currentTimeMillis(),
+            )
+        }
+    } catch (error: Throwable) {
+        Log.e(LAN_ROUTE_LOG_TAG, "Route discovery failed", error)
+        _lanScanState.update {
+            it.copy(
+                running = false,
+                routeStatus = LanRouteTraceStatus.NETWORK_ERROR,
+                routeHops = collected.values.sortedBy { hop -> hop.hopNumber },
+                statusMessage = "Route discovery failed.",
+                error = error.message ?: error.javaClass.simpleName,
+                finishedAtMs = System.currentTimeMillis(),
+            )
+        }
+    } finally {
+        runCatching { session?.close() }
+        if (lanRouteNativeSession === session) {
+            lanRouteNativeSession = null
+        }
+        if (_lanScanState.value.routeStatus == LanRouteTraceStatus.RESOLVING ||
+            _lanScanState.value.routeStatus == LanRouteTraceStatus.RUNNING
+        ) {
+            _lanScanState.update { it.copy(statusMessage = it.statusMessage.ifBlank { "Route discovery stopped." }) }
+        }
+        if (!_lanScanState.value.running) {
+            lanScanJob = null
+        }
     }
-    val targetExpression = selected.joinToString(", ") { it.cidr }
+}
+
+private fun MainViewModel.finalizeRouteFailure(
+    traceStatus: LanRouteTraceStatus,
+    hops: List<LanRouteHop>,
+    statusMessage: String,
+    error: String,
+) {
     _lanScanState.update {
         it.copy(
-            subnetCidr = targetExpression,
-            error = "",
-            networkNotice = "",
+            running = false,
+            routeStatus = traceStatus,
+            routeHops = hops,
+            statusMessage = statusMessage,
+            error = error,
+            finishedAtMs = System.currentTimeMillis(),
         )
     }
-    _lanRouteState.update { it.copy(error = "") }
-    startLanScanImpl()
-    val started = _lanScanState.value.running
-    if (!started) {
-        val failure = _lanScanState.value.error.ifBlank {
-            "Could not start a scan with the current Target Scan profile."
-        }
-        _lanRouteState.update { it.copy(error = failure) }
+}
+
+internal fun selectRouteCandidatesForScan(
+    candidates: List<LanDiscoveredSubnet>,
+): List<LanDiscoveredSubnet> {
+    val selected = mutableListOf<LanDiscoveredSubnet>()
+    var totalHosts = 0
+    for (candidate in candidates) {
+        if (selected.size >= LAN_ROUTE_AUTO_MAX_SUBNETS) break
+        if (totalHosts + candidate.hostEstimate > LAN_ROUTE_MAX_SCAN_HOSTS) break
+        selected += candidate
+        totalHosts += candidate.hostEstimate
     }
-    return started
+    return selected
+}
+
+private fun attachRouteMetadata(
+    plan: LanScanPlan,
+    candidates: List<LanDiscoveredSubnet>,
+    hops: List<LanRouteHop>,
+): LanScanPlan {
+    val candidateByCidr = candidates.associateBy { it.cidr }
+    val groups = plan.targetGroups.map { group ->
+        val candidate = candidateByCidr[group.subnetCidr]
+            ?: candidates.firstOrNull { it.cidr == group.subnetCidr }
+        val matchingHop = candidate?.let { selected ->
+            hops.firstOrNull { hop -> hop.ip == selected.hopIp }
+        }
+        group.copy(
+            viaHopIp = candidate?.hopIp.orEmpty(),
+            hopIndex = matchingHop?.hopNumber,
+        )
+    }
+    return plan.copy(
+        targetGroups = groups,
+        routeHops = hops,
+    )
 }

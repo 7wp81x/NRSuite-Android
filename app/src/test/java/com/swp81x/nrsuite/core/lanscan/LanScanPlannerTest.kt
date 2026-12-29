@@ -486,10 +486,82 @@ class LanScanPlannerTest {
             targetGroups = listOf(g1, g2),
         )
         val layout = buildLanTopologyLayout(result)
-        assertEquals(2, layout.nodes.count { it.isCluster })
+        // The local ON_LINK group is folded into the gateway; only the routed
+        // subnet gets its own cluster node.
+        assertEquals(1, layout.nodes.count { it.isCluster })
+        assertEquals("subnet-g2", layout.nodes.first { it.isCluster }.id)
         assertEquals(4, layout.nodes.count { !it.isPhone && !it.isGateway && !it.isCluster })
         assertTrue(layout.edges.any { it.kind == LanTopologyEdgeKind.ROUTED })
+        assertTrue(layout.edges.any { it.fromId == "gateway" && it.toId == "host-192.168.0.10" && it.kind == LanTopologyEdgeKind.LOCAL })
         assertEquals(0, layout.hiddenHostCount)
+    }
+
+    @Test
+    fun `route topology preserves hop chain and subnet ancestry when host filter removes other hosts`() {
+        val g0 = LanTargetGroup(
+            id = "g0",
+            label = "192.168.0.0/24",
+            hosts = listOf(parseIpv4("192.168.0.10")!!),
+            subnetCidr = "192.168.0.0/24",
+            routeClass = LanRouteClass.ON_LINK,
+            viaHopIp = "192.168.0.1",
+            hopIndex = 1,
+        )
+        val g8 = LanTargetGroup(
+            id = "g8",
+            label = "192.168.8.0/24",
+            hosts = listOf(parseIpv4("192.168.8.10")!!),
+            subnetCidr = "192.168.8.0/24",
+            routeClass = LanRouteClass.ROUTED_PRIVATE,
+            viaHopIp = "192.168.8.1",
+            hopIndex = 2,
+        )
+        val g50 = LanTargetGroup(
+            id = "g50",
+            label = "192.168.50.0/24",
+            hosts = listOf(parseIpv4("192.168.50.10")!!),
+            subnetCidr = "192.168.50.0/24",
+            routeClass = LanRouteClass.ROUTED_PRIVATE,
+            viaHopIp = "192.168.50.1",
+            hopIndex = 3,
+        )
+        // Simulate a camera-only filter: only one host remains in the result,
+        // while all target groups and route hops must stay visible.
+        val cameraHost = LanHostResult(
+            ip = "192.168.50.10",
+            role = LanHostRole.CAMERA,
+            subnetGroupId = g50.id,
+            subnetLabel = g50.label,
+        )
+        val routeHops = listOf(
+            LanRouteHop(1, "192.168.0.1", parseIpv4("192.168.0.1")!!, listOf(1L), LanRouteClass.ON_LINK),
+            LanRouteHop(2, "192.168.8.1", parseIpv4("192.168.8.1")!!, listOf(1L), LanRouteClass.ROUTED_PRIVATE),
+            LanRouteHop(3, "192.168.50.1", parseIpv4("192.168.50.1")!!, listOf(1L), LanRouteClass.ROUTED_PRIVATE),
+        )
+        val result = LanScanResult(
+            id = "route-filtered",
+            subnetCidr = "192.168.0.0/24, 192.168.8.0/24, 192.168.50.0/24",
+            phoneIp = "192.168.0.100",
+            gatewayIp = "192.168.0.1",
+            startedAtMs = 1L,
+            finishedAtMs = 2L,
+            totalHosts = 3,
+            totalProbes = 3,
+            completedProbes = 3,
+            hosts = listOf(cameraHost),
+            targetGroups = listOf(g0, g8, g50),
+            routeHops = routeHops,
+        )
+        val layout = buildLanTopologyLayout(result)
+        assertTrue(layout.nodes.any { it.id == "hop-1" })
+        assertTrue(layout.nodes.any { it.id == "hop-2" })
+        assertTrue(layout.nodes.any { it.id == "hop-3" })
+        assertTrue(layout.nodes.any { it.id == "subnet-g8" })
+        assertTrue(layout.nodes.any { it.id == "subnet-g50" })
+        assertTrue(layout.edges.any { it.fromId == "hop-2" && it.toId == "hop-3" })
+        assertTrue(layout.edges.any { it.fromId == "hop-3" && it.toId == "subnet-g50" })
+        assertTrue(layout.edges.any { it.fromId == "subnet-g50" && it.toId == "host-192.168.50.10" })
+        assertFalse(layout.edges.any { it.fromId == "gateway" && it.toId == "subnet-g50" })
     }
 
     @Test

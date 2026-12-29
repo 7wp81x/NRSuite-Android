@@ -8,8 +8,10 @@ recording.
 
 ## Scope (Phase 1 — app-only)
 
-### Target Scan
+### Manual Target mode
 
+- Selected with the **Manual Target** / **Route Discovery** mode buttons above
+  Scan Setup (no separate tab view).
 - Detect the phone's current Wi-Fi/Ethernet IPv4 subnet and default gateway
   from `ConnectivityManager` link properties.
 - Accept one or more IPv4 targets in a single field:
@@ -39,13 +41,17 @@ recording.
   devices are not automatically labelled as servers.
 - Render a deterministic interactive logical topology graph:
   - phone → gateway → every discovered host
-  - separate subnet clusters with local vs routed edges for multi-subnet scans
+  - local ON_LINK hosts fold into the actual gateway node
+  - routed subnet clusters attach to their route-derived hop/gateway when known
+  - route discovery renders the private hop chain explicitly
+  - filter changes hide hosts while preserving hop/subnet ancestry
   - pinch zoom, pan, node tap, selection ring, and selected-host details
-  - `−` / `+` / `Fit` / `Full screen` controls
-  - low-zoom label hiding with labels on zoom or selection
+  - floating top-right fullscreen icon plus `−` / `+` / `Fit` overlay controls
+  - low-zoom label hiding, collision-culled labels, and adaptive host rings
   - All / With ports / role filters (Gateway, Router, Server, Camera, Printer,
     NAS, Phone, IoT, Unknown)
-  - selection synchronised with the independently scrolling host list
+  - selection synchronised with the bounded host list; selecting a host zooms
+    the topology to that node
   - edges represent logical subnet/gateway reachability, **not** physical L2
     topology
 - Persist a bounded recent-scan history (`NetworkScanner/history.json`).
@@ -54,28 +60,39 @@ recording.
 - Clear the current result from the share sheet; clear recent history from the
   Recent scans section.
 
-### Route Discovery
+### Route Discovery mode
 
-- Second tab (`Target Scan` / `Route Discovery`) for bounded private-subnet
-  discovery along an IPv4 route.
+- Integrated into the same Scan Setup screen via the **Route Discovery** mode
+  button. The Targets input is hidden because the route supplies the targets.
 - Default anchor: `google.com`, resolved on a background dispatcher, with
   `8.8.8.8` as a Google fallback if DNS resolution fails.
+- Pressing Start runs one combined operation:
+  1. resolve anchor
+  2. native UDP/TTL route discovery
+  3. classify private hops and infer bounded `/24` candidates
+  4. automatically select up to 4 private `/24` subnets (≤1,024 hosts)
+  5. run the configured TCP connect scan against those subnets
 - Native unprivileged UDP/TTL traceroute in `libnrsuitelan.so`:
   - ordinary UDP sockets + `IP_TTL` + `IP_RECVERR` / `MSG_ERRQUEUE`
+  - the responding router IP is read from `SO_EE_OFFENDER(ee)` inside the
+    `IP_RECVERR` ancillary data, not from `msg_name`
   - no raw sockets and no root-required APIs
   - bounded probes, hop timeout, overall deadline, cancellation, and explicit
     statuses (`OK`, `PARTIAL`, `NO_RESPONSE`, `MAX_HOPS`, `CANCELLED`,
     `UNSUPPORTED`, `NETWORK_ERROR`)
   - stops at the first public hop and after consecutive silent hops
-  - displays `* * *` rows for unresponsive hops while preserving partial paths
+  - missing hops render as `*` in the route summary while partial paths remain
+- Local and routed private hops become candidate gateway evidence:
+  - hop 1 / local gateway → local ON_LINK subnet
+  - private hop 2/3/... → candidate gateway for its inferred `/24`
 - Private RFC1918 hops become bounded `/24` subnet candidates; public,
   loopback, link-local, multicast, and CGNAT hops are excluded.
-- Route candidate safety caps:
-  - max 6 private subnet candidates
-  - max 1,024 total hosts selected for a route-driven scan
+- Safety caps:
+  - max 6 private candidates retained by the pure classifier
+  - route scan automatically selects at most 4 subnets / 1,024 hosts
   - only `/24` ranges are auto-derived from hops
-- User selects discovered subnets and explicitly starts the existing TCP
-  connect scan against them. Results reuse subnet-grouped topology.
+- If route discovery fails, returns no private subnets, or the scan config is
+  invalid, the TCP scan is not started and a clear non-hanging error is shown.
 
 ## Role colors
 
@@ -137,9 +154,12 @@ added in one place when Android enforces it.
   first phase orchestration, progress, host filtering, history, and export.
 - `MainViewModelLanRouteDiscovery.kt` — Google anchor resolution, route trace
   polling, /24 candidate selection, and route-driven scan start.
-- `ui/LanScannerScreen.kt` — scrollable LAN Scanner page, Target Scan and
-  Route Discovery tabs, role filters, host rows, interactive topology,
-  fullscreen view, and share bottom sheet.
+- `ui/LanScannerScreen.kt` — Manual Target / Route Discovery mode selector,
+  compact setup, bounded accordion host list, pinned Recent scans footer,
+  role filters, share bottom sheet, and fullscreen topology dialog.
+- `ui/LanTopologyView.kt` — interactive topology canvas, overlay controls,
+  floating fullscreen icon, collision-culled labels, selected-host details,
+  and topology filter row.
 - `ui/LanScanPresentation.kt` — role colors, pill labels, port summaries, and
   topology/list filter helpers.
 
@@ -181,8 +201,9 @@ hosts and probes instead:
   - default 5 hops, hard max 8
   - 3 probes per hop, 700 ms per-hop window, 10 s overall deadline
   - stop after 3 consecutive silent hops
-  - max 6 private `/24` candidates
-  - max 1,024 hosts for selected route subnets
+  - stop at the first public hop
+  - max 6 private `/24` candidates retained; auto-scan selects ≤4 / ≤1,024 hosts
+  - no public hop is ever added to scan targets
 - Large target sets show an estimated-time warning and highlight the
   Discovery-first option.
 

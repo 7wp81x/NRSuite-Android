@@ -92,4 +92,19 @@ class LanTopologyViewportTest {
         assertNotNull(findLanTopologyNode(layout, 0.5f, 0.5f, 0.45f))
         assertNull(findLanTopologyNode(layout, 0.5f, 0.5f, 0.1f))
     }
+    @Test
+    fun `focus viewport centers selected world point at requested zoom`() {
+        val viewport = LanTopologyViewport().focusedOn(
+            worldX = 0.25f,
+            worldY = 0.75f,
+            targetZoom = 2.4f,
+            width = 360f,
+            height = 260f,
+        )
+        val screen = viewport.worldToScreen(0.25f, 0.75f, 360f, 260f)
+        assertEquals(2.4f, viewport.zoom, 0.0001f)
+        assertEquals(180f, screen.x, 0.01f)
+        assertEquals(130f, screen.y, 0.01f)
+    }
+
 }

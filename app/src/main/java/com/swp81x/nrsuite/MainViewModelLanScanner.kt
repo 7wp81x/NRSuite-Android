@@ -15,6 +15,7 @@ import com.swp81x.nrsuite.core.lanscan.LanHostResult
 import com.swp81x.nrsuite.core.lanscan.LanIpv4Subnet
 import com.swp81x.nrsuite.core.lanscan.LanProbeStatus
 import com.swp81x.nrsuite.core.lanscan.LanScanPlan
+import com.swp81x.nrsuite.core.lanscan.LanScanMode
 import com.swp81x.nrsuite.core.lanscan.LanScanProfile
 import com.swp81x.nrsuite.core.lanscan.LanScanResult
 import com.swp81x.nrsuite.core.lanscan.NativeLanScanner
@@ -69,6 +70,8 @@ internal fun MainViewModel.clearLanScanResultImpl() {
             hiddenHostCount = 0,
             hosts = emptyList(),
             targetGroups = emptyList(),
+            routeHops = emptyList(),
+            routeStatus = com.swp81x.nrsuite.core.lanscan.LanRouteTraceStatus.IDLE,
             startedAtMs = 0L,
             finishedAtMs = 0L,
             cancelled = false,
@@ -87,12 +90,14 @@ internal fun MainViewModel.updateLanScanConfigImpl(
     discoveryFirst: Boolean? = null,
     onlyHostsWithOpenPorts: Boolean? = null,
     requiredPortsInput: String? = null,
+    scanMode: LanScanMode? = null,
 ) {
     _lanScanState.update { state ->
         if (state.running) {
             state
         } else {
-            state.copy(
+            val modeChanged = scanMode != null && scanMode != state.scanMode
+            val updated = state.copy(
                 subnetCidr = subnetCidr ?: state.subnetCidr,
                 profile = profile ?: state.profile,
                 customPortsInput = customPortsInput ?: state.customPortsInput,
@@ -101,8 +106,28 @@ internal fun MainViewModel.updateLanScanConfigImpl(
                 discoveryFirst = discoveryFirst ?: state.discoveryFirst,
                 onlyHostsWithOpenPorts = onlyHostsWithOpenPorts ?: state.onlyHostsWithOpenPorts,
                 requiredPortsInput = requiredPortsInput ?: state.requiredPortsInput,
+                scanMode = scanMode ?: state.scanMode,
                 error = "",
             )
+            if (modeChanged) {
+                updated.copy(
+                    totalHosts = 0,
+                    totalProbes = 0,
+                    completedProbes = 0,
+                    hiddenHostCount = 0,
+                    hosts = emptyList(),
+                    targetGroups = emptyList(),
+                    routeHops = emptyList(),
+                    routeStatus = com.swp81x.nrsuite.core.lanscan.LanRouteTraceStatus.IDLE,
+                    startedAtMs = 0L,
+                    finishedAtMs = 0L,
+                    cancelled = false,
+                    activeResult = null,
+                    statusMessage = "",
+                )
+            } else {
+                updated
+            }
         }
     }
 }
@@ -181,6 +206,10 @@ internal fun MainViewModel.detectLanNetworkImpl() {
 internal fun MainViewModel.startLanScanImpl() {
     if (lanScanJob?.isActive == true || _lanScanState.value.running) return
     val state = _lanScanState.value
+    if (state.scanMode == LanScanMode.ROUTE_DISCOVERY) {
+        startLanRouteDiscoveryScanImpl()
+        return
+    }
     val planResult = buildLanScanPlan(
         subnetCidr = state.subnetCidr,
         profile = state.profile,
@@ -235,6 +264,8 @@ internal fun MainViewModel.startLanScanImpl() {
             hiddenHostCount = 0,
             hosts = emptyList(),
             targetGroups = plan.targetGroups,
+            routeHops = emptyList(),
+            routeStatus = com.swp81x.nrsuite.core.lanscan.LanRouteTraceStatus.IDLE,
             startedAtMs = startedAtMs,
             finishedAtMs = 0L,
             cancelled = false,
@@ -255,6 +286,7 @@ internal fun MainViewModel.startLanScanImpl() {
 internal fun MainViewModel.cancelLanScanImpl() {
     if (!_lanScanState.value.running) return
     lanScanNativeSession?.cancel()
+    lanRouteNativeSession?.cancel()
     _lanScanState.update { it.copy(statusMessage = "Stopping scan…") }
     lanScanJob?.cancel()
 }
@@ -265,7 +297,7 @@ private data class LanProbePhaseOutcome(
     val failure: String,
 )
 
-private suspend fun MainViewModel.executeLanScanImpl(
+internal suspend fun MainViewModel.executeLanScanImpl(
     plan: LanScanPlan,
     startedAtMs: Long,
 ) {
@@ -379,6 +411,7 @@ private suspend fun MainViewModel.executeLanScanImpl(
         error = failure,
         targetGroups = plan.targetGroups,
         hiddenHostCount = hiddenHostCount,
+        routeHops = plan.routeHops,
     )
     val updatedHistory = if (failure.isBlank()) {
         runCatching { lanScanHistoryStore.save(result) }
@@ -406,6 +439,7 @@ private suspend fun MainViewModel.executeLanScanImpl(
             hiddenHostCount = hiddenHostCount,
             hosts = hosts,
             targetGroups = plan.targetGroups,
+            routeHops = plan.routeHops,
             finishedAtMs = finishedAtMs,
             cancelled = cancelled,
             error = failure,

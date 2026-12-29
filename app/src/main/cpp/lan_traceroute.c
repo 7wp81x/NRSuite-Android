@@ -118,9 +118,10 @@ static void trace_store_hop(trace_session_t *session, const trace_hop_result_t *
 }
 
 /**
- * Drains queued IP_RECVERR messages. In the common Linux error-queue case,
- * msg_name carries the error originator and the IP_RECVERR control message
- * classifies the ICMP response.
+ * Drains queued IP_RECVERR messages. The actual error originator (the router
+ * that emitted the ICMP error) is carried in the IP_RECVERR ancillary data
+ * after sock_extended_err, accessed with SO_EE_OFFENDER(). msg_name is the
+ * socket peer/original destination and must not be used as the hop address.
  */
 static void trace_drain_errors(
         int fd,
@@ -152,10 +153,7 @@ static void trace_drain_errors(
             break;
         }
 
-        int origin_ip = 0;
-        if (origin.sin_family == AF_INET && origin.sin_addr.s_addr != 0) {
-            origin_ip = (int32_t) ntohl(origin.sin_addr.s_addr);
-        }
+        (void) origin;
 
         for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
              cmsg != NULL;
@@ -172,31 +170,49 @@ static void trace_drain_errors(
                 continue;
             }
 
-            if (ee->ee_type == ICMP_TIME_EXCEEDED) {
-                if (hop->ip == 0 && origin_ip != 0) {
-                    hop->ip = origin_ip;
+            int offender_ip = 0;
+            if (cmsg->cmsg_len >=
+                CMSG_LEN(sizeof(struct sock_extended_err) + sizeof(struct sockaddr_in))) {
+                const struct sockaddr *offender = SO_EE_OFFENDER(ee);
+                if (offender != NULL && offender->sa_family == AF_INET) {
+                    const struct sockaddr_in *sin =
+                            (const struct sockaddr_in *) offender;
+                    if (sin->sin_addr.s_addr != 0) {
+                        offender_ip = (int32_t) ntohl(sin->sin_addr.s_addr);
+                    }
                 }
-                if (hop->response_count < TRACE_MAX_RTT_SAMPLES) {
-                    uint64_t elapsed = trace_monotonic_ns() - batch_started_ns;
-                    hop->rtt_ms[hop->response_count++] = (int32_t) (elapsed / 1000000ULL);
+            }
+
+            if (ee->ee_type == ICMP_TIME_EXCEEDED) {
+                if (offender_ip != 0) {
+                    if (hop->ip == 0) {
+                        hop->ip = offender_ip;
+                    }
+                    if (hop->response_count < TRACE_MAX_RTT_SAMPLES) {
+                        uint64_t elapsed = trace_monotonic_ns() - batch_started_ns;
+                        hop->rtt_ms[hop->response_count++] =
+                                (int32_t) (elapsed / 1000000ULL);
+                    }
                 }
             } else if (ee->ee_type == ICMP_DEST_UNREACH) {
                 if (ee->ee_code == ICMP_PORT_UNREACH) {
                     *destination_reached = 1;
                     if (hop->ip == 0) {
-                        hop->ip = origin_ip != 0 ? origin_ip : session->target_ip;
+                        hop->ip = offender_ip != 0 ? offender_ip : session->target_ip;
                     }
                     if (hop->response_count < TRACE_MAX_RTT_SAMPLES) {
                         uint64_t elapsed = trace_monotonic_ns() - batch_started_ns;
-                        hop->rtt_ms[hop->response_count++] = (int32_t) (elapsed / 1000000ULL);
+                        hop->rtt_ms[hop->response_count++] =
+                                (int32_t) (elapsed / 1000000ULL);
                     }
-                } else if (hop->ip == 0 && origin_ip != 0) {
+                } else if (hop->ip == 0 && offender_ip != 0) {
                     // Network/host unreachable from an intermediate router. Keep
                     // the responding router as a partial hop, but not a destination.
-                    hop->ip = origin_ip;
+                    hop->ip = offender_ip;
                     if (hop->response_count < TRACE_MAX_RTT_SAMPLES) {
                         uint64_t elapsed = trace_monotonic_ns() - batch_started_ns;
-                        hop->rtt_ms[hop->response_count++] = (int32_t) (elapsed / 1000000ULL);
+                        hop->rtt_ms[hop->response_count++] =
+                                (int32_t) (elapsed / 1000000ULL);
                     }
                 }
             }

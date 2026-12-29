@@ -26,8 +26,8 @@ enum class LanRouteClass(val label: String) {
     UNKNOWN("Unknown"),
 }
 
-enum class LanScannerTab(val label: String) {
-    TARGET_SCAN("Target Scan"),
+enum class LanScanMode(val label: String) {
+    MANUAL_TARGETS("Manual Target"),
     ROUTE_DISCOVERY("Route Discovery"),
 }
 
@@ -60,6 +60,10 @@ data class LanTargetGroup(
     val hosts: List<Int> = emptyList(),
     val subnetCidr: String = "",
     val routeClass: LanRouteClass = LanRouteClass.UNKNOWN,
+    /** Route-derived candidate gateway/hop for this subnet, when known. */
+    val viaHopIp: String = "",
+    /** 1-based traceroute hop index that produced this group, when known. */
+    val hopIndex: Int? = null,
 ) {
     val hostCount: Int get() = hosts.size
 }
@@ -77,6 +81,7 @@ data class LanScanPlan(
     val targetGroups: List<LanTargetGroup> = emptyList(),
     val onlyHostsWithOpenPorts: Boolean = false,
     val requiredPorts: List<Int> = emptyList(),
+    val routeHops: List<LanRouteHop> = emptyList(),
 ) {
     val totalProbes: Int get() = hosts.size * ports.size
     val discoveryProbes: Int get() = hosts.size * discoveryPorts.size
@@ -122,6 +127,7 @@ data class LanScanResult(
     val error: String = "",
     val targetGroups: List<LanTargetGroup> = emptyList(),
     val hiddenHostCount: Int = 0,
+    val routeHops: List<LanRouteHop> = emptyList(),
 ) {
     val hostCount: Int get() = hosts.size
     val openPortCount: Int get() = hosts.sumOf { it.openPorts.size }
@@ -145,6 +151,9 @@ data class LanScanUiState(
     val discoveryFirst: Boolean = false,
     val onlyHostsWithOpenPorts: Boolean = false,
     val requiredPortsInput: String = "",
+    val scanMode: LanScanMode = LanScanMode.MANUAL_TARGETS,
+    val routeHops: List<LanRouteHop> = emptyList(),
+    val routeStatus: LanRouteTraceStatus = LanRouteTraceStatus.IDLE,
     val totalHosts: Int = 0,
     val totalProbes: Int = 0,
     val completedProbes: Int = 0,
@@ -204,26 +213,6 @@ data class LanDiscoveredSubnet(
     val routeClass: LanRouteClass = LanRouteClass.ROUTED_PRIVATE,
 )
 
-data class LanRouteUiState(
-    val running: Boolean = false,
-    val status: LanRouteTraceStatus = LanRouteTraceStatus.IDLE,
-    val anchorLabel: String = "Google (google.com)",
-    val anchorIp: String = "",
-    val maxHops: Int = LAN_ROUTE_DEFAULT_MAX_HOPS,
-    val currentHop: Int = 0,
-    val hops: List<LanRouteHop> = emptyList(),
-    val candidates: List<LanDiscoveredSubnet> = emptyList(),
-    val selectedCandidateIds: Set<String> = emptySet(),
-    val statusMessage: String = "",
-    val error: String = "",
-    val startedAtMs: Long = 0L,
-    val finishedAtMs: Long = 0L,
-) {
-    val selectedHostEstimate: Int
-        get() = candidates.filter { it.id in selectedCandidateIds }.sumOf { it.hostEstimate }
-    val hasCandidates: Boolean get() = candidates.isNotEmpty()
-}
-
 internal const val DEFAULT_TIMEOUT_MS = 400
 internal const val DEFAULT_MAX_CONCURRENT = 64
 internal const val DEFAULT_RATE_LIMIT_PER_SECOND = 200
@@ -263,6 +252,7 @@ internal const val LAN_ROUTE_OVERALL_TIMEOUT_MS = 10_000
 internal const val LAN_ROUTE_MAX_CONSECUTIVE_MISSES = 3
 internal const val LAN_ROUTE_MAX_CANDIDATE_SUBNETS = 6
 internal const val LAN_ROUTE_MAX_SCAN_HOSTS = 1_024
+internal const val LAN_ROUTE_AUTO_MAX_SUBNETS = 4
 internal const val LAN_ROUTE_GATEWAY_FALLBACK_IP = "8.8.8.8"
 
 internal const val LAN_ROUTE_NATIVE_STATUS_RUNNING = 0
