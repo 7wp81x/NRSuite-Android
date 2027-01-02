@@ -3,6 +3,76 @@
 This file records Android feature batches that are not yet represented by a
 new release tag. It complements `FEATURES.md` and the session handoffs.
 
+## 1.1.0-beta.2 batch — 2027-01-02
+
+Baseline: `v1.1.0-beta.1` (`e51b0a9ede421b0146b9c8f3fc88cb43f357a3ce`).
+
+### LAN Scanner and topology
+
+- Added app-only Route Discovery with bounded non-root UDP/TTL probing,
+  local-subnet fallback when no usable route hops are produced, and separate
+  phone/gateway identity pills.
+- Fixed repeated route hops in the native probe: per-TTL connected sockets
+  isolate `IP_RECVERR` queues, terminal `ICMP_DEST_UNREACH` stops at the
+  reporting router, and consecutive duplicate responders are collapsed while
+  non-consecutive repeated IPs in bridged WISP paths remain distinct.
+- Rebuilt topology as a bottom-up layout with the phone at the bottom, gateway
+  and route hops ascending, concentric multi-rings for large host groups, and
+  stable 100-host layouts.
+- Added screen-space host-label LOD, collision culling, offscreen label
+  handling, selected/focused label priority, and role colors (Server lime,
+  IoT fuchsia).
+- Merged hop number/network/prefix captions, suppressed duplicate ring
+  captions, and removed directional arrowheads.
+- Added hop/gateway focus, host focus with concentric service satellites, and
+  pre-focus viewport snapshot restore on unfocus.
+- Expanded the selected-host card with `/prefix`, Copy IP, Focus/Unfocus, Ping,
+  and Scan ports actions; focused Unfocus is amber.
+- Reworked host-list rows to compact IP/latency/role/port-count summaries and
+  kept topology selection in sync without expanding subnet groups.
+- Added bounded TCP-connect Ping with known/common-port fallbacks, `-ms` pending
+  state, measured-latency and timeout pills, semantic colors, and no history
+  mutation.
+- Added single-host custom port scanning up to `1–65,535` with live progress,
+  breathing selection halo, Stop preserving partial results, blocked controls
+  while active, Snackbar/Toast Stop affordances, and automatic cancellation on
+  module exit.
+- Config edits now clear the previous active result/topology while preserving
+  history; Route Discovery is the default and first mode; Scan Setup defaults
+  to expanded; network detection auto-refreshes on module entry and app resume.
+
+### UI consistency and module polish
+
+- Added shared `NrSectionLabel` and `NrRowLabel` components and migrated
+  section labels across LAN Scanner, WiFi/capture/WPS, BLE, HID, and related
+  scanning screens plus channel-pill row labels across scanning modules.
+- Fixed the WiFi Scan active dot to follow continuous scan state only.
+- WiFi Config removes configurable capture output (captures use the global
+  NRSuite root and legacy overrides are cleared), removes the Remote
+  connectivity icon, uses the global NRSuite accent, and defaults
+  auto-scan/resume-after-module to ON for unset preferences.
+- Remote Handshake/PMKID cards suppress `REMOTE_MODE_OFF` operation cards, hide
+  handshake status unless ready or active, use `Status unavailable` instead of
+  `Reconnect needed`, and share equal-width Refresh / Wi-Fi settings buttons.
+- PMKID Capture removes the Association trigger explanation and uses row/section
+  labels; NRuGochi removes the Configuration subtext; WiFi Auto Audit removes
+  the Attack stages subtext and clamps supporting copy.
+- Module cards clamp descriptions to two lines and shorten long NRuGochi,
+  Client Detector, WPS Lock Detector, and WPS Attempt Detector copy.
+
+### Other beta.2 changes
+
+- Added USB and Remote PMKID capture, PMKID-first NRuGochi hunting with
+  handshake fallback, Auto PMKID combined PCAP/`.22000` output, WPA*01 support,
+  and PMKID verification/cracking.
+- Added continuous foreground target scanning with shared lifecycle controls
+  and persisted auto-scan/resume preferences.
+- Added Remote API parity and management-AP UX, LED Control (USB and remote
+  targets), remote LED apply, and remote IR transmit/GPIO configuration.
+- Added the Network category and the app-only LAN Scanner module.
+- Split `NRSuiteContent` into route composables with a source-size regression
+  guard, resolving the startup `VerifyError` recorded in `docs/KNOWN-ISSUES.md`.
+
 ## Unreleased batch — 2026-12-10
 
 Baseline commit before this batch:
