@@ -22,3 +22,10 @@ local.properties
 
 # Release signing config
 keystore.properties
+
+# Local agent/tool state (never commit)
+.agent-build-logs/
+.android-agent-home/
+.gradle-agent-home/
+.xdg-cache/
+.xdg-data/
