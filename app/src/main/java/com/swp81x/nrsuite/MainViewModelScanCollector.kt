@@ -60,12 +60,13 @@ internal suspend fun MainViewModel.collectWifiScanWithRecovery(
         }
         try {
             val snapshot = activeSession.scanWifiSnapshot(timeoutMs = timeoutMs)
+            val snapshotResponse = snapshot.response
             lastResult = when {
-                snapshot.response == null -> null
-                !snapshot.response.optBoolean("ok") -> -1
+                snapshotResponse == null -> null
+                !snapshotResponse.optBoolean("ok") -> -1
                 else -> snapshot.expectedCount
             }
-            if (snapshot.pulled && snapshot.response?.optBoolean("ok") == true) {
+            if (snapshot.pulled && snapshotResponse?.optBoolean("ok") == true) {
                 snapshot.results.forEach { result ->
                     val target = result.toNetworkTargetOrNull() ?: return@forEach
                     found[target.bssid] = target

@@ -1570,9 +1570,10 @@ internal fun DashboardDeviceCard(
                         color = StatusRed,
                     )
                     Spacer(Modifier.height(6.dp))
-                    if (state.diagnostic != null) {
+                    val diagnostic = state.diagnostic
+                    if (diagnostic != null) {
                         ConnectionDiagnosticSummary(
-                            diagnostic = state.diagnostic,
+                            diagnostic = diagnostic,
                             onOpenFirmwareFlasher = onOpenFirmwareFlasherForDiagnostic,
                         )
                     } else {

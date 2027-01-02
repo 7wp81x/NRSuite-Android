@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit
  * Binder transfers the fd to this process with the same SCM_RIGHTS semantics
  * used by Termux:API's parent/child fd handoff.
  */
-internal object UsbDeviceOwnerClient {
+object UsbDeviceOwnerClient {
 
     private const val TAG = "NRSuiteUsbOwner"
     private const val BIND_TIMEOUT_MS = 1_000L

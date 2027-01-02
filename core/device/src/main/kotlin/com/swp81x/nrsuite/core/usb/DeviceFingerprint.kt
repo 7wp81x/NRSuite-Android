@@ -8,7 +8,7 @@ package com.swp81x.nrsuite.core.usb
  * placeholder serial number ("0"), which would otherwise collide when two
  * identical boards are attached at the same time.
  */
-internal fun buildDeviceFingerprintKey(
+fun buildDeviceFingerprintKey(
     serial: String?,
     vendorId: Int,
     productId: Int,
