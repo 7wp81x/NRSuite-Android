@@ -1,7 +1,7 @@
 ---
 name: Feature request
 about: Suggest a new feature or improvement
-labels: enhancement
+labels: "type:feature"
 ---
 
 **Is this feature on the FEATURES.md roadmap?**
