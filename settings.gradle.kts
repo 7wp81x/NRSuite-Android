@@ -24,5 +24,5 @@ rootProject.name = "NRSuite"
 include(":core:protocol")
 include(":core:device")
 include(":core:data")
+include(":core:designsystem")
 include(":app")
- 

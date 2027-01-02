@@ -104,6 +104,7 @@ dependencies {
     implementation(project(":core:protocol"))
     implementation(project(":core:device"))
     implementation(project(":core:data"))
+    implementation(project(":core:designsystem"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.documentfile)
     implementation(libs.androidx.lifecycle.runtime.ktx)

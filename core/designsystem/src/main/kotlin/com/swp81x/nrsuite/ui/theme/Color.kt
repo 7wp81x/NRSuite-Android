@@ -243,7 +243,7 @@ val RemoteStatusCyan: Color
 // Static category accents for components that resolve categories outside a
 // composition (for example a remember block). The composable overload applies
 // the light-theme variants automatically.
-internal fun categoryColor(category: String, isLight: Boolean): Color = if (isLight) {
+fun categoryColor(category: String, isLight: Boolean): Color = if (isLight) {
     when (category) {
         "Detection" -> Color(0xFF2563EB)
         "Wireless" -> Color(0xFF4D7C0F)
@@ -290,6 +290,6 @@ internal fun categoryColor(category: String, isLight: Boolean): Color = if (isLi
 
 // Spectrum bar activity scale. Background, borders, labels, and grid lines use
 // the app theme; only the level colors are fixed for stable signal readability.
-internal val SpectrumActivityLow = Color(0xFF39D0A0)
-internal val SpectrumActivityMedium = Color(0xFFF0A000)
-internal val SpectrumActivityHigh = Color(0xFFE34A4A)
+val SpectrumActivityLow = Color(0xFF39D0A0)
+val SpectrumActivityMedium = Color(0xFFF0A000)
+val SpectrumActivityHigh = Color(0xFFE34A4A)
