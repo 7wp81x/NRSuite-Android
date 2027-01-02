@@ -127,9 +127,10 @@ with the roadmap or scope boundaries.
   protocol, crypto, and hardware behavior.
 - Do not introduce behavior changes inside a behavior-preserving refactor PR.
 
-The Android modularization work is tracked separately so contributors can add
-features without editing giant shared files. Keep new code aligned with the
-existing `core/` and feature-oriented package direction.
+The Android modularization work is tracked in
+[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md), which defines the target module
+map, dependency rules, and migration checkpoints. Keep new code aligned with
+those boundaries and avoid adding behavior to a shared monolithic ViewModel.
 
 ## Tests, assets, and artifacts
 
