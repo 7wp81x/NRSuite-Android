@@ -232,29 +232,29 @@ NRSuite uses a custom framing protocol (`FrameCodec` / `NrJson`) over USB serial
 
 | Home | WiFi Attack | Remote API |
 |---|---|---|
-| ![Home](screenshots/home-dashboard.jpg) | ![WiFi attack](screenshots/wifi-attack-modules.jpg) | ![Remote API](screenshots/remote-api-mode-status.jpg) |
+| ![Home](https://nrsuite.github.io/docs/assets/images/android/current/home-dashboard.webp) | ![WiFi attack](https://nrsuite.github.io/docs/assets/images/android/current/wifi-attack-modules.webp) | ![Remote API](https://nrsuite.github.io/docs/assets/images/android/current/remote-api-mode-status.webp) |
 
 | WPA/WPA2 Cracker | Credential Manager | Firmware Flasher |
 |---|---|---|
-| ![WPA/WPA2 Cracker](screenshots/wpa-cracker-session-controls.jpg) | ![Credential Manager](screenshots/credential-manager-dedupe.jpg) | ![Firmware flasher](screenshots/firmware-flasher.jpg) |
+| ![WPA/WPA2 Cracker](https://nrsuite.github.io/docs/assets/images/android/current/wpa-cracker-session-controls.webp) | ![Credential Manager](https://nrsuite.github.io/docs/assets/images/android/current/credential-manager-dedupe.webp) | ![Firmware flasher](https://nrsuite.github.io/docs/assets/images/android/current/firmware-flasher.webp) |
 
 | Terminal | IR | Settings |
 |---|---|---|
-| ![Terminal](screenshots/terminal.jpg) | ![IR](screenshots/ir-category.jpg) | ![Settings](screenshots/settings.jpg) |
+| ![Terminal](https://nrsuite.github.io/docs/assets/images/android/current/terminal.webp) | ![IR](https://nrsuite.github.io/docs/assets/images/android/current/ir-category.webp) | ![Settings](https://nrsuite.github.io/docs/assets/images/android/current/settings.webp) |
 
-Full gallery: [screenshots/README.md](screenshots/README.md).
+Full gallery: [NRSuite Docs — Android Screenshots](https://nrsuite.github.io/docs/android/screenshots/).
 
 ### In Use
 
 | Deauth module running | Phone + ESP32-S3 setup |
 |---|---|
-| ![Deauth module running over USB-OTG with ESP32-S3](screenshots/in-use-deauth-esp32s3.jpg) | ![NRSuite WiFi Attack modules with phone and ESP32-S3 connected](screenshots/in-use-wifi-attack-esp32s3.jpg) |
+| ![Deauth module running over USB-OTG with ESP32-S3](https://nrsuite.github.io/docs/assets/images/android/in-use/deauth-esp32s3.webp) | ![NRSuite WiFi Attack modules with phone and ESP32-S3 connected](https://nrsuite.github.io/docs/assets/images/android/in-use/wifi-attack-esp32s3.webp) |
 
 ### Hardware
 
 | USB hub + ESP32-S2 | ESP32-S3 SuperMini |
 |---|---|
-| ![USB hub and ESP32-S2 hardware setup](screenshots/hardware-setup-usb-hub-esp32-s2.jpg) | ![ESP32-S3 SuperMini hardware setup](screenshots/hardware-setup-esp32-s3-supermini.jpg) |
+| ![USB hub and ESP32-S2 hardware setup](https://nrsuite.github.io/docs/assets/images/android/hardware/usb-hub-esp32-s2.webp) | ![ESP32-S3 SuperMini hardware setup](https://nrsuite.github.io/docs/assets/images/android/hardware/esp32-s3-supermini.webp) |
 
 ---
 
@@ -265,7 +265,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for the full guide: branching model, PR
 **Short version:**
 
 - Open an issue before starting any non-trivial feature.
-- Branch from `develop`, not `main`.
+- Branch from `dev`, not `main`.
 - One feature or fix per PR.
 - Test on real hardware for anything touching USB serial, the flasher, or module screens.
 - Jamming features (RF/Wi-Fi/BLE denial-of-service transmission) will not be merged - see [CONTRIBUTING.md](./CONTRIBUTING.md).
