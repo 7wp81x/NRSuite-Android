@@ -9,6 +9,7 @@ import com.swp81x.nrsuite.MainViewModel
 import com.swp81x.nrsuite.RemotePortalFeature
 import com.swp81x.nrsuite.core.ble.BleScanOwner
 import com.swp81x.nrsuite.feature.ir.IrTransmitBackend
+import com.swp81x.nrsuite.feature.ir.api.IrRouteSupport
 import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.core.wifi.WIFI_2G_CHANNELS
@@ -62,16 +63,6 @@ internal fun rememberWifiRouteCapabilities(viewModel: MainViewModel): WifiRouteC
         )
     }
 }
-
-internal data class IrRouteSupport(
-    val connected: ConnectionState.Connected?,
-    val deviceFeatures: Set<String>,
-    val remoteIrReady: Boolean,
-    val remoteIrConfigReady: Boolean,
-    val replayBackendAvailable: Boolean,
-    val txChipLabel: String,
-    val rxChipLabel: String,
-)
 
 @Composable
 internal fun rememberIrRouteSupport(viewModel: MainViewModel): IrRouteSupport {

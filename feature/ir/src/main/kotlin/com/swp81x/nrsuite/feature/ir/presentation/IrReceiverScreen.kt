@@ -1,4 +1,4 @@
-package com.swp81x.nrsuite.ui
+package com.swp81x.nrsuite.feature.ir.presentation
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
