@@ -18,23 +18,12 @@ import com.swp81x.nrsuite.core.session.ConnectionState
 
 @Composable
 internal fun WifiConfigRoute(viewModel: MainViewModel) {
-    val context = LocalContext.current
     val wifi = rememberWifiRouteCapabilities(viewModel)
     val wifiBand by viewModel.wifiBand.collectAsState()
-    val exportDirectoryName by viewModel.exportDirectoryName.collectAsState()
-    val wifiCaptureDirectoryName by viewModel.wifiCaptureDirectoryName.collectAsState()
     val ouiRules by viewModel.ouiRules.collectAsState()
     val remoteAutoOpenWifiSettings by viewModel.remoteAutoOpenWifiSettings.collectAsState()
     val autoScanOnModuleOpen by viewModel.wifiAutoScanOnOpen.collectAsState()
     val resumeScanAfterModule by viewModel.wifiResumeScanAfterModule.collectAsState()
-    val wifiCaptureFolderPicker = rememberLauncherForActivityResult(
-        contract = OpenDocumentTreeWithFlags(),
-    ) { selection: TreeUriSelection? ->
-        if (selection != null) {
-            viewModel.setWifiCaptureDirectory(selection.uri, selection.grantFlags)
-        }
-    }
-
     WifiConfigScreen(
         connected = wifi.connected,
         band = wifiBand,
@@ -43,10 +32,6 @@ internal fun WifiConfigRoute(viewModel: MainViewModel) {
         fiveGhzUnavailableMessage = wifi.wifi5UnavailableMessage,
         onBandSelected = viewModel::setWifiBand,
         onCountrySelected = viewModel::setWifiCountry,
-        captureOutputLabel = wifiCaptureDirectoryName ?: "Global · $exportDirectoryName",
-        hasCustomCaptureOutput = wifiCaptureDirectoryName != null,
-        onChooseCaptureOutput = { wifiCaptureFolderPicker.launch(null) },
-        onResetCaptureOutput = { viewModel.setWifiCaptureDirectory(null) },
         ouiRules = ouiRules,
         onAddOuiRule = viewModel::addOuiRule,
         onDeleteOuiRule = viewModel::deleteOuiRule,

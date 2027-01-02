@@ -26,7 +26,9 @@ internal fun ModuleRouteHost(
 ) {
     val activeModule = modules.firstOrNull { it.id == activeModuleId }
     val screenAccentCategory = when (activeModuleId) {
-        "wifi_config" -> "WiFi"
+        // WiFi Config is a global settings surface; keep the NRSuite accent
+        // instead of the WiFi category violet.
+        "wifi_config" -> null
         "rfid_config" -> "RFID"
         "sensor_config" -> "Sensors"
         else -> moduleAccentCategory(activeModuleId, activeModule?.category)

@@ -76,6 +76,7 @@ import com.swp81x.nrsuite.startRemoteHandshakeCaptureImpl
 import com.swp81x.nrsuite.startRemoteWifiScanImpl
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.NrStatusAction
+import com.swp81x.nrsuite.ui.components.NrSectionLabel
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrOutline
@@ -216,25 +217,7 @@ internal fun RemotePmkidCaptureRoute(
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Column(Modifier.padding(14.dp)) {
-                    Text(
-                        text = "Association trigger",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = NrOnSurface,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Automatically sends an authentication and association " +
-                            "request with a randomized MAC to elicit the target AP's M1 PMKID. " +
-                            "The management AP will be taken offline during capture.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NrOnSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = "Capture timeout",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = NrOnSurface,
-                    )
+                    NrSectionLabel("Capture timeout")
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(30, 60, 120).forEach { seconds ->
@@ -483,10 +466,8 @@ private fun RemotePmkidResultCard(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
+                    NrSectionLabel(
                         text = "PMKID check",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = NrOnSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
                     RemotePmkidStatusLabel(statusLabel, statusColor)
@@ -528,7 +509,7 @@ private fun RemotePmkidResultCard(
 
             if (targetBssid.isNotBlank()) {
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("TARGET", style = MaterialTheme.typography.labelSmall, color = NrOnSurfaceVariant)
+                    NrSectionLabel("Target")
                     Text(
                         text = targetBssid,
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
@@ -552,38 +533,12 @@ private fun RemotePmkidResultCard(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onRefresh,
-                    enabled = !downloading,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text("Refresh status")
-                }
-                if (!status.reachable && !operation.isExpectedOffline) {
-                    OutlinedButton(
-                        onClick = onOpenWifiSettings,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Wifi,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text("Wi-Fi settings", maxLines = 1)
-                    }
-                }
-            }
+            RemoteCaptureActionButtons(
+                refreshing = downloading,
+                showWifiSettings = !status.reachable && !operation.isExpectedOffline,
+                onRefresh = onRefresh,
+                onOpenWifiSettings = onOpenWifiSettings,
+            )
         }
     }
 }

@@ -523,16 +523,6 @@ private fun NrugochiConfigCard(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Text(
-                        text = when {
-                            pmkidFirst && deauthAssist -> "PMKID-first + handshake fallback + deauth"
-                            pmkidFirst -> "PMKID-first + passive handshake fallback"
-                            deauthAssist -> "Channel hunting + deauth packets"
-                            else -> "Channel hunting + passive capture"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NrOnSurfaceVariant,
-                    )
                 }
                 IconButton(onClick = onToggleConfig) {
                     Icon(

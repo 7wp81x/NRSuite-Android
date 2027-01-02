@@ -464,7 +464,7 @@ internal val modules = listOf(
     ModuleCardSpec(
         id = "nrugochi",
         title = "NRuGochi",
-        description = "Pwnagotchi-style channel hunting with PMKID-first capture and handshake fallback.",
+        description = "Pwnagotchi-style channel hunting with PMKID-first capture.",
         icon = Icons.Default.TravelExplore,
         category = "WiFi Attacks",
         radio = "2.4GHz",
@@ -494,7 +494,7 @@ internal val modules = listOf(
     ModuleCardSpec(
         id = "client_presence",
         title = "Client Detector",
-        description = "Passively detect client management frames, with optional active reconnection triggering.",
+        description = "Passively detect clients, with optional active probing.",
         icon = Icons.Default.PersonSearch,
         category = "WiFi Defense",
         radio = "2.4GHz",
@@ -504,7 +504,7 @@ internal val modules = listOf(
     ModuleCardSpec(
         id = "wps_lock_detector",
         title = "WPS Lock Detector",
-        description = "Passively discover WPS access points and report locked, likely unlocked, or unknown lock state.",
+        description = "Discover WPS access points and report lock status.",
         icon = Icons.Default.Lock,
         category = "WiFi Defense",
         radio = "2.4 / 5 GHz",
@@ -514,7 +514,7 @@ internal val modules = listOf(
     ModuleCardSpec(
         id = "wps_attempt_detector",
         title = "WPS Attempt Detector",
-        description = "Passively observe WPS Identity/M1–M8 activity with source-MAC vendor and risk context.",
+        description = "Observe WPS identity/M1–M8 activity with risk context.",
         icon = Icons.Default.NotificationImportant,
         category = "WiFi Defense",
         radio = "2.4 / 5 GHz",

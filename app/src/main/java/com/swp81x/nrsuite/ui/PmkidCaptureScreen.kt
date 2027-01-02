@@ -70,6 +70,8 @@ import com.swp81x.nrsuite.ui.components.NrAnimatedVisibility
 import com.swp81x.nrsuite.ui.components.ScanTargetList
 import com.swp81x.nrsuite.ui.components.TargetScanButton
 import com.swp81x.nrsuite.ui.components.SelectedTargetInfoCard
+import com.swp81x.nrsuite.ui.components.NrSectionLabel
+import com.swp81x.nrsuite.ui.components.NrRowLabel
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrOutline
@@ -238,26 +240,12 @@ internal fun PmkidCaptureScreen(
                             )
 
                             Spacer(Modifier.height(12.dp))
-                            Text(
-                                text = "Association trigger",
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "Automatically sends an open-system authentication and " +
-                                    "association request with a randomized MAC to elicit an M1 " +
-                                    "PMKID from the target AP.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NrOnSurfaceVariant,
-                            )
-
-                            Spacer(Modifier.height(12.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(Modifier.weight(1f)) {
-                                    Text("Capture timeout", style = MaterialTheme.typography.labelLarge)
+                                    NrRowLabel("Capture timeout")
                                     Text(
                                         "Stop listening when no M1 PMKID is seen.",
                                         style = MaterialTheme.typography.bodySmall,
@@ -288,10 +276,9 @@ internal fun PmkidCaptureScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(Modifier.weight(1f)) {
-                                    Text("Auto PMKID", style = MaterialTheme.typography.bodyMedium)
+                                    NrRowLabel("Auto PMKID")
                                     Text(
-                                        "Scan nearby non-open networks and check each AP. " +
-                                            "Valid leaks are combined into one PCAP and one .22000 file.",
+                                        "Scan nearby non-open APs and combine valid leaks.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = NrOnSurfaceVariant,
                                     )
@@ -470,10 +457,8 @@ private fun AutoPmkidCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
+                NrSectionLabel(
                     text = "PMKID check",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = NrOnSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
                 PmkidStatusLabel(statusLabel, statusColor)
@@ -677,10 +662,8 @@ private fun PmkidResultCard(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
+                    NrSectionLabel(
                         text = "PMKID check",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = NrOnSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
                     PmkidStatusLabel(statusLabel, statusColor)
@@ -777,7 +760,7 @@ private fun PmkidResultCard(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("TARGET", style = MaterialTheme.typography.labelSmall, color = NrOnSurfaceVariant)
+                NrSectionLabel("Target")
                 Text(
                     text = if (targetBssid.isBlank()) "No target selected" else targetBssid,
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),

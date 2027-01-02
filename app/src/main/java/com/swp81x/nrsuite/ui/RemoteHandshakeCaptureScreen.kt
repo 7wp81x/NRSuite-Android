@@ -58,6 +58,7 @@ import com.swp81x.nrsuite.core.network.RemoteCaptureKind
 import com.swp81x.nrsuite.core.network.RemoteCaptureOperationPhase
 import com.swp81x.nrsuite.core.network.RemoteCaptureOperationState
 import com.swp81x.nrsuite.core.network.RemoteHandshakeCaptureStatus
+import com.swp81x.nrsuite.core.network.RemoteReadiness
 import com.swp81x.nrsuite.core.network.buildRemoteReadinessInput
 import com.swp81x.nrsuite.core.network.resolveRemoteCaptureActionGate
 import com.swp81x.nrsuite.core.network.resolveRemoteReadiness
@@ -71,6 +72,7 @@ import com.swp81x.nrsuite.startRemoteWifiScanImpl
 import com.swp81x.nrsuite.takePendingRemoteHandshakeTarget
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.NrStatusAction
+import com.swp81x.nrsuite.ui.components.NrSectionLabel
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
@@ -140,6 +142,16 @@ internal fun RemoteHandshakeCaptureScreen(
         apiCheckDetail = networkApiCheck.detail,
     )
     val canStart = gate.canStart && !status.captureActive
+    val hasActiveCaptureOperation =
+        operation.phase == RemoteCaptureOperationPhase.CAPTURE_REQUESTED ||
+            operation.phase == RemoteCaptureOperationPhase.MANAGEMENT_AP_OFFLINE_EXPECTED ||
+            operation.phase == RemoteCaptureOperationPhase.CAPTURE_RUNNING ||
+            operation.phase == RemoteCaptureOperationPhase.WAITING_FOR_MANAGEMENT_AP ||
+            operation.phase == RemoteCaptureOperationPhase.RECONNECTED
+    val showHandshakeStatus = readiness == RemoteReadiness.READY ||
+        hasActiveCaptureOperation ||
+        status.captureActive ||
+        status.handshakeReady
 
     LaunchedEffect(Unit) {
         // Consume a one-shot target passed from the Evil Twin screen.
@@ -200,13 +212,15 @@ internal fun RemoteHandshakeCaptureScreen(
                 onTimeoutChange = { timeoutSeconds = it },
             )
 
-            RemoteHandshakeStatusCard(
-                status = status,
-                operation = operation,
-                downloading = downloading,
-                onRefresh = viewModel::refreshRemoteHandshakeCaptureImpl,
-                onOpenWifiSettings = { openRemoteWifiSettings(activityContext) },
-            )
+            if (showHandshakeStatus) {
+                RemoteHandshakeStatusCard(
+                    status = status,
+                    operation = operation,
+                    downloading = downloading,
+                    onRefresh = viewModel::refreshRemoteHandshakeCaptureImpl,
+                    onOpenWifiSettings = { openRemoteWifiSettings(activityContext) },
+                )
+            }
 
             RemoteCaptureArtifactPanel(
                 kind = RemoteCaptureKind.HANDSHAKE,
@@ -344,7 +358,7 @@ private fun CaptureModeCard(
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(Modifier.padding(14.dp)) {
-            Text("Capture mode", style = MaterialTheme.typography.labelLarge)
+            NrSectionLabel("Capture mode")
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 NrFilterChip(
@@ -368,7 +382,7 @@ private fun CaptureModeCard(
                 color = if (active) StatusAmber else NrOnSurfaceVariant,
             )
             Spacer(Modifier.height(12.dp))
-            Text("Timeout", style = MaterialTheme.typography.labelLarge)
+            NrSectionLabel("Timeout")
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(15, 30, 60).forEach { seconds ->
@@ -397,7 +411,8 @@ private fun RemoteHandshakeStatusCard(
         expectedOffline -> StatusAmber
         status.captureActive -> StatusAmber
         status.reachable -> StatusNeutral
-        else -> StatusRed
+        status.error.isNotBlank() -> StatusRed
+        else -> StatusNeutral
     }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var localDeadlineMs by remember { mutableLongStateOf(0L) }
@@ -452,7 +467,7 @@ private fun RemoteHandshakeStatusCard(
             "No handshake captured"
         status.reachable && status.bssid.isNotBlank() -> "Ready to capture"
         status.reachable -> "Ready"
-        else -> "Reconnect needed"
+        else -> "Status unavailable"
     }
     val statusMessage = when {
         operation.isWaitingForReconnect ->
@@ -527,11 +542,7 @@ private fun RemoteHandshakeStatusCard(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Text(
-                        text = "Handshake progress",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = NrOnSurfaceVariant,
-                    )
+                    NrSectionLabel("Handshake progress")
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -591,20 +602,12 @@ private fun RemoteHandshakeStatusCard(
                     )
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onRefresh, enabled = !downloading) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Refresh status")
-                }
-                if (!status.reachable && !operation.isExpectedOffline) {
-                    OutlinedButton(onClick = onOpenWifiSettings) {
-                        Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Wi-Fi settings")
-                    }
-                }
-            }
+            RemoteCaptureActionButtons(
+                refreshing = downloading,
+                showWifiSettings = !status.reachable && !operation.isExpectedOffline,
+                onRefresh = onRefresh,
+                onOpenWifiSettings = onOpenWifiSettings,
+            )
         }
     }
 }

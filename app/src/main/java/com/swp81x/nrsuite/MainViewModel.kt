@@ -285,9 +285,9 @@ class MainViewModel(internal val app: Application) {
     )
     internal val wifiToolPreferences = WifiToolPreferences(app)
     internal val wordlistGeneratorPreferences = WordlistGeneratorPreferences(app)
-    internal val _wifiAutoScanOnOpen = MutableStateFlow(false)
+    internal val _wifiAutoScanOnOpen = MutableStateFlow(true)
     val wifiAutoScanOnOpen: StateFlow<Boolean> = _wifiAutoScanOnOpen.asStateFlow()
-    internal val _wifiResumeScanAfterModule = MutableStateFlow(false)
+    internal val _wifiResumeScanAfterModule = MutableStateFlow(true)
     val wifiResumeScanAfterModule: StateFlow<Boolean> = _wifiResumeScanAfterModule.asStateFlow()
     internal val _wifiContinuousScanActive = MutableStateFlow(false)
     val wifiContinuousScanActive: StateFlow<Boolean> = _wifiContinuousScanActive.asStateFlow()
@@ -2264,47 +2264,19 @@ class MainViewModel(internal val app: Application) {
     }
 
     fun setWifiCaptureDirectory(uri: Uri?, grantFlags: Int = 0) {
-        if (uri == null) {
-            _wifiCaptureDirectory.value = null
-            _wifiCaptureDirectoryName.value = null
-            preferences.edit().remove(PREF_WIFI_CAPTURE_DIRECTORY).apply()
-            appendLog("WiFi capture output reset to the global NRSuite root.")
-            return
-        }
-        val resolver = app.contentResolver
-        val requestedFlags = grantFlags and (
-            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        )
-        val issue = if (requestedFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0) {
-            "Android did not grant read access to the WiFi capture folder."
-        } else {
-            runCatching {
-                resolver.takePersistableUriPermission(uri, requestedFlags)
-            }.exceptionOrNull()?.let { error ->
-                appendLog(
-                    "WiFi capture folder grant failed: " +
-                        "${error.javaClass.simpleName}: ${error.message}",
-                    level = LogLevel.ERROR,
-                )
-                "Android did not retain permission for the WiFi capture folder."
-            } ?: validateTreeAccess(uri, requireWrite = true)
-        }
-        if (issue != null) {
-            _toastMessage.value = issue
-            appendLog(issue, level = LogLevel.ERROR)
-            return
-        }
-        _wifiCaptureDirectory.value = uri
-        _wifiCaptureDirectoryName.value = displayNameForTreeUri(uri)
-        preferences.edit().putString(PREF_WIFI_CAPTURE_DIRECTORY, uri.toString()).apply()
-        appendLog("WiFi capture output: ${_wifiCaptureDirectoryName.value}")
+        // WiFi capture output is fixed to the global NRSuite root. Keep this
+        // entry point as a no-op reset so any legacy caller clears overrides.
+        _wifiCaptureDirectory.value = null
+        _wifiCaptureDirectoryName.value = null
+        preferences.edit().remove(PREF_WIFI_CAPTURE_DIRECTORY).apply()
     }
 
     private fun loadWifiCaptureDirectory() {
-        val stored = preferences.getString(PREF_WIFI_CAPTURE_DIRECTORY, null) ?: return
-        val uri = runCatching { Uri.parse(stored) }.getOrNull() ?: return
-        _wifiCaptureDirectory.value = uri
-        _wifiCaptureDirectoryName.value = displayNameForTreeUri(uri)
+        // Clear legacy custom capture-folder overrides and always use the
+        // global NRSuite export root.
+        _wifiCaptureDirectory.value = null
+        _wifiCaptureDirectoryName.value = null
+        preferences.edit().remove(PREF_WIFI_CAPTURE_DIRECTORY).apply()
     }
 
     fun refreshDevices() = this.refreshDevicesImpl()

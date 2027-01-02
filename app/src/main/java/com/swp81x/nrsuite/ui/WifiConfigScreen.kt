@@ -13,18 +13,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,7 +28,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.core.session.ConnectionState
@@ -56,18 +51,14 @@ fun WifiConfigScreen(
     fiveGhzUnavailableMessage: String,
     onBandSelected: (WifiBand) -> Unit,
     onCountrySelected: (String) -> Unit,
-    captureOutputLabel: String,
-    hasCustomCaptureOutput: Boolean,
-    onChooseCaptureOutput: () -> Unit,
-    onResetCaptureOutput: () -> Unit,
     ouiRules: List<OuiRule> = emptyList(),
     onAddOuiRule: (ouiPrefix: String, label: String, action: OuiRuleAction) -> Unit = { _, _, _ -> },
     onDeleteOuiRule: (id: String) -> Unit = {},
     remoteAutoOpenWifiSettings: Boolean = false,
     onRemoteAutoOpenWifiSettingsChange: (Boolean) -> Unit = {},
-    autoScanOnModuleOpen: Boolean = false,
+    autoScanOnModuleOpen: Boolean = true,
     onAutoScanOnModuleOpenChange: (Boolean) -> Unit = {},
-    resumeScanAfterModule: Boolean = false,
+    resumeScanAfterModule: Boolean = true,
     onResumeScanAfterModuleChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -154,12 +145,6 @@ fun WifiConfigScreen(
                 modifier = Modifier.fillMaxWidth().padding(14.dp),
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = Icons.Default.Wifi,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(end = 10.dp),
-                )
                 Column(Modifier.weight(1f)) {
                     Text("Remote connectivity", fontWeight = FontWeight.SemiBold)
                     Text(
@@ -172,48 +157,6 @@ fun WifiConfigScreen(
                     checked = remoteAutoOpenWifiSettings,
                     onCheckedChange = onRemoteAutoOpenWifiSettingsChange,
                 )
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = NrSurface),
-            shape = RoundedCornerShape(12.dp),
-        ) {
-            Column(Modifier.padding(14.dp)) {
-                Text("Capture output", fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "WiFi captures use the global NRSuite root by default. " +
-                        "You can choose a separate folder for Packet Capture PCAP files. " +
-                        "Files are saved under Pcap/Captures, Pcap/Handshakes, or Pcap/NRuGochi.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NrOnSurfaceVariant,
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = captureOutputLabel,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                        ),
-                        color = if (hasCustomCaptureOutput) NrOnSurfaceVariant else StatusAmber,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = onChooseCaptureOutput) {
-                        Text("Choose")
-                    }
-                }
-                if (hasCustomCaptureOutput) {
-                    TextButton(onClick = onResetCaptureOutput) {
-                        Text("Use global root")
-                    }
-                }
             }
         }
 

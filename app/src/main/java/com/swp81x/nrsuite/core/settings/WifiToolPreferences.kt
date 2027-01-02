@@ -9,8 +9,8 @@ data class StoredWifiAsset(
 )
 
 data class StoredWifiScanPreferences(
-    val autoScanOnModuleOpen: Boolean = false,
-    val resumeScanAfterModule: Boolean = false,
+    val autoScanOnModuleOpen: Boolean = true,
+    val resumeScanAfterModule: Boolean = true,
 )
 
 data class StoredWifiAutoAuditConfig(
@@ -37,8 +37,8 @@ class WifiToolPreferences(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun loadWifiScanPreferences(): StoredWifiScanPreferences = StoredWifiScanPreferences(
-        autoScanOnModuleOpen = preferences.getBoolean(KEY_SCAN_AUTO_OPEN, false),
-        resumeScanAfterModule = preferences.getBoolean(KEY_SCAN_RESUME_AFTER_MODULE, false),
+        autoScanOnModuleOpen = preferences.getBoolean(KEY_SCAN_AUTO_OPEN, true),
+        resumeScanAfterModule = preferences.getBoolean(KEY_SCAN_RESUME_AFTER_MODULE, true),
     )
 
     fun saveWifiScanPreferences(config: StoredWifiScanPreferences) {

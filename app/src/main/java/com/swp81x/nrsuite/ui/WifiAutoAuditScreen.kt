@@ -92,6 +92,7 @@ import com.swp81x.nrsuite.ui.components.ScanButtonContent
 import com.swp81x.nrsuite.ui.components.TargetScanButton
 import com.swp81x.nrsuite.ui.components.SelectedTargetInfoCard
 import com.swp81x.nrsuite.ui.components.TargetListEmptyCard
+import com.swp81x.nrsuite.ui.components.NrSectionLabel
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrSurface
@@ -615,11 +616,7 @@ private fun AuditSetupCard(
 
             NrAnimatedVisibility(visible = setupExpanded && !state.running) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Target network",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = NrOnSurfaceVariant,
-                    )
+                    NrSectionLabel("Target network")
                     TargetScanButton(
                         scanActive = scanActive,
                         scanning = state.scanning,
@@ -678,17 +675,13 @@ private fun AuditSetupCard(
                     }
 
 
-                    Text(
-                        text = "Attack plans",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = NrOnSurfaceVariant,
-                    )
+                    NrSectionLabel("Attack plans")
                     ConfigSwitchRow(
                         title = "WPS Pixie",
                         supporting = if (state.target?.wps == true) {
-                            "Try WPS Pixie when the target advertises WPS."
+                            "Only when the target advertises WPS."
                         } else {
-                            "Select a WPS-enabled target to enable this plan."
+                            "Select a WPS-enabled target first."
                         },
                         checked = state.wpsPixieEnabled,
                         onCheckedChange = onWpsPixieEnabledChange,
@@ -697,8 +690,7 @@ private fun AuditSetupCard(
 
                     ConfigSwitchRow(
                         title = "PMKID capture",
-                        supporting = "Run a 60-second M1 PMKID capture before handshake capture. " +
-                            "A valid non-zero PMKID skips handshake capture and is verified by the cracker.",
+                        supporting = "60s M1 PMKID capture before handshake.",
                         checked = state.pmkidEnabled,
                         onCheckedChange = onPmkidEnabledChange,
                         enabled = true,
@@ -706,7 +698,7 @@ private fun AuditSetupCard(
 
                     ConfigSwitchRow(
                         title = "WPA/WPA2 cracker",
-                        supporting = "Handshake capture followed by the local offline cracker.",
+                        supporting = "Capture handshake, then crack offline.",
                         checked = state.crackerEnabled,
                         onCheckedChange = onCrackerEnabledChange,
                         enabled = true,
@@ -724,7 +716,7 @@ private fun AuditSetupCard(
 
                     ConfigSwitchRow(
                         title = "Evil Twin fallback",
-                        supporting = "Fallback only · validates captured credentials · requires confirmation.",
+                        supporting = "Fallback only · requires confirmation.",
                         checked = state.evilTwinEnabled,
                         onCheckedChange = onEvilTwinEnabledChange,
                         enabled = true,
@@ -810,9 +802,9 @@ private fun AuditSetupCard(
                             ConfigSwitchRow(
                                 title = "Deauth assist",
                                 supporting = if (state.deauthAssistEnabled) {
-                                    "Actively sends a targeted deauth burst and retries during capture."
+                                    "Sends targeted deauth bursts during capture."
                                 } else {
-                                    "Passive capture only. No deauthentication frames are sent."
+                                    "Passive capture only."
                                 },
                                 checked = state.deauthAssistEnabled,
                                 onCheckedChange = onDeauthAssistEnabledChange,
@@ -973,6 +965,8 @@ private fun ConfigSwitchRow(
                 text = supporting,
                 style = MaterialTheme.typography.bodySmall,
                 color = NrOnSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(Modifier.width(8.dp))
@@ -1014,16 +1008,6 @@ private fun AttackStagesCard(
                         text = "Attack stages",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = when {
-                            state.stopping -> "Cleaning up modules…"
-                            state.running -> state.currentStage?.label ?: "Finishing…"
-                            state.stages.any() -> "Stage results and diagnostics"
-                            else -> "The workflow expands the active stage automatically."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NrOnSurfaceVariant,
                     )
                 }
                 if (state.running && !autoFollowStage && !state.stopping) {
@@ -1503,12 +1487,7 @@ private fun AuditResultCard(
 
 @Composable
 private fun DetailSectionTitle(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.Medium,
-        color = MaterialTheme.colorScheme.primary,
-    )
+    NrSectionLabel(title)
 }
 
 @Composable

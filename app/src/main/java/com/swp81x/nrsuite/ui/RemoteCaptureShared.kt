@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -341,6 +342,52 @@ internal fun RemoteTargetPicker(
     }
 }
 
+/** Shared equal-width Refresh / Wi-Fi settings actions for remote capture cards. */
+@Composable
+internal fun RemoteCaptureActionButtons(
+    refreshing: Boolean,
+    showWifiSettings: Boolean,
+    onRefresh: () -> Unit,
+    onOpenWifiSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedButton(
+            onClick = onRefresh,
+            enabled = !refreshing,
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.Refresh,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text("Refresh", maxLines = 1, softWrap = false)
+        }
+        if (showWifiSettings) {
+            OutlinedButton(
+                onClick = onOpenWifiSettings,
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Wifi,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text("Wi-Fi settings", maxLines = 1, softWrap = false)
+            }
+        }
+    }
+}
+
 /** Explicit management-AP transition/reconnect card shared by both capture screens. */
 @Composable
 internal fun RemoteCaptureOperationCard(
@@ -351,7 +398,9 @@ internal fun RemoteCaptureOperationCard(
 ) {
     if (operation.phase == RemoteCaptureOperationPhase.READY ||
         operation.phase == RemoteCaptureOperationPhase.CAPTURE_RESULT_SYNCED ||
-        operation.phase == RemoteCaptureOperationPhase.CANCELLED
+        operation.phase == RemoteCaptureOperationPhase.CANCELLED ||
+        (operation.phase == RemoteCaptureOperationPhase.FAILED &&
+            operation.failure == RemoteCaptureFailureKind.REMOTE_MODE_OFF)
     ) {
         return
     }
