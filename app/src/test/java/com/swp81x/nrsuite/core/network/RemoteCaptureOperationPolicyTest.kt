@@ -157,6 +157,36 @@ class RemoteCaptureOperationPolicyTest {
     }
 
     @Test
+    fun `remote pmkid capture requires firmware capability advertisement`() {
+        assertTrue(isRemoteCaptureFeatureSupported(RemoteCaptureKind.HANDSHAKE, emptySet()))
+        assertFalse(isRemoteCaptureFeatureSupported(RemoteCaptureKind.PMKID, emptySet()))
+        assertTrue(
+            isRemoteCaptureFeatureSupported(
+                RemoteCaptureKind.PMKID,
+                setOf("remote_pmkid"),
+            ),
+        )
+
+        val unsupported = resolveRemoteCaptureActionGate(
+            readiness = RemoteReadiness.READY,
+            operation = RemoteCaptureOperationState(),
+            scanning = false,
+            scanBusy = false,
+            captureBusy = false,
+            downloading = false,
+            hasTarget = true,
+            requiredFeatureSupported = false,
+            missingFeatureMessage = "Firmware does not advertise remote PMKID capture.",
+        )
+        assertFalse(unsupported.canScan)
+        assertFalse(unsupported.canStart)
+        assertEquals(
+            "Firmware does not advertise remote PMKID capture.",
+            unsupported.disabledReason,
+        )
+    }
+
+    @Test
     fun `remote target presentation includes optional vendor and wps`() {
         val selection = RemoteWifiNetwork(
             ssid = "Lab AP",

@@ -124,6 +124,20 @@ fun resolveRemoteArtifactPresentation(
     )
 }
 
+/**
+ * Returns whether the paired firmware advertises the capability required by
+ * the selected remote capture mode. Handshake capture is always supported by
+ * the Remote Capture v2 API; PMKID capture requires the additive
+ * `remote_pmkid` capability flag.
+ */
+fun isRemoteCaptureFeatureSupported(
+    kind: RemoteCaptureKind,
+    features: Set<String>,
+): Boolean = when (kind) {
+    RemoteCaptureKind.HANDSHAKE -> true
+    RemoteCaptureKind.PMKID -> "remote_pmkid" in features
+}
+
 data class RemoteCaptureActionGate(
     val canScan: Boolean,
     val canStart: Boolean,
@@ -140,6 +154,9 @@ fun resolveRemoteCaptureActionGate(
     downloading: Boolean,
     hasTarget: Boolean,
     apiCheckDetail: String = "",
+    requiredFeatureSupported: Boolean = true,
+    missingFeatureMessage: String =
+        "This firmware does not advertise the required remote capture capability.",
 ): RemoteCaptureActionGate {
     val readinessCopy = remoteReadinessCopy(readiness, apiCheckDetail)
     if (readiness != RemoteReadiness.READY) {
@@ -147,6 +164,13 @@ fun resolveRemoteCaptureActionGate(
             canScan = false,
             canStart = false,
             disabledReason = readinessCopy.message,
+        )
+    }
+    if (!requiredFeatureSupported) {
+        return RemoteCaptureActionGate(
+            canScan = false,
+            canStart = false,
+            disabledReason = missingFeatureMessage,
         )
     }
     val blockedByOperation = operation.isInProgress || captureBusy

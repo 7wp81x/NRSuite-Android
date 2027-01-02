@@ -62,6 +62,7 @@ import com.swp81x.nrsuite.core.network.RemoteCaptureOperationPhase
 import com.swp81x.nrsuite.core.network.RemoteCaptureOperationState
 import com.swp81x.nrsuite.core.network.RemoteHandshakeCaptureStatus
 import com.swp81x.nrsuite.core.network.buildRemoteReadinessInput
+import com.swp81x.nrsuite.core.network.isRemoteCaptureFeatureSupported
 import com.swp81x.nrsuite.core.network.resolveRemoteCaptureActionGate
 import com.swp81x.nrsuite.core.network.resolveRemoteReadiness
 import com.swp81x.nrsuite.core.network.toTargetSelection
@@ -135,6 +136,14 @@ internal fun RemotePmkidCaptureRoute(
         captureStatusReachable = status.reachable,
     )
     val readiness = resolveRemoteReadiness(readinessInput)
+    // An empty feature set means the Remote API check has not populated
+    // capabilities yet; keep the UI neutral until a real feature list arrives.
+    // The ViewModel still enforces the strict capability check before dispatch.
+    val remotePmkidFeatureSupported = networkApiCheck.features.isEmpty() ||
+        isRemoteCaptureFeatureSupported(
+            kind = RemoteCaptureKind.PMKID,
+            features = networkApiCheck.features,
+        )
     val gate = resolveRemoteCaptureActionGate(
         readiness = readiness,
         operation = operation,
@@ -144,6 +153,9 @@ internal fun RemotePmkidCaptureRoute(
         downloading = downloading,
         hasTarget = targetSelection.value.hasTarget,
         apiCheckDetail = networkApiCheck.detail,
+        requiredFeatureSupported = remotePmkidFeatureSupported,
+        missingFeatureMessage = "Firmware does not advertise remote PMKID capture. " +
+            "Pair firmware 1.1.0-beta.2 or newer.",
     )
     val canStart = gate.canStart && !status.captureActive
 

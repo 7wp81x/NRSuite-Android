@@ -36,6 +36,7 @@ import com.swp81x.nrsuite.core.network.RemotePortalStatus
 import com.swp81x.nrsuite.core.network.RemotePortalSubmissionEntry
 import com.swp81x.nrsuite.core.network.RemoteWifiNetwork
 import com.swp81x.nrsuite.core.network.RemoteWifiScanState
+import com.swp81x.nrsuite.core.network.isRemoteCaptureFeatureSupported
 import com.swp81x.nrsuite.core.network.normalizeNetworkApiBaseUrl
 import com.swp81x.nrsuite.core.portal.PortalHtmlRenderer
 import com.swp81x.nrsuite.core.portal.PortalSessionMetrics
@@ -941,8 +942,13 @@ internal fun MainViewModel.startRemoteHandshakeCaptureImpl(
         _toastMessage.value = "Remote API is not paired. Verify the API key over USB first."
         return
     }
-    val nowMs = System.currentTimeMillis()
     val kind = if (pmkidMode) RemoteCaptureKind.PMKID else RemoteCaptureKind.HANDSHAKE
+    if (!isRemoteCaptureFeatureSupported(kind, _networkApiCheck.value.features)) {
+        _toastMessage.value = "Firmware does not advertise remote PMKID capture. " +
+            "Pair firmware 1.1.0-beta.2 or newer."
+        return
+    }
+    val nowMs = System.currentTimeMillis()
     val safeTimeout = timeoutMs.coerceIn(5_000, 120_000)
     val safeChannel = normalizeWifiChannel(channel, 6)
     val effectiveDeauth = if (pmkidMode) false else active
