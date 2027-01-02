@@ -7,6 +7,8 @@ Shared NRSuite Compose design system.
 - Color tokens and category colors
 - Material theme, typography, shapes, and system-bar handling
 - Shared design primitives consumed by `:app` and feature modules
+- Semantic action buttons (`NrPrimaryButton`, `NrSecondaryButton`, `NrQuietButton`,
+  `NrDangerButton`, `NrStatusButton`), `NrFilterChip`, and `RoundedTabRow`
 
 ## Boundaries
 
