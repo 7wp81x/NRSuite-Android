@@ -1,4 +1,4 @@
-package com.swp81x.nrsuite.service
+package com.swp81x.nrsuite.feature.ir.service
 
 import android.app.Service
 import android.content.Context
@@ -6,12 +6,12 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import androidx.core.content.ContextCompat
-import com.swp81x.nrsuite.core.notifications.NrSuiteNotifications
+import com.swp81x.nrsuite.feature.ir.IrNotifications
 
 /**
  * Keeps the process alive while a large IR database download/extraction is in
- * progress. Progress text is updated through NrSuiteNotifications using the
- * same notification ID.
+ * progress. Progress text is updated through [IrNotifications] using the same
+ * notification ID.
  */
 class IrDatabaseForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -22,10 +22,11 @@ class IrDatabaseForegroundService : Service() {
             return START_NOT_STICKY
         }
         val text = intent?.getStringExtra(EXTRA_TEXT) ?: "Preparing IR database..."
+        IrNotifications.ensureChannels(this)
         runCatching {
             startForeground(
-                NrSuiteNotifications.irDatabaseNotificationId(),
-                NrSuiteNotifications.buildIrDatabaseNotification(
+                IrNotifications.irDatabaseNotificationId(),
+                IrNotifications.buildIrDatabaseNotification(
                     context = this,
                     title = "NRSuite IR database",
                     text = text,

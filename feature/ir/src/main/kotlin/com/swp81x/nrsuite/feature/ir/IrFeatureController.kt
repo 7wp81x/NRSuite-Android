@@ -10,6 +10,7 @@ import androidx.documentfile.provider.DocumentFile
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.feature.ir.api.IrFeatureApi
 import com.swp81x.nrsuite.feature.ir.api.IrFeatureHost
+import com.swp81x.nrsuite.feature.ir.service.IrDatabaseForegroundService
 import java.io.File
 import java.io.IOException
 import java.util.Collections
@@ -393,7 +394,7 @@ internal class IrFeatureController(
                             "Button ${state.currentIndex + 1}/${state.candidates.size} · " +
                                 "${it.remoteName} · ${displayIrName(it.buttonName)} · $mode"
                         } ?: "Preparing candidates..."
-                        host.notifySearchProgress(title = if (state.runState == IrSearchRunState.PAUSED) {
+                        IrNotifications.notifySearchProgress(context = context, title = if (state.runState == IrSearchRunState.PAUSED) {
                                 "IR Finder paused"
                             } else {
                                 "IR Finder running"
@@ -410,7 +411,7 @@ internal class IrFeatureController(
                                 IrSearchRunState.ERROR -> "IR Finder error"
                                 else -> "IR Finder stopped"
                             }
-                            host.notifySearchResult(title = title, text = state.errorMessage ?: state.message ?: title)
+                            IrNotifications.notifySearchResult(context = context, title = title, text = state.errorMessage ?: state.message ?: title)
                         }
                         lastIrSearchNotificationState = state.runState
                     }
@@ -533,7 +534,7 @@ internal class IrFeatureController(
             currentFile = "Discovering IR files...",
         )
         toastMessage = "Scanning IR library..."
-        host.startDatabaseForegroundService("Scanning IR library...")
+        IrDatabaseForegroundService.start(context, "Scanning IR library...")
         updateIrDatabaseNotification(
             title = "IR library scan",
             text = "Scanning the IR library...",
@@ -611,7 +612,7 @@ internal class IrFeatureController(
                 _irImporting.value = false
                 _irScanProgress.value = null
                 irScanJob = null
-                host.stopDatabaseForegroundService()
+                IrDatabaseForegroundService.stop(context)
             }
         }
     }
@@ -1594,7 +1595,7 @@ internal class IrFeatureController(
         irDatabaseJob = scope.launch(Dispatchers.IO) {
             var foregroundStarted = false
             try {
-                host.startDatabaseForegroundService("Preparing Flipper-IRDB...")
+                IrDatabaseForegroundService.start(context, "Preparing Flipper-IRDB...")
                 foregroundStarted = true
                 var archiveVersion = _irDatabaseMetadata.value?.archiveVersion.orEmpty()
                 if (forceDownload || !archive.exists()) {
@@ -1702,7 +1703,7 @@ internal class IrFeatureController(
                 )
                 Log.e("IrRemote", "IRDB operation failed", t)
             } finally {
-                if (foregroundStarted) host.stopDatabaseForegroundService()
+                if (foregroundStarted) IrDatabaseForegroundService.stop(context)
                 irDatabaseJob = null
             }
         }
@@ -1844,7 +1845,7 @@ internal class IrFeatureController(
             var foregroundStarted = false
             var tempZip: File? = null
             try {
-                host.startDatabaseForegroundService("Importing IR ZIP...")
+                IrDatabaseForegroundService.start(context, "Importing IR ZIP...")
                 foregroundStarted = true
                 val displayName = host.queryDocumentDisplayName(uri) ?: "IR-import.zip"
                 val archiveSize = host.queryDocumentSize(uri)
@@ -2003,7 +2004,7 @@ internal class IrFeatureController(
                 Log.e("IrRemote", "IR ZIP import failed", t)
             } finally {
                 tempZip?.delete()
-                if (foregroundStarted) host.stopDatabaseForegroundService()
+                if (foregroundStarted) IrDatabaseForegroundService.stop(context)
                 irDatabaseJob = null
             }
         }
@@ -2070,7 +2071,8 @@ internal class IrFeatureController(
         progressPercent: Int? = null,
         indeterminate: Boolean = false,
     ) {
-        host.notifyDatabaseProgress(
+        IrNotifications.notifyDatabaseProgress(
+            context = context,
             title = title,
             text = text,
             progressPercent = progressPercent,

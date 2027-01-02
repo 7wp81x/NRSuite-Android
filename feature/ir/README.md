@@ -13,12 +13,12 @@ IR feature module for the NRSuite Android app.
   state controller (`IrFeatureController`), which owns IR state/actions and
   receives app platform services through a narrow host boundary
 - `presentation/` Compose screens, routes, and feature-specific UI components
+- IR foreground service, notification helpers, and `ic_stat_ir` resource
 
 ## Target structure
 
-The foreground service and IR notification glue remain in `:app` as platform
-wiring for now; they can move once shared notification infrastructure lands in
-a core module.
+The app composition root still supplies storage, USB-session, and Remote Mode
+API adapters through `IrFeatureHost`.
 
 ```text
 feature/ir/

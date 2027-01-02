@@ -18,8 +18,8 @@ data class IrRemoteHttpResult(
  * Narrow platform/services boundary implemented by the app composition root.
  *
  * This keeps :feature:ir independent of MainViewModel, SAF pickers, network API
- * credentials, notifications, and foreground services while preserving the
- * existing IR behavior.
+ * credentials and remote API transport while preserving the existing IR
+ * behavior.
  */
 interface IrFeatureHost {
     val appContext: Context
@@ -46,16 +46,4 @@ interface IrFeatureHost {
         body: JSONObject,
         timeoutMs: Int,
     ): IrRemoteHttpResult?
-
-    fun startDatabaseForegroundService(text: String)
-    fun stopDatabaseForegroundService()
-    fun notifyDatabaseProgress(
-        title: String,
-        text: String,
-        progressPercent: Int?,
-        indeterminate: Boolean,
-    )
-    fun notifyDatabaseResult(title: String, text: String)
-    fun notifySearchProgress(title: String, text: String, progressPercent: Int?)
-    fun notifySearchResult(title: String, text: String)
 }

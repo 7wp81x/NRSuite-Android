@@ -29,6 +29,7 @@ android {
 dependencies {
     api(project(":core:device"))
     implementation(project(":core:designsystem"))
+    implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.documentfile)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.activity.compose)

@@ -4,18 +4,16 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
 import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
-import com.swp81x.nrsuite.core.notifications.NrSuiteNotifications
 import com.swp81x.nrsuite.core.session.NrSession
 import com.swp81x.nrsuite.feature.ir.api.IrFeatureHost
 import com.swp81x.nrsuite.feature.ir.api.IrRemoteHttpResult
-import com.swp81x.nrsuite.service.IrDatabaseForegroundService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
 
 /**
- * Wires MainViewModel's existing storage, USB session, Remote Mode API,
- * notification, and foreground-service helpers into :feature:ir.
+ * Wires MainViewModel's existing storage, USB session, and Remote Mode API
+ * helpers into :feature:ir.
  *
  * The IR feature itself does not depend on MainViewModel or app-only models.
  */
@@ -92,49 +90,5 @@ internal class MainViewModelIrHost(
             timeoutMs = timeoutMs,
         ) ?: return null
         return IrRemoteHttpResult(code = response.code, body = response.body)
-    }
-
-    override fun startDatabaseForegroundService(text: String) {
-        IrDatabaseForegroundService.start(viewModel.app, text)
-    }
-
-    override fun stopDatabaseForegroundService() {
-        IrDatabaseForegroundService.stop(viewModel.app)
-    }
-
-    override fun notifyDatabaseProgress(
-        title: String,
-        text: String,
-        progressPercent: Int?,
-        indeterminate: Boolean,
-    ) {
-        NrSuiteNotifications.notifyIrDatabaseProgress(
-            context = viewModel.app,
-            title = title,
-            text = text,
-            progressPercent = progressPercent,
-            indeterminate = indeterminate,
-        )
-    }
-
-    override fun notifyDatabaseResult(title: String, text: String) {
-        NrSuiteNotifications.notifyIrDatabaseResult(viewModel.app, title, text)
-    }
-
-    override fun notifySearchProgress(
-        title: String,
-        text: String,
-        progressPercent: Int?,
-    ) {
-        NrSuiteNotifications.notifyIrSearchProgress(
-            context = viewModel.app,
-            title = title,
-            text = text,
-            progressPercent = progressPercent,
-        )
-    }
-
-    override fun notifySearchResult(title: String, text: String) {
-        NrSuiteNotifications.notifyIrSearchResult(viewModel.app, title, text)
     }
 }
