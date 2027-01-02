@@ -9,19 +9,21 @@ IR feature module for the NRSuite Android app.
 - IR database download, extraction, metadata, and remote index stores
 - Phone IR transmitter adapter
 - IR unit tests
-- `api/IrFeatureApi`, `api/IrFeatureHost`, and the feature state controller
-  (`IrFeatureController`), which owns IR state/actions and receives app
-  platform services through a narrow host boundary
+- `api/IrFeatureApi`, `api/IrFeatureHost`, `api/IrRouteSupport`, and the feature
+  state controller (`IrFeatureController`), which owns IR state/actions and
+  receives app platform services through a narrow host boundary
+- `presentation/` Compose screens, routes, and feature-specific UI components
 
 ## Target structure
 
-IR screens, navigation entry points, and the foreground service will move
-here from `:app` in follow-up behavior-preserving checkpoints:
+The foreground service and IR notification glue remain in `:app` as platform
+wiring for now; they can move once shared notification infrastructure lands in
+a core module.
 
 ```text
 feature/ir/
-  api/            navigation entry point and public contracts
-  presentation/   Compose screens, state holders, UI components
+  api/            public contracts and route support
+  presentation/   Compose screens, routes, feature UI components
   domain/         IR parsing/encoding logic
   data/           database stores, downloaders, local import/export
 ```

@@ -1,4 +1,4 @@
-package com.swp81x.nrsuite.ui
+package com.swp81x.nrsuite.feature.ir.presentation
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult

@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.swp81x.nrsuite.MainViewModel
 import com.swp81x.nrsuite.feature.ir.IrSearchCandidate
+import com.swp81x.nrsuite.feature.ir.presentation.rememberIrUnavailableMessage
 import com.swp81x.nrsuite.core.network.NetworkModeSelection
 import com.swp81x.nrsuite.ui.theme.CategoryAccentTheme
 
@@ -34,7 +35,10 @@ internal fun ModuleRouteHost(
         else -> moduleAccentCategory(activeModuleId, activeModule?.category)
     }
     val unavailableMessage = if (activeModuleId == "ir") {
-        rememberIrUnavailableMessage(viewModel)
+        rememberIrUnavailableMessage(
+            irFeature = viewModel.irFeature,
+            support = rememberIrRouteSupport(viewModel),
+        )
     } else {
         rememberModuleUnavailableMessage(viewModel, activeModuleId)
     }
@@ -101,19 +105,18 @@ internal fun ModuleRouteHost(
                     activeModuleId == "wps_attempt_detector" -> WpsAttemptDetectorModuleRoute(viewModel)
                     activeModuleId == "hidden_ap" -> HiddenApModuleRoute(viewModel)
                     activeModuleId == "deauth_detector" -> DeauthDetectorModuleRoute(viewModel)
-                    activeModuleId == "ir" -> IrRemotesRoute(
+                    activeModuleId in setOf(
+                        "ir",
+                        "ir_search",
+                        "ir_receiver",
+                        "ir_jammer",
+                        "ir_config",
+                    ) -> IrModuleRouteHost(
                         viewModel = viewModel,
+                        activeModuleId = activeModuleId,
                         openedFromFinder = irOpenedFromFinder,
                         onOpenRemote = onOpenIrRemote,
-                    )
-                    activeModuleId == "ir_search" -> IrSearchRoute(
-                        viewModel = viewModel,
                         onOpenMarkedRemote = onOpenIrFromFinder,
-                    )
-                    activeModuleId == "ir_receiver" -> IrReceiverRoute(viewModel)
-                    activeModuleId == "ir_jammer" -> IrJammerRoute(viewModel)
-                    activeModuleId == "ir_config" -> IrConfigRoute(
-                        viewModel = viewModel,
                         onChooseRootDirectory = onChooseRootDirectory,
                     )
                     activeModuleId == "mac_lookup" -> OfflineMacLookupModuleRoute(viewModel)
