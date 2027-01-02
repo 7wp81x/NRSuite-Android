@@ -61,6 +61,8 @@ import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.StatusIndicator
 import com.swp81x.nrsuite.ui.components.WifiChannelSummaryPill
 import com.swp81x.nrsuite.ui.components.NrStatusAction
+import com.swp81x.nrsuite.ui.components.NrSectionLabel
+import com.swp81x.nrsuite.ui.components.NrRowLabel
 import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.StatusAmber
@@ -417,9 +419,8 @@ private fun ConfigZone(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
+                        NrRowLabel(
                             text = if (multiTargetSelected) "Channel schedule" else "Manual channel",
-                            style = MaterialTheme.typography.labelLarge,
                             modifier = Modifier.weight(1f),
                         )
                         if (multiTargetSelected) {
@@ -440,7 +441,7 @@ private fun ConfigZone(
                         }
                     }
                     Spacer(Modifier.height(10.dp))
-                    Text("Mode", style = MaterialTheme.typography.labelLarge)
+                    NrSectionLabel("Mode")
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         NrFilterChip(

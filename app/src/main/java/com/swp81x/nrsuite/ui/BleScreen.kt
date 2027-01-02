@@ -57,6 +57,7 @@ import com.swp81x.nrsuite.ui.components.SavedScriptPicker
 import com.swp81x.nrsuite.ui.components.RoundedTabRow
 import com.swp81x.nrsuite.ui.components.StatusIndicator
 import com.swp81x.nrsuite.ui.components.NrStatusAction
+import com.swp81x.nrsuite.ui.components.NrSectionLabel
 import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
@@ -318,11 +319,7 @@ private fun RealtimeHidTab(
                 )
 
                 Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "Modifiers",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = NrOnSurfaceVariant,
-                )
+                NrSectionLabel("Modifiers")
                 Spacer(Modifier.height(4.dp))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -364,11 +361,7 @@ private fun RealtimeHidTab(
                 }
 
                 Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "Special keys",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = NrOnSurfaceVariant,
-                )
+                NrSectionLabel("Special keys")
                 Spacer(Modifier.height(4.dp))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),

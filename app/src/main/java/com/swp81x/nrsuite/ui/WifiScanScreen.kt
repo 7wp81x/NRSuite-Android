@@ -55,6 +55,7 @@ import com.swp81x.nrsuite.ui.components.SecurityPill
 import com.swp81x.nrsuite.ui.components.SelectedTargetInfoCard
 import com.swp81x.nrsuite.ui.components.WifiSignalBadge
 import com.swp81x.nrsuite.ui.components.WpsStatusBadge
+import com.swp81x.nrsuite.ui.components.NrSectionLabel
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.util.copyWithToast
 import org.json.JSONObject
@@ -242,10 +243,7 @@ private fun ScanConfigCard(
             NrAnimatedVisibility(visible = expanded) {
                 Column {
                     Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "Band",
-                        style = MaterialTheme.typography.labelLarge,
-                    )
+                    NrSectionLabel("Band")
                     Spacer(Modifier.height(6.dp))
                     WifiBandSelector(
                         selectedBand = band,

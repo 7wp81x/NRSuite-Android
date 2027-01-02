@@ -60,6 +60,7 @@ import com.swp81x.nrsuite.ui.components.NetworkTargetRow
 import com.swp81x.nrsuite.ui.components.TargetListEmptyCard
 import com.swp81x.nrsuite.ui.components.TargetSelectionControl
 import com.swp81x.nrsuite.ui.components.NrStatusAction
+import com.swp81x.nrsuite.ui.components.NrSectionLabel
 import com.swp81x.nrsuite.ui.theme.NrOnSurface
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrOutline
@@ -295,10 +296,7 @@ fun WpsAttemptDetectorScreen(
                         )
                     }
 
-                    Text(
-                        text = "Hop interval",
-                        style = MaterialTheme.typography.labelLarge,
-                    )
+                    NrSectionLabel("Hop interval")
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),

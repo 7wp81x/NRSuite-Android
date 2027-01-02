@@ -72,6 +72,7 @@ import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.components.StatusIndicator
 import com.swp81x.nrsuite.ui.components.WifiChannelStepper
 import com.swp81x.nrsuite.ui.components.WebModeStatusCard
+import com.swp81x.nrsuite.ui.components.NrRowLabel
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.StatusAmber
@@ -377,9 +378,8 @@ fun NetworkModeScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
+                        NrRowLabel(
                             text = "Channel",
-                            style = MaterialTheme.typography.labelLarge,
                             modifier = Modifier.weight(1f),
                         )
                         Text(

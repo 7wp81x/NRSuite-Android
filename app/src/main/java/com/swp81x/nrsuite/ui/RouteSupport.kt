@@ -272,6 +272,7 @@ internal fun resolveModuleAvailability(
 
 internal data class ModuleActivitySnapshot(
     val scanning: Boolean,
+    val wifiContinuousScanActive: Boolean,
     val sniffing: Boolean,
     val beaconRunning: Boolean,
     val deauthRunning: Boolean,
@@ -312,6 +313,7 @@ internal data class ModuleActivitySnapshot(
 @Composable
 internal fun rememberModuleActivitySnapshot(viewModel: MainViewModel): ModuleActivitySnapshot {
     val scanning by viewModel.scanning.collectAsState()
+    val wifiContinuousScanActive by viewModel.wifiContinuousScanActive.collectAsState()
     val sniffing by viewModel.sniffing.collectAsState()
     val beaconRunning by viewModel.beaconRunning.collectAsState()
     val deauthRunning by viewModel.deauthRunning.collectAsState()
@@ -346,6 +348,7 @@ internal fun rememberModuleActivitySnapshot(viewModel: MainViewModel): ModuleAct
     val lanScanState by viewModel.lanScanState.collectAsState()
     return ModuleActivitySnapshot(
         scanning = scanning,
+        wifiContinuousScanActive = wifiContinuousScanActive,
         sniffing = sniffing,
         beaconRunning = beaconRunning,
         deauthRunning = deauthRunning,
@@ -380,7 +383,8 @@ internal fun rememberModuleActivitySnapshot(viewModel: MainViewModel): ModuleAct
         serialMonitorConnected = serialMonitorConnected,
         serialMonitorConnecting = serialMonitorConnecting,
         firmwareFlashing = firmwareFlashing,
-        lanScanRunning = lanScanState.running,
+        lanScanRunning = lanScanState.running || lanScanState.hostPortScan.isActive ||
+            lanScanState.hostPing.running,
     )
 }
 
@@ -396,7 +400,7 @@ private fun isModuleRunning(moduleId: String, activity: ModuleActivitySnapshot):
     val profileScanStarting = activity.bleScanStarting &&
         activity.bleScanOwner == BleScanOwner.PROFILE
     return when (moduleId) {
-        "wifi" -> activity.scanning
+        "wifi" -> activity.wifiContinuousScanActive
         "sniff", "handshake_capture_usb", "pmkid_capture" -> activity.sniffing
         "beacon" -> activity.beaconRunning
         "deauth" -> activity.deauthRunning

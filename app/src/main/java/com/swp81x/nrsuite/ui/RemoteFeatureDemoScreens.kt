@@ -119,6 +119,7 @@ import com.swp81x.nrsuite.ui.components.ScanTargetList
 import com.swp81x.nrsuite.ui.components.StatusIndicator
 import com.swp81x.nrsuite.ui.components.WifiChannelStepper
 import com.swp81x.nrsuite.ui.components.WifiChannelSummaryPill
+import com.swp81x.nrsuite.ui.components.NrRowLabel
 import com.swp81x.nrsuite.core.wifi.WIFI_AUTO_CHANNELS
 import com.swp81x.nrsuite.core.wifi.normalizeWifiChannel
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
@@ -1475,7 +1476,7 @@ private fun RemoteCaptivePortalOverview(
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Channel", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                        NrRowLabel(text = "Channel", modifier = Modifier.weight(1f))
                         WifiChannelSummaryPill(channel)
                     }
                     Spacer(Modifier.height(6.dp))
@@ -1642,7 +1643,7 @@ private fun RemoteEvilTwinOverview(
                 Column {
                     Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Channel", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                        NrRowLabel(text = "Channel", modifier = Modifier.weight(1f))
                         WifiChannelSummaryPill(channel)
                     }
                     Spacer(Modifier.height(6.dp))

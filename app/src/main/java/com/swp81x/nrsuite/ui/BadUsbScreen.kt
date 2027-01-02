@@ -58,6 +58,7 @@ import com.swp81x.nrsuite.core.usb.UsbSerialDevice
 import com.swp81x.nrsuite.ui.components.SavedScriptPicker
 import com.swp81x.nrsuite.ui.components.StatusIndicator
 import com.swp81x.nrsuite.ui.components.NrStatusAction
+import com.swp81x.nrsuite.ui.components.NrSectionLabel
 import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.StatusAmber
@@ -538,11 +539,7 @@ private fun ResultZone(
 
             if (uploading || progress > 0) {
                 Spacer(Modifier.height(16.dp))
-                Text(
-                    text = "Upload progress",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = NrOnSurfaceVariant,
-                )
+                NrSectionLabel("Upload progress")
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(
                     progress = { progress / 100f },

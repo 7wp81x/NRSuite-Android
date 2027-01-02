@@ -60,6 +60,8 @@ import com.swp81x.nrsuite.ui.components.StatusIndicator
 import com.swp81x.nrsuite.ui.components.WifiBandConfigSection
 import com.swp81x.nrsuite.ui.components.WifiChannelStepper
 import com.swp81x.nrsuite.ui.components.WifiChannelSummaryPill
+import com.swp81x.nrsuite.ui.components.NrSectionLabel
+import com.swp81x.nrsuite.ui.components.NrRowLabel
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
@@ -179,7 +181,7 @@ fun SniffScreen(
                     NrAnimatedVisibility(visible = configExpanded) {
                         Column {
                             Spacer(Modifier.height(12.dp))
-                            Text("Capture scope", style = MaterialTheme.typography.labelLarge)
+                            NrSectionLabel("Capture scope")
                             Spacer(Modifier.height(6.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 NrFilterChip(
@@ -238,7 +240,7 @@ fun SniffScreen(
                                 )
                             } else {
                                 Spacer(Modifier.height(10.dp))
-                                Text("Channel mode", style = MaterialTheme.typography.labelLarge)
+                                NrSectionLabel("Channel mode")
                                 Spacer(Modifier.height(6.dp))
                                 ChannelModeToggle(
                                     fixed = fixedMode,
@@ -253,9 +255,8 @@ fun SniffScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(
+                                    NrRowLabel(
                                         text = "Channel",
-                                        style = MaterialTheme.typography.labelLarge,
                                         modifier = Modifier.weight(1f),
                                     )
                                     WifiChannelSummaryPill(channel)
@@ -277,7 +278,7 @@ fun SniffScreen(
                                     enabled = !sniffing,
                                 )
                                 Spacer(Modifier.height(10.dp))
-                                Text("Hop interval", style = MaterialTheme.typography.labelLarge)
+                                NrSectionLabel("Hop interval")
                                 Spacer(Modifier.height(6.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconButton(

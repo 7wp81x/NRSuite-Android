@@ -74,6 +74,8 @@ import com.swp81x.nrsuite.ui.components.ModuleStatusState
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.util.copyWithToast
 import com.swp81x.nrsuite.ui.components.NrStatusAction
+import com.swp81x.nrsuite.ui.components.NrSectionLabel
+import com.swp81x.nrsuite.ui.components.NrRowLabel
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrSurface
@@ -384,7 +386,7 @@ private fun ConfigZone(
             NrAnimatedVisibility(visible = expanded) {
                 Column {
                     Spacer(Modifier.height(10.dp))
-                    Text("Mode", style = MaterialTheme.typography.labelLarge)
+                    NrSectionLabel("Mode")
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         NrFilterChip(
@@ -458,7 +460,7 @@ private fun ConfigZone(
                         )
                     } else {
                         Spacer(Modifier.height(10.dp))
-                        Text("Channel mode", style = MaterialTheme.typography.labelLarge)
+                        NrSectionLabel("Channel mode")
                         Spacer(Modifier.height(6.dp))
                         ChannelModeToggle(
                             fixed = fixed,
@@ -471,9 +473,8 @@ private fun ConfigZone(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    "Channel",
-                                    style = MaterialTheme.typography.labelLarge,
+                                NrRowLabel(
+                                    text = "Channel",
                                     modifier = Modifier.weight(1f),
                                 )
                                 WifiChannelSummaryPill(channel)

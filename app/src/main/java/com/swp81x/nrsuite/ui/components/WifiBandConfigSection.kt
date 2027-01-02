@@ -27,10 +27,7 @@ fun WifiBandConfigSection(
 
     Column(modifier = modifier) {
         Spacer(Modifier.height(10.dp))
-        Text(
-            text = "Band",
-            style = MaterialTheme.typography.labelLarge,
-        )
+        NrSectionLabel("Band")
         Spacer(Modifier.height(6.dp))
         WifiBandSelector(
             selectedBand = band,

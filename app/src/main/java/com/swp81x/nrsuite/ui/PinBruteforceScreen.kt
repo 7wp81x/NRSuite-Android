@@ -62,6 +62,7 @@ import com.swp81x.nrsuite.core.hid.PinBruteforceSource
 import com.swp81x.nrsuite.core.hid.PinBruteforceUiState
 import com.swp81x.nrsuite.ui.components.NrFilterChip
 import com.swp81x.nrsuite.ui.components.NrStatusAction
+import com.swp81x.nrsuite.ui.components.NrSectionLabel
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrSurface
@@ -415,7 +416,7 @@ private fun ConfigCard(
                     )
                     Spacer(Modifier.height(6.dp))
                 }
-                Text("Source", style = MaterialTheme.typography.labelLarge)
+                NrSectionLabel("Source")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     NrFilterChip(
                         selected = state.source == PinBruteforceSource.RANGE,

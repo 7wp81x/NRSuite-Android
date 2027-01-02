@@ -59,6 +59,7 @@ import com.swp81x.nrsuite.ui.components.TargetScanButton
 import com.swp81x.nrsuite.ui.components.SelectedTargetInfoCard
 import com.swp81x.nrsuite.ui.components.ScanTargetList
 import com.swp81x.nrsuite.ui.components.StatusIndicator
+import com.swp81x.nrsuite.ui.components.NrSectionLabel
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant
 import com.swp81x.nrsuite.ui.theme.NrOutline
 import com.swp81x.nrsuite.ui.theme.NrSurfaceVariant
@@ -230,7 +231,7 @@ fun HandshakeCaptureScreen(
                             )
 
                             Spacer(Modifier.height(12.dp))
-                            Text("Capture mode", style = MaterialTheme.typography.labelLarge)
+                            NrSectionLabel("Capture mode")
                             Spacer(Modifier.height(6.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 NrFilterChip(
@@ -506,7 +507,7 @@ private fun HandshakeResultCard(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Handshake progress", style = MaterialTheme.typography.labelLarge, color = NrOnSurfaceVariant)
+                NrSectionLabel("Handshake progress")
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -528,7 +529,7 @@ private fun HandshakeResultCard(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("TARGET", style = MaterialTheme.typography.labelSmall, color = NrOnSurfaceVariant)
+                NrSectionLabel("Target")
                 Text(
                     text = if (targetBssid.isBlank()) "No target selected" else targetBssid,
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
@@ -546,7 +547,7 @@ private fun HandshakeResultCard(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("CAPTURE FILE", style = MaterialTheme.typography.labelSmall, color = NrOnSurfaceVariant)
+                NrSectionLabel("Capture file")
                 Text(
                     text = capturePath ?: "Not started",
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
