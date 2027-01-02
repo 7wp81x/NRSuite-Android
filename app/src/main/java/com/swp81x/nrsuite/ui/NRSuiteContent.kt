@@ -68,7 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.MainViewModel
-import com.swp81x.nrsuite.core.ir.IrSearchCandidate
+import com.swp81x.nrsuite.feature.ir.IrSearchCandidate
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.core.terminal.TerminalConnectionState
 import com.swp81x.nrsuite.ui.theme.NrOnSurfaceVariant

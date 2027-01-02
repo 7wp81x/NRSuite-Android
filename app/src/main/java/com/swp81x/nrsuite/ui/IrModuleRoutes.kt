@@ -6,10 +6,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import com.swp81x.nrsuite.MainViewModel
-import com.swp81x.nrsuite.core.ir.IrRemoteSource
-import com.swp81x.nrsuite.core.ir.IrSearchCandidate
-import com.swp81x.nrsuite.core.ir.IrSearchRunState
-import com.swp81x.nrsuite.core.ir.IrTransmitBackend
+import com.swp81x.nrsuite.feature.ir.IrRemoteSource
+import com.swp81x.nrsuite.feature.ir.IrSearchCandidate
+import com.swp81x.nrsuite.feature.ir.IrSearchRunState
+import com.swp81x.nrsuite.feature.ir.IrTransmitBackend
 import com.swp81x.nrsuite.core.session.ConnectionState
 
 @Composable

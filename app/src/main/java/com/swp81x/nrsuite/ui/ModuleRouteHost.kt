@@ -4,7 +4,7 @@ import android.hardware.usb.UsbManager
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.swp81x.nrsuite.MainViewModel
-import com.swp81x.nrsuite.core.ir.IrSearchCandidate
+import com.swp81x.nrsuite.feature.ir.IrSearchCandidate
 import com.swp81x.nrsuite.core.network.NetworkModeSelection
 import com.swp81x.nrsuite.ui.theme.CategoryAccentTheme
 

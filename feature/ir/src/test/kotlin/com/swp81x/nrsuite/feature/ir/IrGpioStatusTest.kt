@@ -1,4 +1,4 @@
-package com.swp81x.nrsuite.core.ir
+package com.swp81x.nrsuite.feature.ir
 
 import org.json.JSONArray
 import org.json.JSONObject
