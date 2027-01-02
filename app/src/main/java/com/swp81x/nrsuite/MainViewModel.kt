@@ -66,31 +66,11 @@ import com.swp81x.nrsuite.core.serial.SerialLogLine
 import com.swp81x.nrsuite.core.rfid.RfidUiState
 import com.swp81x.nrsuite.core.hid.PinBruteforceUiState
 import com.swp81x.nrsuite.core.flasher.UsbSerialFlasherTransport
+import com.swp81x.nrsuite.feature.ir.api.IrFeatureApi
+import com.swp81x.nrsuite.feature.ir.api.createIrFeature
 import com.swp81x.nrsuite.core.history.HistoryLevel
 import com.swp81x.nrsuite.core.flasher.FirmwareFlashDeviceState
 import com.swp81x.nrsuite.core.history.HistoryEntry
-import com.swp81x.nrsuite.feature.ir.IrCommonButton
-import com.swp81x.nrsuite.feature.ir.IrDatabaseDownloader
-import com.swp81x.nrsuite.feature.ir.IrDatabaseMetadata
-import com.swp81x.nrsuite.feature.ir.IrDatabaseMetadataStore
-import com.swp81x.nrsuite.feature.ir.IrDatabaseUiState
-import com.swp81x.nrsuite.feature.ir.IrGpioConfigTarget
-import com.swp81x.nrsuite.feature.ir.IrGpioStatusSnapshot
-import com.swp81x.nrsuite.feature.ir.IrCommonButtonsState
-import com.swp81x.nrsuite.feature.ir.IrPhoneCapabilities
-import com.swp81x.nrsuite.feature.ir.IrJammerUiState
-import com.swp81x.nrsuite.feature.ir.IrLearnedButton
-import com.swp81x.nrsuite.feature.ir.IrReceivedSignal
-import com.swp81x.nrsuite.feature.ir.IrPhoneTransmitter
-import com.swp81x.nrsuite.feature.ir.IrRemote
-import com.swp81x.nrsuite.feature.ir.IrRemoteIndexStore
-import com.swp81x.nrsuite.feature.ir.IrRemoteSummary
-import com.swp81x.nrsuite.feature.ir.IrScanProgress
-import com.swp81x.nrsuite.feature.ir.IrSearchRunState
-import com.swp81x.nrsuite.feature.ir.IrSearchUiState
-import com.swp81x.nrsuite.feature.ir.IrSignal
-import com.swp81x.nrsuite.feature.ir.IrTransmitBackend
-import com.swp81x.nrsuite.feature.ir.IrZipExtractor
 import com.swp81x.nrsuite.core.led.LedApplyRequest
 import com.swp81x.nrsuite.core.led.LedColor
 import com.swp81x.nrsuite.core.led.LedColorOrder
@@ -276,7 +256,6 @@ class MainViewModel(internal val app: Application) {
 
     internal val usbOperationMutex = Mutex()
     internal val remoteHandshakeSyncMutex = Mutex()
-    internal val irTransmitMutex = Mutex()
 
     internal val autoHandshake = AutoHandshakeRuntime()
     val pwnModeQueueState get() = autoHandshake.pwnQueueState
@@ -724,78 +703,7 @@ class MainViewModel(internal val app: Application) {
     internal val bssidNearbyCache =
         mutableMapOf<String, List<BssidNearbyAccessPoint>>()
 
-    internal val irRemoteIndexStore = IrRemoteIndexStore(File(app.filesDir, "ir"))
-    internal val irPhoneTransmitter = IrPhoneTransmitter(app)
-    internal val _irRemotes = MutableStateFlow<List<IrRemoteSummary>>(emptyList())
-    val irRemotes: StateFlow<List<IrRemoteSummary>> = _irRemotes.asStateFlow()
-    internal val _irSelectedRemote = MutableStateFlow<IrRemote?>(null)
-    val irSelectedRemote: StateFlow<IrRemote?> = _irSelectedRemote.asStateFlow()
-    internal val _irLoadingRemote = MutableStateFlow(false)
-    val irLoadingRemote: StateFlow<Boolean> = _irLoadingRemote.asStateFlow()
-    internal val _irImporting = MutableStateFlow(false)
-    val irImporting: StateFlow<Boolean> = _irImporting.asStateFlow()
-    internal val _irScanProgress = MutableStateFlow<IrScanProgress?>(null)
-    val irScanProgress: StateFlow<IrScanProgress?> = _irScanProgress.asStateFlow()
-    internal val _irTransmitting = MutableStateFlow(false)
-    val irTransmitting: StateFlow<Boolean> = _irTransmitting.asStateFlow()
-    internal val _irCapabilities = MutableStateFlow(IrPhoneCapabilities())
-    val irCapabilities: StateFlow<IrPhoneCapabilities> = _irCapabilities.asStateFlow()
-    internal val _irStatusMessage = MutableStateFlow<String?>(null)
-    val irStatusMessage: StateFlow<String?> = _irStatusMessage.asStateFlow()
-    internal val _irErrorMessage = MutableStateFlow<String?>(null)
-    val irErrorMessage: StateFlow<String?> = _irErrorMessage.asStateFlow()
-    internal val _irTransmitBackend = MutableStateFlow(IrTransmitBackend.AUTO)
-    val irTransmitBackend: StateFlow<IrTransmitBackend> = _irTransmitBackend.asStateFlow()
-    internal val _irLoopMode = MutableStateFlow(false)
-    val irLoopMode: StateFlow<Boolean> = _irLoopMode.asStateFlow()
-    internal val _irActiveLoopSignalIds = MutableStateFlow<List<String>>(emptyList())
-    val irActiveLoopSignalIds: StateFlow<List<String>> = _irActiveLoopSignalIds.asStateFlow()
-    internal val _irLoopIntervalMs = MutableStateFlow(250)
-    val irLoopIntervalMs: StateFlow<Int> = _irLoopIntervalMs.asStateFlow()
-    internal val _irPendingCapture = MutableStateFlow<IrReceivedSignal?>(null)
-    val irPendingCapture: StateFlow<IrReceivedSignal?> = _irPendingCapture.asStateFlow()
-    internal val _irLearnedButtons = MutableStateFlow<List<IrLearnedButton>>(emptyList())
-    val irLearnedButtons: StateFlow<List<IrLearnedButton>> = _irLearnedButtons.asStateFlow()
-    internal val _irNextButtonNumber = MutableStateFlow(1)
-    val irNextButtonNumber: StateFlow<Int> = _irNextButtonNumber.asStateFlow()
-    internal val _irJammerState = MutableStateFlow(IrJammerUiState())
-    val irJammerState: StateFlow<IrJammerUiState> = _irJammerState.asStateFlow()
-    internal val _irSavingReceivedRemote = MutableStateFlow(false)
-    val irSavingReceivedRemote: StateFlow<Boolean> = _irSavingReceivedRemote.asStateFlow()
-    internal val _irSavingEsp32Pins = MutableStateFlow(false)
-    val irSavingEsp32Pins: StateFlow<Boolean> = _irSavingEsp32Pins.asStateFlow()
-    internal val _irGpioConfigTarget = MutableStateFlow(IrGpioConfigTarget.USB)
-    val irGpioConfigTarget: StateFlow<IrGpioConfigTarget> = _irGpioConfigTarget.asStateFlow()
-    internal val _irRemoteGpioStatus = MutableStateFlow<IrGpioStatusSnapshot?>(null)
-    val irRemoteGpioStatus: StateFlow<IrGpioStatusSnapshot?> = _irRemoteGpioStatus.asStateFlow()
-    internal val _irFinderCategory = MutableStateFlow("")
-    val irFinderCategory: StateFlow<String> = _irFinderCategory.asStateFlow()
-    internal val _irFinderBrand = MutableStateFlow("All brands")
-    val irFinderBrand: StateFlow<String> = _irFinderBrand.asStateFlow()
-    internal var lastIrCapturePattern: List<Int>? = null
-    internal var lastIrCaptureAtMs: Long = 0L
-    internal val _irSearchState = MutableStateFlow(IrSearchUiState())
-    val irSearchState: StateFlow<IrSearchUiState> = _irSearchState.asStateFlow()
-    internal val _irCommonButtonsState = MutableStateFlow(IrCommonButtonsState())
-    val irCommonButtonsState: StateFlow<IrCommonButtonsState> =
-        _irCommonButtonsState.asStateFlow()
-    internal val irCommonButtonCache = mutableMapOf<String, List<IrCommonButton>>()
-    internal val irDatabaseMetadataStore = IrDatabaseMetadataStore(File(app.filesDir, "ir"))
-    internal val irDatabaseDownloader = IrDatabaseDownloader(File(app.cacheDir, "ir_database"))
-    internal val irZipExtractor = IrZipExtractor(app.contentResolver)
-    internal val _irDatabaseState = MutableStateFlow(IrDatabaseUiState())
-    val irDatabaseState: StateFlow<IrDatabaseUiState> = _irDatabaseState.asStateFlow()
-    internal val _irDatabaseMetadata = MutableStateFlow<IrDatabaseMetadata?>(null)
-    val irDatabaseMetadata: StateFlow<IrDatabaseMetadata?> =
-        _irDatabaseMetadata.asStateFlow()
-    internal val _irDatabasePresent = MutableStateFlow(false)
-    val irDatabasePresent: StateFlow<Boolean> = _irDatabasePresent.asStateFlow()
-    internal var irTransmitJob: Job? = null
-    internal var irSearchJob: Job? = null
-    internal var irDatabaseJob: Job? = null
-    internal var irScanJob: Job? = null
-    internal var irJammerJob: Job? = null
-    internal var lastIrSearchNotificationState: IrSearchRunState = IrSearchRunState.IDLE
+    val irFeature: IrFeatureApi = createIrFeature(MainViewModelIrHost(this))
 
     internal val _ledStatus = MutableStateFlow(LedStatus())
     val ledStatus: StateFlow<LedStatus> = _ledStatus.asStateFlow()
@@ -1780,10 +1688,7 @@ class MainViewModel(internal val app: Application) {
         initSafely("history") { loadHistory() }
         initSafely("rfidHistory") { this.loadRfidHistoryImpl() }
         initSafely("bssidGeolocationHistory") { this.loadBssidGeolocationHistoryImpl() }
-        initSafely("irLibrary") { this.loadIrLibraryImpl() }
-        initSafely("irPreferences") { this.loadIrPreferencesImpl() }
-        initSafely("irCapabilities") { this.refreshIrCapabilitiesImpl() }
-        initSafely("irSearchNotifications") { this.observeIrSearchNotificationsImpl() }
+        initSafely("irFeature") { this.irFeature.initialize() }
         initSafely("credentialSessions") { this.loadCredentialSessionsImpl() }
         initSafely("crackerSessions") { this.loadCrackerSessionsImpl() }
         initSafely("wpsPins") { this.loadWpsPinsImpl() }
@@ -1908,45 +1813,7 @@ class MainViewModel(internal val app: Application) {
     fun setBssidNearbyApsEnabled(enabled: Boolean) =
         this.setBssidNearbyApsEnabledImpl(enabled)
 
-    fun importIrFile(uri: Uri) = this.importIrFileImpl(uri)
-    fun refreshIrLibrary() = this.rescanIrLibraryImpl()
-    fun openIrRemote(id: String) = this.openIrRemoteImpl(id)
-    fun closeIrRemote() = this.closeIrRemoteImpl()
-    fun toggleIrFavorite(id: String) = this.toggleIrFavoriteImpl(id)
-    fun deleteIrRemote(id: String) = this.deleteIrRemoteImpl(id)
-    fun sendIrSignal(signal: IrSignal) = this.sendIrSignalImpl(signal)
-    fun toggleIrSignal(signal: IrSignal) = this.toggleIrSignalImpl(signal)
-    fun setIrLoopMode(enabled: Boolean) = this.setIrLoopModeImpl(enabled)
-    fun setIrTransmitBackend(backend: IrTransmitBackend) =
-        this.setIrTransmitBackendImpl(backend)
-    fun setIrLoopIntervalMs(intervalMs: Int) = this.setIrLoopIntervalMsImpl(intervalMs)
-    fun stopIrTransmission() = this.stopIrTransmissionImpl()
-    fun prepareIrCommonButtons(category: String, brand: String, minRemotes: Int) =
-        this.prepareIrCommonButtonsImpl(category, brand, minRemotes)
-    fun refreshIrCommonButtons(category: String, brand: String, minRemotes: Int) =
-        this.refreshIrCommonButtonsImpl(category, brand, minRemotes)
-    fun refreshIrEsp32Status() = this.refreshIrEsp32StatusImpl()
-    fun setIrEsp32Pins(txGpio: Int, rxGpio: Int) = this.setIrEsp32PinsImpl(txGpio, rxGpio)
-    fun setIrGpioConfigTarget(target: IrGpioConfigTarget) =
-        this.setIrGpioConfigTargetImpl(target)
     fun checkNetworkApi() = this.checkNetworkApiImpl()
-    fun startIrEsp32Rx() = this.startIrEsp32RxImpl()
-    fun stopIrEsp32Rx() = this.stopIrEsp32RxImpl()
-    fun savePendingIrButton(name: String) = this.savePendingIrButtonImpl(name)
-    fun discardPendingIrButton() = this.discardPendingIrButtonImpl()
-    fun replayPendingIrButton() = this.replayPendingIrButtonImpl()
-    fun deleteIrLearnedButton(id: String) = this.deleteIrLearnedButtonImpl(id)
-    fun renameIrLearnedButton(id: String, name: String) =
-        this.renameIrLearnedButtonImpl(id, name)
-    fun replayIrLearnedButton(id: String) = this.replayIrLearnedButtonImpl(id)
-    fun clearIrLearnedButtons() = this.clearIrLearnedButtonsImpl()
-    fun saveIrLearnedRemote(remoteName: String) = this.saveIrLearnedRemoteImpl(remoteName)
-    fun removeIrSearchMarkedResult(remoteId: String, buttonName: String) =
-        this.removeIrSearchMarkedResultImpl(remoteId, buttonName)
-    fun setIrFinderSelection(category: String, brand: String) =
-        this.setIrFinderSelectionImpl(category, brand)
-    fun startIrJammer(durationMs: Int) = this.startIrJammerImpl(durationMs)
-    fun stopIrJammer() = this.stopIrJammerImpl()
     fun refreshLedStatus() = this.refreshLedStatusImpl()
     fun syncLedTargets() = this.syncLedTargetsImpl()
     fun selectLedTarget(targetId: String) = this.selectLedTargetImpl(targetId)
@@ -1970,27 +1837,6 @@ class MainViewModel(internal val app: Application) {
     ) = this.startLedEffectImpl(effect, color, brightnessPct, speedMs, durationMs)
     fun stopLedEffect() = this.stopLedEffectImpl()
     fun clearLedMessage() = this.clearLedMessageImpl()
-    fun downloadIrDatabase() = this.downloadIrDatabaseImpl()
-    fun retryIrDatabaseOperation() = this.retryIrDatabaseOperationImpl()
-    fun cancelIrDatabaseOperation() = this.cancelIrDatabaseOperationImpl()
-    fun importIrZip(uri: Uri) = this.importIrZipImpl(uri)
-    fun deleteIrDatabase() = this.deleteIrDatabaseImpl()
-    fun startIrSearch(
-        category: String,
-        brand: String,
-        selectedButtons: List<String>,
-        intervalMs: Int,
-    ) = this.startIrSearchImpl(category, brand, selectedButtons, intervalMs)
-    fun pauseIrSearch() = this.pauseIrSearchImpl()
-    fun resumeIrSearch() = this.resumeIrSearchImpl()
-    fun previousIrSearch() = this.previousIrSearchImpl()
-    fun nextIrSearch() = this.nextIrSearchImpl()
-    fun manualSendIrSearch() = this.manualSendIrSearchImpl()
-    fun toggleIrSearchLoop() = this.toggleIrSearchLoopImpl()
-    fun stopIrSearch() = this.stopIrSearchImpl()
-    fun markIrSearchFound() = this.markIrSearchFoundImpl()
-    fun refreshIrCapabilities() = this.refreshIrCapabilitiesImpl()
-    fun clearIrMessages() = this.clearIrMessagesImpl()
 
     fun setPortalFirmwareNoticeEnabled(enabled: Boolean) {
         _portalFirmwareNoticeEnabled.value = enabled
@@ -2171,7 +2017,7 @@ class MainViewModel(internal val app: Application) {
         appendLog("Capture export folder: ${_exportDirectoryName.value}")
         ensureRootStructure(uri)
         refreshHtmlTemplatesImpl()
-        refreshIrDatabasePresenceImpl()
+        irFeature.refreshIrDatabasePresence()
     }
 
     private fun loadExportDirectory() {
@@ -3825,12 +3671,8 @@ class MainViewModel(internal val app: Application) {
                         "nrf24_monitor_complete",
                         "nrf24_scan_complete" -> this@MainViewModel.handleNrf24EventImpl(event)
                         "cc1101_spectrum_frame" -> this@MainViewModel.handleCc1101SpectrumFrameImpl(event)
-                        "ir_rx" -> this@MainViewModel.handleIrRxEvent(event)
-                        "ir_error" -> {
-                            _irErrorMessage.value = event.optString("msg")
-                                .takeIf { it.isNotBlank() }
-                                ?: "ESP32 IR error."
-                        }
+                        "ir_rx" -> irFeature.handleIrRxEvent(event)
+                        "ir_error" -> irFeature.handleIrErrorEvent(event)
                         "ir_tx_done" -> Unit
                         "led_state" -> this@MainViewModel.handleLedStateEventImpl(event)
                         "led_error" -> this@MainViewModel.handleLedErrorEventImpl(event)

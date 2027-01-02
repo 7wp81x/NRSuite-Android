@@ -42,11 +42,11 @@ internal fun CategoryModulesRoute(
 ) {
     val liveModules = rememberLiveModules(viewModel)
     val irSupport = rememberIrRouteSupport(viewModel)
-    val irBackend by viewModel.irTransmitBackend.collectAsState()
-    val irDatabaseState by viewModel.irDatabaseState.collectAsState()
-    val irDatabaseMetadata by viewModel.irDatabaseMetadata.collectAsState()
-    val irDatabasePresent by viewModel.irDatabasePresent.collectAsState()
-    val irRemotes by viewModel.irRemotes.collectAsState()
+    val irBackend by viewModel.irFeature.irTransmitBackend.collectAsState()
+    val irDatabaseState by viewModel.irFeature.irDatabaseState.collectAsState()
+    val irDatabaseMetadata by viewModel.irFeature.irDatabaseMetadata.collectAsState()
+    val irDatabasePresent by viewModel.irFeature.irDatabasePresent.collectAsState()
+    val irRemotes by viewModel.irFeature.irRemotes.collectAsState()
     val exportDirectoryName by viewModel.exportDirectoryName.collectAsState()
     val rfid by viewModel.rfid.collectAsState()
     val connectionState by viewModel.connectionState.collectAsState()
@@ -176,16 +176,16 @@ private fun CategoryModulesHost(
         irRxLabel = irRxLabel,
         irBackend = irBackend,
         remoteIrReady = remoteIrReady,
-        onSelectIrBackend = viewModel::setIrTransmitBackend,
+        onSelectIrBackend = viewModel.irFeature::setIrTransmitBackend,
         irDatabaseState = irDatabaseState,
         irDatabaseMetadata = irDatabaseMetadata,
         irDatabasePresent = irDatabasePresent,
         irRemoteCount = irRemoteCount,
         irRootConfigured = irRootConfigured,
         onChooseIrRootDirectory = onChooseIrRootDirectory,
-        onDownloadIrDatabase = viewModel::downloadIrDatabase,
-        onCancelIrDatabaseOperation = viewModel::cancelIrDatabaseOperation,
-        onRescanIrLibrary = viewModel::refreshIrLibrary,
+        onDownloadIrDatabase = viewModel.irFeature::downloadIrDatabase,
+        onCancelIrDatabaseOperation = viewModel.irFeature::cancelIrDatabaseOperation,
+        onRescanIrLibrary = viewModel.irFeature::refreshIrLibrary,
         onOpenIrConfig = onOpenIrConfig,
         showRfidInfo = selectedCategory == "RFID",
         rfidInterfaceLabel = "I2C",

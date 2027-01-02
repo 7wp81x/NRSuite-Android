@@ -23,6 +23,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:device"))
     implementation(libs.androidx.documentfile)
     implementation(libs.kotlinx.coroutines.android)
 
