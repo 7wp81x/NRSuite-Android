@@ -22,5 +22,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "NRSuite"
 include(":core:protocol")
+include(":core:device")
 include(":app")
  

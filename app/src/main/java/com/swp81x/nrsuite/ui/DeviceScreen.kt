@@ -447,10 +447,11 @@ internal fun DeviceConnectionCard(
                     }
                 }
             }
-            if (state is ConnectionState.Failed && state.diagnostic != null) {
+            val failedDiagnostic = (state as? ConnectionState.Failed)?.diagnostic
+            if (failedDiagnostic != null) {
                 Spacer(Modifier.height(8.dp))
                 ConnectionDiagnosticSummary(
-                    diagnostic = state.diagnostic,
+                    diagnostic = failedDiagnostic,
                     onOpenFirmwareFlasher = { chip ->
                         onOpenFirmwareFlasher(activeDevice?.device, chip)
                     },
@@ -761,10 +762,11 @@ private fun DeviceDetailsContent(
             )
         }
         is ConnectionState.Failed -> {
-            if (state.diagnostic != null) {
+            val diagnostic = state.diagnostic
+            if (diagnostic != null) {
                 Spacer(Modifier.height(8.dp))
                 ConnectionDiagnosticSummary(
-                    diagnostic = state.diagnostic,
+                    diagnostic = diagnostic,
                     onOpenFirmwareFlasher = onOpenFirmwareFlasher,
                 )
             } else {
@@ -853,7 +855,8 @@ private fun DeviceSpecsContent(state: ConnectionState.Connected) {
     )
     SpecRow("Chip temp", formatChipTemperature(state.temperatureC))
     SpecRow("Flash", formatBytes(state.flashSize))
-    if (!state.sdkVersion.isNullOrBlank()) SpecRow("SDK", state.sdkVersion)
+    val sdkVersion = state.sdkVersion
+    if (!sdkVersion.isNullOrBlank()) SpecRow("SDK", sdkVersion)
     SpecRow("Transport", transportLabel(state.transport))
     SpecRow("Features", "${state.features.size} advertised")
 }
@@ -955,8 +958,9 @@ internal fun HardwareInfoCard(
             )
             SpecRow("Chip temp", formatChipTemperature(state.temperatureC))
             SpecRow("Flash", formatBytes(state.flashSize))
-            if (!state.sdkVersion.isNullOrBlank()) {
-                SpecRow("SDK", state.sdkVersion)
+            val sdkVersion = state.sdkVersion
+            if (!sdkVersion.isNullOrBlank()) {
+                SpecRow("SDK", sdkVersion)
             }
             SpecRow("Features", "${state.features.size} advertised")
             SpecRow("Transport", transportLabel(state.transport))

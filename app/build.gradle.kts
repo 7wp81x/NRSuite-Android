@@ -9,21 +9,6 @@ val keystoreProperties = Properties().apply {
     }
 }
 
-// A/B switch for external UART-bridge bulk I/O:
-//   native (default) = libusb fd handoff used by the beta.3.1.x hotfix
-//   java             = usb-serial-for-android UsbDeviceConnection bulk path
-// Override for a test build with: -Pnrsuite.uartBulkBackend=java
-val uartBulkBackend = providers.gradleProperty("nrsuite.uartBulkBackend")
-    .orElse("native")
-    .get()
-    .lowercase()
-require(uartBulkBackend == "native" || uartBulkBackend == "java") {
-    "nrsuite.uartBulkBackend must be 'native' or 'java', was '$uartBulkBackend'"
-}
-val usbVerboseIo = providers.gradleProperty("nrsuite.usbVerboseIo")
-    .orElse("false")
-    .get()
-    .toBooleanStrictOrNull() ?: false
 val mockReleaseData = providers.gradleProperty("nrsuite.mockReleaseData")
     .orElse("false")
     .get()
@@ -56,8 +41,6 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        buildConfigField("String", "UART_BULK_BACKEND", "\"$uartBulkBackend\"")
-        buildConfigField("boolean", "USB_VERBOSE_IO", usbVerboseIo.toString())
         buildConfigField("boolean", "MOCK_RELEASE_DATA", mockReleaseData.toString())
 
         ndk {
@@ -119,6 +102,7 @@ android {
 
 dependencies {
     implementation(project(":core:protocol"))
+    implementation(project(":core:device"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.documentfile)
     implementation(libs.androidx.lifecycle.runtime.ktx)

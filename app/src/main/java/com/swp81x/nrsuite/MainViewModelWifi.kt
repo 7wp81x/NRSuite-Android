@@ -281,15 +281,16 @@ internal fun MainViewModel.scanWifiInternalImpl(
                         settleMsOverride?.let { (it + 200).coerceAtMost(5_000) } ?: 1_200
                     },
                 )
+                val snapshotResponse = snapshot.response
                 count = when {
-                    snapshot.response == null -> null
-                    !snapshot.response.optBoolean("ok") -> -1
+                    snapshotResponse == null -> null
+                    !snapshotResponse.optBoolean("ok") -> -1
                     else -> snapshot.expectedCount
                 }
                 usedPull = snapshot.pulled
                 pullError = snapshot.error
 
-                if (snapshot.pulled && snapshot.response?.optBoolean("ok") == true) {
+                if (snapshot.pulled && snapshotResponse?.optBoolean("ok") == true) {
                     // Pull mode contains the verified scan snapshot. Feed the
                     // same handler used by legacy scan_ap events so target and
                     // UI semantics stay identical.

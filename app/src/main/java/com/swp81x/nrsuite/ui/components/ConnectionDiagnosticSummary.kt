@@ -123,7 +123,8 @@ internal fun ConnectionDiagnosticSummary(
             }
         }
 
-        if (!diagnostic.rawLogPreview.isNullOrBlank()) {
+        val rawLogPreview = diagnostic.rawLogPreview
+        if (!rawLogPreview.isNullOrBlank()) {
             TextButton(
                 onClick = { showDetails = !showDetails },
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
@@ -132,7 +133,7 @@ internal fun ConnectionDiagnosticSummary(
             }
             if (showDetails) {
                 Text(
-                    text = diagnostic.rawLogPreview,
+                    text = rawLogPreview,
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier

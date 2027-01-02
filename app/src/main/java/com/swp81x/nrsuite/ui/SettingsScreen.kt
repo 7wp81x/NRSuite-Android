@@ -636,10 +636,11 @@ internal fun SettingsScreen(
                     val flashText = reported.flashSize
                         ?.let { "${it / (1024L * 1024L)} MB flash" }
                         ?: "flash size unknown"
+                    val psramTotal = reported.psramTotal
                     val psramText = when {
-                        reported.psramTotal == null -> "PSRAM unknown"
-                        reported.psramTotal <= 0L -> "PSRAM not initialized"
-                        else -> "${reported.psramTotal / (1024L * 1024L)} MB PSRAM"
+                        psramTotal == null -> "PSRAM unknown"
+                        psramTotal <= 0L -> "PSRAM not initialized"
+                        else -> "${psramTotal / (1024L * 1024L)} MB PSRAM"
                     }
                     Text(
                         text = "Current firmware reports: ${reported.chip ?: "unknown chip"} · " +
@@ -648,8 +649,8 @@ internal fun SettingsScreen(
                         color = NrOnSurfaceVariant,
                     )
                     if (selectedBoardProfile?.expectsPsram == true &&
-                        reported.psramTotal != null &&
-                        reported.psramTotal <= 0L
+                        psramTotal != null &&
+                        psramTotal <= 0L
                     ) {
                         Spacer(Modifier.height(3.dp))
                         Text(

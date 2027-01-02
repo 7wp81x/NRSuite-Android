@@ -8,7 +8,7 @@ import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.os.SystemClock
 import android.util.Log
-import com.swp81x.nrsuite.BuildConfig
+import com.swp81x.nrsuite.core.device.BuildConfig
 import com.hoho.android.usbserial.driver.Ch34xSerialDriver
 import com.hoho.android.usbserial.driver.CommonUsbSerialPort
 import com.hoho.android.usbserial.driver.CdcAcmSerialDriver
