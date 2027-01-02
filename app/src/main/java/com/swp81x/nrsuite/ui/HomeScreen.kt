@@ -153,10 +153,10 @@ import androidx.core.content.ContextCompat
 import com.swp81x.nrsuite.MainViewModel
 import com.swp81x.nrsuite.NrSuiteApplication
 import com.swp81x.nrsuite.core.oui.OuiDatabaseStatus
-import com.swp81x.nrsuite.core.ir.IrDatabaseMetadata
-import com.swp81x.nrsuite.core.ir.IrTransmitBackend
-import com.swp81x.nrsuite.core.ir.IrDatabasePhase
-import com.swp81x.nrsuite.core.ir.IrDatabaseUiState
+import com.swp81x.nrsuite.feature.ir.IrDatabaseMetadata
+import com.swp81x.nrsuite.feature.ir.IrTransmitBackend
+import com.swp81x.nrsuite.feature.ir.IrDatabasePhase
+import com.swp81x.nrsuite.feature.ir.IrDatabaseUiState
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.core.update.AppUpdateInfo
 import com.swp81x.nrsuite.core.update.AppUpdateDownloadState

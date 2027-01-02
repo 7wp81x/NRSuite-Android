@@ -9,7 +9,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.swp81x.nrsuite.MainViewModel
-import com.swp81x.nrsuite.core.ir.IrTransmitBackend
+import com.swp81x.nrsuite.feature.ir.IrTransmitBackend
 import com.swp81x.nrsuite.ui.components.ModuleCardSpec
 import com.swp81x.nrsuite.ui.theme.categoryColor
 
@@ -102,8 +102,8 @@ private fun CategoryModulesHost(
     irRxLabel: String,
     irBackend: IrTransmitBackend,
     remoteIrReady: Boolean,
-    irDatabaseState: com.swp81x.nrsuite.core.ir.IrDatabaseUiState,
-    irDatabaseMetadata: com.swp81x.nrsuite.core.ir.IrDatabaseMetadata?,
+    irDatabaseState: com.swp81x.nrsuite.feature.ir.IrDatabaseUiState,
+    irDatabaseMetadata: com.swp81x.nrsuite.feature.ir.IrDatabaseMetadata?,
     irDatabasePresent: Boolean,
     irRemoteCount: Int,
     irRootConfigured: Boolean,

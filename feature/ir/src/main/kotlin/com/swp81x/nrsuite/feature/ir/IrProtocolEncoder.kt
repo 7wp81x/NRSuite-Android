@@ -1,4 +1,4 @@
-package com.swp81x.nrsuite.core.ir
+package com.swp81x.nrsuite.feature.ir
 
 /**
  * Converts Flipper-style parsed IR signals into raw mark/space timings.

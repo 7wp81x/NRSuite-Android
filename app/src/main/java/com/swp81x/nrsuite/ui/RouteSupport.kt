@@ -8,7 +8,7 @@ import androidx.compose.ui.graphics.Color
 import com.swp81x.nrsuite.MainViewModel
 import com.swp81x.nrsuite.RemotePortalFeature
 import com.swp81x.nrsuite.core.ble.BleScanOwner
-import com.swp81x.nrsuite.core.ir.IrTransmitBackend
+import com.swp81x.nrsuite.feature.ir.IrTransmitBackend
 import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.core.wifi.WIFI_2G_CHANNELS

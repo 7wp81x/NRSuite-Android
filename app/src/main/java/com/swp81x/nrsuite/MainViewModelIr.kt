@@ -5,30 +5,30 @@ import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
-import com.swp81x.nrsuite.core.ir.IrDatabaseDownloader
-import com.swp81x.nrsuite.core.ir.IrCommonButton
-import com.swp81x.nrsuite.core.ir.IrDatabaseMetadata
-import com.swp81x.nrsuite.core.ir.IrDatabasePhase
-import com.swp81x.nrsuite.core.ir.IrDatabaseUiState
-import com.swp81x.nrsuite.core.ir.IrCommonButtonsState
-import com.swp81x.nrsuite.core.ir.IrEncodeResult
-import com.swp81x.nrsuite.core.ir.IrFileParser
-import com.swp81x.nrsuite.core.ir.IrGpioConfigTarget
-import com.swp81x.nrsuite.core.ir.IrGpioStatusSnapshot
-import com.swp81x.nrsuite.core.ir.parseIrGpioStatus
-import com.swp81x.nrsuite.core.ir.IrJammerPhase
-import com.swp81x.nrsuite.core.ir.IrProtocolEncoder
-import com.swp81x.nrsuite.core.ir.IrReceivedSignal
-import com.swp81x.nrsuite.core.ir.IrRemote
-import com.swp81x.nrsuite.core.ir.IrRemoteSource
-import com.swp81x.nrsuite.core.ir.IrRemoteSummary
-import com.swp81x.nrsuite.core.ir.IrScanProgress
-import com.swp81x.nrsuite.core.ir.IrSearchCandidate
-import com.swp81x.nrsuite.core.ir.IrSearchRunState
-import com.swp81x.nrsuite.core.ir.IrSearchUiState
-import com.swp81x.nrsuite.core.ir.IrSignal
-import com.swp81x.nrsuite.core.ir.IrTransmitBackend
-import com.swp81x.nrsuite.core.ir.IrZipExtractionResult
+import com.swp81x.nrsuite.feature.ir.IrDatabaseDownloader
+import com.swp81x.nrsuite.feature.ir.IrCommonButton
+import com.swp81x.nrsuite.feature.ir.IrDatabaseMetadata
+import com.swp81x.nrsuite.feature.ir.IrDatabasePhase
+import com.swp81x.nrsuite.feature.ir.IrDatabaseUiState
+import com.swp81x.nrsuite.feature.ir.IrCommonButtonsState
+import com.swp81x.nrsuite.feature.ir.IrEncodeResult
+import com.swp81x.nrsuite.feature.ir.IrFileParser
+import com.swp81x.nrsuite.feature.ir.IrGpioConfigTarget
+import com.swp81x.nrsuite.feature.ir.IrGpioStatusSnapshot
+import com.swp81x.nrsuite.feature.ir.parseIrGpioStatus
+import com.swp81x.nrsuite.feature.ir.IrJammerPhase
+import com.swp81x.nrsuite.feature.ir.IrProtocolEncoder
+import com.swp81x.nrsuite.feature.ir.IrReceivedSignal
+import com.swp81x.nrsuite.feature.ir.IrRemote
+import com.swp81x.nrsuite.feature.ir.IrRemoteSource
+import com.swp81x.nrsuite.feature.ir.IrRemoteSummary
+import com.swp81x.nrsuite.feature.ir.IrScanProgress
+import com.swp81x.nrsuite.feature.ir.IrSearchCandidate
+import com.swp81x.nrsuite.feature.ir.IrSearchRunState
+import com.swp81x.nrsuite.feature.ir.IrSearchUiState
+import com.swp81x.nrsuite.feature.ir.IrSignal
+import com.swp81x.nrsuite.feature.ir.IrTransmitBackend
+import com.swp81x.nrsuite.feature.ir.IrZipExtractionResult
 import com.swp81x.nrsuite.core.network.NetworkApiCheckKind
 import com.swp81x.nrsuite.core.notifications.NrSuiteNotifications
 import com.swp81x.nrsuite.core.session.ConnectionState
@@ -982,7 +982,7 @@ internal fun MainViewModel.startIrJammerImpl(durationMs: Int) {
 
     irJammerJob = scope.launch(Dispatchers.IO) {
         val startedAt = SystemClock.elapsedRealtime()
-        _irJammerState.value = com.swp81x.nrsuite.core.ir.IrJammerUiState(
+        _irJammerState.value = com.swp81x.nrsuite.feature.ir.IrJammerUiState(
             phase = IrJammerPhase.RUNNING,
             totalMs = duration,
             remainingMs = duration,
@@ -1126,7 +1126,7 @@ internal fun MainViewModel.savePendingIrButtonImpl(name: String) {
     val capture = _irPendingCapture.value ?: return
     val cleanName = name.trim().replace(Regex("[\\r\\n]+"), " ")
         .ifBlank { "btn_%02d".format(_irNextButtonNumber.value) }
-    val button = com.swp81x.nrsuite.core.ir.IrLearnedButton(
+    val button = com.swp81x.nrsuite.feature.ir.IrLearnedButton(
         id = "learned:${capture.capturedAtMs}:${_irNextButtonNumber.value}",
         name = cleanName,
         frequencyHz = capture.frequencyHz,
@@ -1209,7 +1209,7 @@ private fun MainViewModel.replayRawIrCapture(
             val signal = IrSignal(
                 id = "replay:${System.currentTimeMillis()}",
                 name = name,
-                type = com.swp81x.nrsuite.core.ir.IrSignalType.RAW,
+                type = com.swp81x.nrsuite.feature.ir.IrSignalType.RAW,
                 frequencyHz = frequencyHz,
                 rawTimingsUs = timingsUs,
             )

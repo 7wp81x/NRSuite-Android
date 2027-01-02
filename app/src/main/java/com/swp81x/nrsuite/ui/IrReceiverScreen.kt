@@ -45,8 +45,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.swp81x.nrsuite.core.ir.IrLearnedButton
-import com.swp81x.nrsuite.core.ir.IrReceivedSignal
+import com.swp81x.nrsuite.feature.ir.IrLearnedButton
+import com.swp81x.nrsuite.feature.ir.IrReceivedSignal
 import com.swp81x.nrsuite.core.session.ConnectionState
 import com.swp81x.nrsuite.ui.components.NrStatusAction
 import com.swp81x.nrsuite.ui.components.NrStatusButton
