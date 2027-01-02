@@ -118,6 +118,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:protocol"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.documentfile)
     implementation(libs.androidx.lifecycle.runtime.ktx)
