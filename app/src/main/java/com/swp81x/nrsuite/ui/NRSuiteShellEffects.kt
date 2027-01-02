@@ -28,6 +28,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import com.swp81x.nrsuite.MainViewModel
+import com.swp81x.nrsuite.cancelHostPortScanImpl
+import com.swp81x.nrsuite.cancelLanHostPingImpl
 import com.swp81x.nrsuite.deviceFingerprintImpl
 import com.swp81x.nrsuite.core.log.NrSuiteMemoryLogger
 import com.swp81x.nrsuite.core.session.ConnectionState
@@ -68,6 +70,10 @@ internal fun NRSuiteModuleExitEffects(
     // BSSID lookup state is intentionally temporary: leaving the module clears
     // the selected result and any nearby-AP discovery state. Saved history stays.
     LaunchedEffect(activeModuleId) {
+        if (previousActiveModuleId == "lan_scanner" && activeModuleId != "lan_scanner") {
+            viewModel.cancelHostPortScanImpl()
+            viewModel.cancelLanHostPingImpl()
+        }
         if (previousActiveModuleId == "mac_lookup" && activeModuleId != "mac_lookup") {
             viewModel.clearMacLookup()
         }

@@ -12,12 +12,12 @@ class LanScanPresentationTest {
     fun `role colors match the agreed topology and pill mapping`() {
         assertEquals(Color(0xFFFBBF24), lanRoleColor(LanHostRole.GATEWAY))
         assertEquals(Color(0xFFFB923C), lanRoleColor(LanHostRole.ROUTER))
-        assertEquals(Color(0xFF60A5FA), lanRoleColor(LanHostRole.SERVER))
+        assertEquals(Color(0xFFA3E635), lanRoleColor(LanHostRole.SERVER))
         assertEquals(Color(0xFFFB7185), lanRoleColor(LanHostRole.CAMERA))
         assertEquals(Color(0xFF2DD4BF), lanRoleColor(LanHostRole.PRINTER))
         assertEquals(Color(0xFF818CF8), lanRoleColor(LanHostRole.NAS))
         assertEquals(Color(0xFF22D3EE), lanRoleColor(LanHostRole.PHONE))
-        assertEquals(Color(0xFF4ADE80), lanRoleColor(LanHostRole.IOT))
+        assertEquals(Color(0xFFE879F9), lanRoleColor(LanHostRole.IOT))
         assertEquals(Color(0xFF94A3B8), lanRoleColor(LanHostRole.UNKNOWN))
     }
 

@@ -153,7 +153,7 @@ data class LanScanUiState(
     val onlyHostsWithOpenPorts: Boolean = false,
     val requireOpenPortsEnabled: Boolean = false,
     val requiredPortsInput: String = "",
-    val scanMode: LanScanMode = LanScanMode.MANUAL_TARGETS,
+    val scanMode: LanScanMode = LanScanMode.ROUTE_DISCOVERY,
     val routeHops: List<LanRouteHop> = emptyList(),
     val routeStatus: LanRouteTraceStatus = LanRouteTraceStatus.IDLE,
     val totalHosts: Int = 0,
@@ -162,6 +162,10 @@ data class LanScanUiState(
     val hiddenHostCount: Int = 0,
     val hosts: List<LanHostResult> = emptyList(),
     val targetGroups: List<LanTargetGroup> = emptyList(),
+    /** Single-host port rescan state, independent from the main LAN scan. */
+    val hostPortScan: LanHostPortScanState = LanHostPortScanState(),
+    /** Single-host reachability/latency ping state. */
+    val hostPing: LanHostPingState = LanHostPingState(),
     val startedAtMs: Long = 0L,
     val finishedAtMs: Long = 0L,
     val cancelled: Boolean = false,
@@ -181,6 +185,69 @@ data class LanScanUiState(
 
     val openPortCount: Int get() = hosts.sumOf { it.openPorts.size }
 }
+
+/** State for a bounded single-host TCP port rescan launched from host details. */
+data class LanHostPortScanState(
+    val runId: Long = 0L,
+    val hostIp: String = "",
+    val running: Boolean = false,
+    val stopping: Boolean = false,
+    val completedProbes: Int = 0,
+    val totalProbes: Int = 0,
+    val openPorts: List<Int> = emptyList(),
+    val addedPorts: List<Int> = emptyList(),
+    val message: String = "",
+    val error: String = "",
+) {
+    val isActive: Boolean get() = running || stopping
+    val progressFraction: Float
+        get() = if (totalProbes > 0) {
+            (completedProbes.toFloat() / totalProbes.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+}
+
+/** Bounded one-host port scan plan derived from profiles or custom port input. */
+data class LanHostPortScanPlan(
+    val hostIp: String,
+    val hostIpInt: Int,
+    val ports: List<Int>,
+    val timeoutMs: Int,
+    val maxConcurrent: Int,
+    val rateLimitPerSecond: Int,
+) {
+    val totalProbes: Int get() = ports.size
+
+    fun toLanScanPlan(): LanScanPlan = LanScanPlan(
+        targetExpression = hostIp,
+        targetSummary = "1 host",
+        hosts = listOf(hostIpInt),
+        ports = ports,
+        timeoutMs = timeoutMs,
+        maxConcurrent = maxConcurrent,
+        rateLimitPerSecond = rateLimitPerSecond,
+        discoveryFirst = false,
+    )
+}
+
+data class LanHostPortScanPlanResult(
+    val plan: LanHostPortScanPlan? = null,
+    val error: String = "",
+)
+
+/** State for a bounded single-host TCP reachability/latency ping. */
+data class LanHostPingState(
+    val runId: Long = 0L,
+    val hostIp: String = "",
+    val running: Boolean = false,
+    val latencyMs: Long? = null,
+    val message: String = "",
+    val error: String = "",
+)
+
+/** Common-port fallback used when a host has no known open ports. */
+internal val LAN_PING_FALLBACK_PORTS = listOf(80, 443, 22, 53, 445)
 
 enum class LanRouteTraceStatus(val label: String) {
     IDLE("Idle"),
@@ -233,6 +300,9 @@ internal const val LAN_SCAN_LARGE_DURATION_MS = 60_000L
 internal const val LAN_TOPOLOGY_MIN_ZOOM = 1f
 internal const val LAN_TOPOLOGY_MAX_ZOOM = 8f
 internal const val LAN_TOPOLOGY_LABEL_ZOOM_THRESHOLD = 1.6f
+internal const val LAN_TOPOLOGY_FOCUS_MAX_ZOOM = 4.2f
+internal const val LAN_TOPOLOGY_ROLE_SPOKE_ZOOM_THRESHOLD = 1.35f
+internal const val LAN_HOST_PORT_SCAN_MAX_PORTS = 65_535
 
 internal val LAN_QUICK_PORTS = listOf(80, 443, 22, 445, 53, 554, 8080)
 internal val LAN_COMMON_PORTS = listOf(
@@ -267,3 +337,4 @@ internal const val LAN_ROUTE_NATIVE_STATUS_UNSUPPORTED = 5
 internal const val LAN_ROUTE_NATIVE_STATUS_SOCKET_ERROR = 6
 internal const val LAN_ROUTE_NATIVE_STATUS_PUBLIC_HOP = 7
 internal const val LAN_ROUTE_NATIVE_STATUS_TIMEOUT = 8
+internal const val LAN_ROUTE_NATIVE_STATUS_UNREACHABLE = 9

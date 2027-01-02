@@ -7,6 +7,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 class LanScanPlannerTest {
     @Test
@@ -558,8 +560,10 @@ class LanScanPlannerTest {
         assertTrue(layout.nodes.any { it.id == "hop-2" })
         assertTrue(layout.nodes.any { it.id == "hop-3" })
         assertTrue(layout.nodes.none { it.isCluster })
-        assertTrue(layout.groupLabels.any { it.groupId == "g50" && it.label == "192.168.50.0/24" })
-        assertTrue(layout.groupLabels.any { it.groupId == "g8" && it.label == "192.168.8.0/24" })
+        assertEquals("192.168.50.0/24", layout.nodes.first { it.id == "hop-3" }.networkLabel)
+        assertEquals("192.168.8.0/24", layout.nodes.first { it.id == "hop-2" }.networkLabel)
+        assertEquals("192.168.0.0/24", layout.nodes.first { it.id == "hop-1" }.networkLabel)
+        assertTrue(layout.groupLabels.isEmpty())
         assertTrue(layout.edges.any { it.fromId == "hop-2" && it.toId == "hop-3" })
         assertTrue(layout.edges.any { it.fromId == "hop-3" && it.toId == "host-192.168.50.10" })
         assertFalse(layout.edges.any { it.fromId == "gateway" && it.toId == "host-192.168.50.10" })
@@ -678,7 +682,365 @@ class LanScanPlannerTest {
         // not hop 1, merely because both hops share the same IP address.
         assertTrue(layout.edges.any { it.fromId == "hop-3" && it.toId == "host-192.168.99.10" })
         assertFalse(layout.edges.any { it.fromId == "hop-1" && it.toId == "host-192.168.99.10" })
-        assertTrue(layout.groupLabels.any { it.groupId == "gdup" && it.label == "192.168.99.0/24" })
+        assertEquals("192.168.99.0/24", hop3.networkLabel)
+        assertTrue(layout.groupLabels.isEmpty())
+    }
+
+    @Test
+    fun `radial layout orbits local hosts around gateway hop and spaces route hops by ring radii`() {
+        val gLocal = LanTargetGroup(
+            id = "g0",
+            label = "192.168.0.0/24",
+            hosts = listOf(parseIpv4("192.168.0.10")!!, parseIpv4("192.168.0.11")!!),
+            subnetCidr = "192.168.0.0/24",
+            routeClass = LanRouteClass.ON_LINK,
+            viaHopIp = "192.168.0.1",
+            hopIndex = 1,
+        )
+        val g8 = LanTargetGroup(
+            id = "g8",
+            label = "192.168.8.0/24",
+            hosts = (10..13).map { parseIpv4("192.168.8.$it")!! },
+            subnetCidr = "192.168.8.0/24",
+            routeClass = LanRouteClass.ROUTED_PRIVATE,
+            viaHopIp = "192.168.8.1",
+            hopIndex = 2,
+        )
+        val g50 = LanTargetGroup(
+            id = "g50",
+            label = "192.168.50.0/24",
+            hosts = (10..15).map { parseIpv4("192.168.50.$it")!! },
+            subnetCidr = "192.168.50.0/24",
+            routeClass = LanRouteClass.ROUTED_PRIVATE,
+            viaHopIp = "192.168.50.1",
+            hopIndex = 3,
+        )
+        val groups = listOf(gLocal, g8, g50)
+        val hosts = groups.flatMap { group ->
+            group.hosts.map { ipInt ->
+                LanHostResult(
+                    ip = formatIpv4(ipInt),
+                    subnetGroupId = group.id,
+                    subnetLabel = group.label,
+                )
+            }
+        }
+        val routeHops = listOf(
+            LanRouteHop(1, "192.168.0.1", parseIpv4("192.168.0.1")!!, listOf(1L), LanRouteClass.ON_LINK),
+            LanRouteHop(2, "192.168.8.1", parseIpv4("192.168.8.1")!!, listOf(1L), LanRouteClass.ROUTED_PRIVATE),
+            LanRouteHop(3, "192.168.50.1", parseIpv4("192.168.50.1")!!, listOf(1L), LanRouteClass.ROUTED_PRIVATE),
+        )
+        val result = LanScanResult(
+            id = "radial-route",
+            subnetCidr = "192.168.0.0/24, 192.168.8.0/24, 192.168.50.0/24",
+            phoneIp = "192.168.0.138",
+            gatewayIp = "192.168.0.1",
+            startedAtMs = 1L,
+            finishedAtMs = 2L,
+            totalHosts = hosts.size,
+            totalProbes = hosts.size,
+            completedProbes = hosts.size,
+            hosts = hosts,
+            targetGroups = groups,
+            routeHops = routeHops,
+        )
+
+        val layout = buildLanTopologyLayout(result)
+        val hop1 = layout.nodes.first { it.id == "hop-1" }
+        val hop2 = layout.nodes.first { it.id == "hop-2" }
+        val hop3 = layout.nodes.first { it.id == "hop-3" }
+        assertEquals(1, layout.nodes.count { it.isGateway })
+        assertTrue(hop1.isGateway)
+        val phone = layout.nodes.first { it.isPhone }
+        // Bottom-up topology: phone at the bottom, hops climbing upward.
+        assertTrue(phone.y > hop1.y)
+        assertTrue(hop1.y > hop2.y)
+        assertTrue(hop2.y > hop3.y)
+        assertEquals("hop-1", layout.nodes.first { it.isGateway }.id)
+        assertTrue(layout.edges.any { it.fromId == "phone" && it.toId == "hop-1" })
+        assertTrue(layout.edges.any { it.fromId == "hop-1" && it.toId == "hop-2" })
+        assertTrue(layout.edges.any { it.fromId == "hop-2" && it.toId == "hop-3" })
+
+        // Local ON_LINK hosts orbit gateway #1 rather than a duplicate gateway.
+        val localHost = layout.nodes.first { it.hostIp == "192.168.0.10" }
+        assertEquals("hop-1", localHost.parentNodeId)
+        assertEquals(1, localHost.parentHopIndex)
+        assertTrue(layout.edges.any {
+            it.fromId == "hop-1" && it.toId == localHost.id && it.kind == LanTopologyEdgeKind.LOCAL
+        })
+
+        val hostNodes = layout.nodes.filter { it.isHostNode }
+        assertEquals(12, hostNodes.size)
+        hostNodes.forEach { host ->
+            val owner = layout.nodes.first { it.id == host.parentNodeId }
+            val distance = hypot(host.x - owner.x, host.y - owner.y)
+            assertTrue(distance <= owner.ringRadius + 0.0001f)
+            assertTrue(distance > 0f)
+            assertTrue(host.parentHopIndex != null)
+        }
+
+        // Adjacent route hops are separated by both ring radii plus a gap.
+        val adjacent = listOf(hop1 to hop2, hop2 to hop3)
+        adjacent.forEach { (first, second) ->
+            val distance = hypot(first.x - second.x, first.y - second.y)
+            assertTrue(distance > first.ringRadius + second.ringRadius)
+        }
+        assertTrue(hop1.ringRadius > 0f)
+        assertTrue(hop2.ringRadius > 0f)
+        assertTrue(hop3.ringRadius > 0f)
+
+        assertEquals("192.168.50.0/24", hop3.networkLabel)
+        assertEquals("192.168.8.0/24", hop2.networkLabel)
+        assertTrue(layout.groupLabels.isEmpty())
+        assertTrue(layout.nodes.all { it.x in 0f..1f && it.y in 0f..1f })
+    }
+
+    @Test
+    fun `100 hosts use multi-ring radial layout without overlap`() {
+        val hostInts = (2..101).map { parseIpv4("192.168.0.$it")!! }
+        val g0 = LanTargetGroup(
+            id = "g0",
+            label = "192.168.0.0/24",
+            hosts = hostInts,
+            subnetCidr = "192.168.0.0/24",
+            routeClass = LanRouteClass.ON_LINK,
+            viaHopIp = "192.168.0.1",
+            hopIndex = 1,
+        )
+        val hosts = hostInts.map { ipInt ->
+            LanHostResult(
+                ip = formatIpv4(ipInt),
+                subnetGroupId = g0.id,
+                subnetLabel = g0.label,
+            )
+        }
+        val result = LanScanResult(
+            id = "radial-100",
+            subnetCidr = "192.168.0.0/24",
+            phoneIp = "192.168.0.138",
+            gatewayIp = "192.168.0.1",
+            startedAtMs = 1L,
+            finishedAtMs = 2L,
+            totalHosts = hosts.size,
+            totalProbes = hosts.size,
+            completedProbes = hosts.size,
+            hosts = hosts,
+            targetGroups = listOf(g0),
+            routeHops = listOf(
+                LanRouteHop(1, "192.168.0.1", parseIpv4("192.168.0.1")!!, listOf(1L), LanRouteClass.ON_LINK),
+            ),
+        )
+
+        val layout = buildLanTopologyLayout(result)
+        val hop = layout.nodes.first { it.id == "hop-1" }
+        val hostNodes = layout.nodes.filter { it.isHostNode }
+        assertEquals(100, hostNodes.size)
+        assertTrue(hostNodes.all { it.parentNodeId == "hop-1" && it.parentHopIndex == 1 })
+
+        val distinctRings = hostNodes
+            .map { host -> hypot(host.x - hop.x, host.y - hop.y).times(10_000f).roundToInt() }
+            .distinct()
+        assertTrue("expected multi-ring layout, got $distinctRings", distinctRings.size >= 4)
+        assertTrue(hostNodes.all { host ->
+            hypot(host.x - hop.x, host.y - hop.y) <= hop.ringRadius + 0.0001f
+        })
+        assertTrue(layout.nodes.all { it.x in 0f..1f && it.y in 0f..1f })
+
+        var minimumDistance = Float.MAX_VALUE
+        for (firstIndex in hostNodes.indices) {
+            for (secondIndex in firstIndex + 1 until hostNodes.size) {
+                val first = hostNodes[firstIndex]
+                val second = hostNodes[secondIndex]
+                minimumDistance = minOf(
+                    minimumDistance,
+                    hypot(first.x - second.x, first.y - second.y),
+                )
+            }
+        }
+        assertTrue("host nodes overlap (min=$minimumDistance)", minimumDistance > 0.02f)
+    }
+
+    @Test
+    fun `focus branch metadata follows hop index for repeated hop ips`() {
+        val gLocal = LanTargetGroup(
+            id = "g0",
+            label = "192.168.0.0/24",
+            hosts = listOf(parseIpv4("192.168.0.10")!!),
+            subnetCidr = "192.168.0.0/24",
+            routeClass = LanRouteClass.ON_LINK,
+            viaHopIp = "192.168.0.1",
+            hopIndex = 1,
+        )
+        val gDup = LanTargetGroup(
+            id = "gdup",
+            label = "192.168.99.0/24",
+            hosts = listOf(parseIpv4("192.168.99.10")!!),
+            subnetCidr = "192.168.99.0/24",
+            routeClass = LanRouteClass.ROUTED_PRIVATE,
+            viaHopIp = "192.168.0.1",
+            hopIndex = 3,
+        )
+        val result = LanScanResult(
+            id = "focus-repeated-hop",
+            subnetCidr = "192.168.0.0/24, 192.168.99.0/24",
+            phoneIp = "192.168.0.138",
+            gatewayIp = "192.168.0.1",
+            startedAtMs = 1L,
+            finishedAtMs = 2L,
+            totalHosts = 2,
+            totalProbes = 2,
+            completedProbes = 2,
+            hosts = listOf(
+                LanHostResult("192.168.0.10", subnetGroupId = "g0", subnetLabel = gLocal.label),
+                LanHostResult("192.168.99.10", subnetGroupId = "gdup", subnetLabel = gDup.label),
+            ),
+            targetGroups = listOf(gLocal, gDup),
+            routeHops = listOf(
+                LanRouteHop(1, "192.168.0.1", parseIpv4("192.168.0.1")!!, listOf(1L), LanRouteClass.ON_LINK),
+                LanRouteHop(2, "10.0.0.1", parseIpv4("10.0.0.1")!!, listOf(1L), LanRouteClass.ROUTED_PRIVATE),
+                LanRouteHop(3, "192.168.0.1", parseIpv4("192.168.0.1")!!, listOf(1L), LanRouteClass.ROUTED_PRIVATE),
+            ),
+        )
+        val layout = buildLanTopologyLayout(result)
+        val hop3 = layout.nodes.first { it.id == "hop-3" }
+        val host3 = layout.nodes.first { it.hostIp == "192.168.99.10" }
+        val host1 = layout.nodes.first { it.hostIp == "192.168.0.10" }
+
+        assertEquals("hop-3", host3.parentNodeId)
+        assertEquals(3, host3.parentHopIndex)
+        assertEquals(setOf("hop-3", host3.id), lanTopologyBranchNodeIds(layout, "hop-3"))
+        assertEquals(setOf("hop-1", host1.id), lanTopologyBranchNodeIds(layout, "hop-1"))
+        assertNotNull(lanTopologyFocusBounds(layout, "hop-3"))
+
+        // Focus-mode hit testing must still resolve host taps under the hop.
+        assertEquals(
+            host3.id,
+            findLanTopologyNode(layout, host3.x, host3.y, 0.08f, focusedNodeId = "hop-3")?.id,
+        )
+        assertEquals(
+            "hop-3",
+            findLanTopologyNode(layout, hop3.x, hop3.y, 0.08f, focusedNodeId = "hop-3")?.id,
+        )
+        assertNull(findLanTopologyNode(layout, host1.x, host1.y, 0.08f, focusedNodeId = "hop-3"))
+    }
+
+    @Test
+    fun `host port scan plan validates ranges and enforces the host port cap`() {
+        val quick = buildLanHostPortScanPlan(
+            hostIp = "192.168.1.10",
+            profile = LanScanProfile.QUICK,
+            customPortsInput = "",
+            timeoutMs = 400,
+        )
+        assertNotNull(quick.plan)
+        assertEquals(LAN_QUICK_PORTS.distinct().sorted(), quick.plan!!.ports)
+        assertEquals(quick.plan!!.ports.size, quick.plan!!.totalProbes)
+
+        val custom = buildLanHostPortScanPlan(
+            hostIp = "192.168.1.10",
+            profile = LanScanProfile.CUSTOM,
+            customPortsInput = "22, 80-82",
+            timeoutMs = 400,
+        )
+        assertEquals(listOf(22, 80, 81, 82), custom.plan!!.ports)
+
+        assertTrue(
+            buildLanHostPortScanPlan(
+                hostIp = "not-an-ip",
+                profile = LanScanProfile.QUICK,
+                customPortsInput = "",
+            ).error.isNotBlank(),
+        )
+        val overCap = buildLanHostPortScanPlan(
+            hostIp = "192.168.1.10",
+            profile = LanScanProfile.CUSTOM,
+            customPortsInput = "1-65536",
+        )
+        assertTrue(overCap.error.isNotBlank())
+        val fullRange = buildLanHostPortScanPlan(
+            hostIp = "192.168.1.10",
+            profile = LanScanProfile.CUSTOM,
+            customPortsInput = "1-65535",
+        )
+        assertNotNull(fullRange.plan)
+        assertEquals(LAN_HOST_PORT_SCAN_MAX_PORTS, fullRange.plan!!.ports.size)
+        assertEquals(LanScanMode.ROUTE_DISCOVERY, LanScanUiState().scanMode)
+    }
+
+    @Test
+    fun `host port scan merge unions ports and reclassifies the host role`() {
+        val hosts = listOf(
+            LanHostResult(
+                ip = "192.168.1.10",
+                role = LanHostRole.UNKNOWN,
+                openPorts = listOf(80),
+            ),
+            LanHostResult(
+                ip = "192.168.1.11",
+                role = LanHostRole.SERVER,
+                openPorts = listOf(22),
+            ),
+        )
+        val merged = mergeLanHostPortScanResults(
+            hosts = hosts,
+            hostIp = "192.168.1.10",
+            foundPorts = listOf(554, 80),
+        )
+        val updated = merged.first { it.ip == "192.168.1.10" }
+        assertEquals(listOf(80, 554), updated.openPorts)
+        assertEquals(LanHostRole.CAMERA, updated.role)
+        val other = merged.first { it.ip == "192.168.1.11" }
+        assertEquals(listOf(22), other.openPorts)
+        assertEquals(LanHostRole.SERVER, other.role)
+    }
+
+    @Test
+    fun `host ping merge updates only the target host latency`() {
+        val hosts = listOf(
+            LanHostResult("192.168.1.10", latencyMs = 14L),
+            LanHostResult("192.168.1.11", latencyMs = 25L),
+        )
+        val updated = mergeLanHostPingLatency(
+            hosts = hosts,
+            hostIp = "192.168.1.10",
+            latencyMs = 7L,
+        )
+        assertEquals(7L, updated.first { it.ip == "192.168.1.10" }.latencyMs)
+        assertEquals(25L, updated.first { it.ip == "192.168.1.11" }.latencyMs)
+    }
+
+    @Test
+    fun `consecutive duplicate route hops collapse while non-consecutive repeats remain`() {
+        val repeated = listOf(
+            LanRouteHop(1, "192.168.0.1", parseIpv4("192.168.0.1")!!),
+            LanRouteHop(2, "192.168.0.1", parseIpv4("192.168.0.1")!!),
+            LanRouteHop(3, "192.168.0.1", parseIpv4("192.168.0.1")!!),
+        )
+        assertEquals(
+            listOf(1),
+            collapseConsecutiveDuplicateRouteHops(repeated).map { it.hopNumber },
+        )
+
+        val bridgedWisp = listOf(
+            LanRouteHop(1, "192.168.0.1", parseIpv4("192.168.0.1")!!),
+            LanRouteHop(2, "10.0.0.1", parseIpv4("10.0.0.1")!!),
+            LanRouteHop(3, "192.168.0.1", parseIpv4("192.168.0.1")!!),
+            LanRouteHop(4, "192.168.12.1", parseIpv4("192.168.12.1")!!),
+        )
+        assertEquals(
+            listOf(1, 2, 3, 4),
+            collapseConsecutiveDuplicateRouteHops(bridgedWisp).map { it.hopNumber },
+        )
+
+        val withGap = listOf(
+            LanRouteHop(1, "192.168.0.1", parseIpv4("192.168.0.1")!!),
+            LanRouteHop(2),
+            LanRouteHop(3, "192.168.0.1", parseIpv4("192.168.0.1")!!),
+        )
+        assertEquals(
+            listOf(1, 2),
+            collapseConsecutiveDuplicateRouteHops(withGap).map { it.hopNumber },
+        )
     }
 
 }

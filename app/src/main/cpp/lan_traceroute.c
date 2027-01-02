@@ -58,6 +58,7 @@
 #define TRACE_STATUS_SOCKET_ERROR 6
 #define TRACE_STATUS_PUBLIC_HOP 7
 #define TRACE_STATUS_TIMEOUT 8
+#define TRACE_STATUS_UNREACHABLE 9
 
 typedef struct {
     int32_t hop;
@@ -128,6 +129,7 @@ static void trace_drain_errors(
         trace_session_t *session,
         trace_hop_result_t *hop,
         int *destination_reached,
+        int *unreachable_reached,
         uint64_t batch_started_ns) {
     for (;;) {
         struct sockaddr_in origin;
@@ -205,14 +207,19 @@ static void trace_drain_errors(
                         hop->rtt_ms[hop->response_count++] =
                                 (int32_t) (elapsed / 1000000ULL);
                     }
-                } else if (hop->ip == 0 && offender_ip != 0) {
-                    // Network/host unreachable from an intermediate router. Keep
-                    // the responding router as a partial hop, but not a destination.
-                    hop->ip = offender_ip;
-                    if (hop->response_count < TRACE_MAX_RTT_SAMPLES) {
-                        uint64_t elapsed = trace_monotonic_ns() - batch_started_ns;
-                        hop->rtt_ms[hop->response_count++] =
-                                (int32_t) (elapsed / 1000000ULL);
+                } else {
+                    // A non-port-unreachable ICMP error terminates forwarding.
+                    // Record the reporting router once, then stop at this TTL:
+                    // continuing would repeat the same gateway on every higher
+                    // TTL and create fake duplicate hops.
+                    *unreachable_reached = 1;
+                    if (hop->ip == 0 && offender_ip != 0) {
+                        hop->ip = offender_ip;
+                        if (hop->response_count < TRACE_MAX_RTT_SAMPLES) {
+                            uint64_t elapsed = trace_monotonic_ns() - batch_started_ns;
+                            hop->rtt_ms[hop->response_count++] =
+                                    (int32_t) (elapsed / 1000000ULL);
+                        }
                     }
                 }
             }
@@ -225,32 +232,15 @@ static void *trace_worker_main(void *arg) {
     int fd = -1;
     int status = TRACE_STATUS_SOCKET_ERROR;
     int consecutive_misses = 0;
+    int last_responder_ip = 0;
     uint64_t overall_deadline = trace_monotonic_ns() +
             (uint64_t) session->overall_timeout_ms * 1000000ULL;
-
-    fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (fd < 0) {
-        LOGE("trace socket() failed: %s", strerror(errno));
-        goto done;
-    }
-
-    int one = 1;
-    if (setsockopt(fd, IPPROTO_IP, IP_RECVERR, &one, sizeof(one)) < 0) {
-        LOGE("trace IP_RECVERR unsupported: %s", strerror(errno));
-        status = TRACE_STATUS_UNSUPPORTED;
-        goto done;
-    }
 
     struct sockaddr_in target;
     memset(&target, 0, sizeof(target));
     target.sin_family = AF_INET;
     target.sin_port = htons((uint16_t) 33434);
     target.sin_addr.s_addr = htonl((uint32_t) session->target_ip);
-    if (connect(fd, (struct sockaddr *) &target, sizeof(target)) < 0) {
-        LOGE("trace UDP connect failed: %s", strerror(errno));
-        status = TRACE_STATUS_SOCKET_ERROR;
-        goto done;
-    }
 
     status = TRACE_STATUS_MAX_HOPS;
     for (int ttl = 1; ttl <= session->max_hops; ttl++) {
@@ -264,18 +254,37 @@ static void *trace_worker_main(void *arg) {
             break;
         }
 
+        // Use a fresh connected UDP socket per TTL. This isolates the
+        // IP_RECVERR queue so a late ICMP error from an earlier TTL cannot be
+        // mistaken for the current hop and duplicated down the route chain.
+        fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        if (fd < 0) {
+            LOGE("trace socket() failed: %s", strerror(errno));
+            status = TRACE_STATUS_SOCKET_ERROR;
+            break;
+        }
+        int one = 1;
+        if (setsockopt(fd, IPPROTO_IP, IP_RECVERR, &one, sizeof(one)) < 0) {
+            LOGE("trace IP_RECVERR unsupported: %s", strerror(errno));
+            status = TRACE_STATUS_UNSUPPORTED;
+            close(fd);
+            fd = -1;
+            break;
+        }
+        if (connect(fd, (struct sockaddr *) &target, sizeof(target)) < 0) {
+            LOGE("trace UDP connect failed: %s", strerror(errno));
+            status = TRACE_STATUS_SOCKET_ERROR;
+            close(fd);
+            fd = -1;
+            break;
+        }
         if (setsockopt(fd, IPPROTO_IP, IP_TTL, &ttl, sizeof(ttl)) < 0) {
             LOGE("trace IP_TTL failed: %s", strerror(errno));
             status = TRACE_STATUS_UNSUPPORTED;
+            close(fd);
+            fd = -1;
             break;
         }
-
-        // Best effort: clear stale error-queue messages before this TTL batch.
-        trace_hop_result_t stale;
-        memset(&stale, 0, sizeof(stale));
-        int ignored_destination = 0;
-        trace_drain_errors(fd, session, &stale, &ignored_destination,
-                           trace_monotonic_ns());
 
         trace_hop_result_t hop;
         memset(&hop, 0, sizeof(hop));
@@ -288,6 +297,7 @@ static void *trace_worker_main(void *arg) {
         uint64_t hop_deadline = batch_started_ns +
                 (uint64_t) session->hop_timeout_ms * 1000000ULL;
         int destination_reached = 0;
+        int unreachable_reached = 0;
 
         unsigned char probe = (unsigned char) (ttl & 0xFF);
         for (int probe_index = 0; probe_index < session->probes_per_hop; probe_index++) {
@@ -302,7 +312,7 @@ static void *trace_worker_main(void *arg) {
             if (hop.response_count >= session->probes_per_hop && hop.response_count > 0) {
                 break;
             }
-            if (destination_reached) break;
+            if (destination_reached || unreachable_reached) break;
 
             uint64_t remaining_ns = hop_deadline - now_ns;
             int remaining_ms = (int) (remaining_ns / 1000000ULL);
@@ -320,21 +330,41 @@ static void *trace_worker_main(void *arg) {
                     session,
                     &hop,
                     &destination_reached,
+                    &unreachable_reached,
                     batch_started_ns);
         }
 
-        trace_store_hop(session, &hop);
+        close(fd);
+        fd = -1;
 
         if (trace_is_cancelled(session)) {
             status = TRACE_STATUS_CANCELLED;
             break;
         }
+
+        int has_response = hop.response_count > 0 && hop.ip != 0;
+        if (has_response && !destination_reached && hop.ip == last_responder_ip) {
+            // The same router answered again for a higher TTL. That is not a
+            // new hop; stop instead of emitting a duplicated IP chain.
+            status = TRACE_STATUS_NO_RESPONSE;
+            break;
+        }
+
+        trace_store_hop(session, &hop);
+        if (has_response) {
+            last_responder_ip = hop.ip;
+        }
+
         if (trace_monotonic_ns() >= overall_deadline) {
             status = TRACE_STATUS_TIMEOUT;
             break;
         }
         if (destination_reached) {
             status = TRACE_STATUS_DESTINATION;
+            break;
+        }
+        if (unreachable_reached) {
+            status = TRACE_STATUS_UNREACHABLE;
             break;
         }
         if (hop.response_count > 0) {
@@ -354,7 +384,6 @@ static void *trace_worker_main(void *arg) {
         }
     }
 
-done:
     if (fd >= 0) close(fd);
     pthread_mutex_lock(&session->lock);
     session->status = status;

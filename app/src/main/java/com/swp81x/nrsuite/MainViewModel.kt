@@ -1148,6 +1148,12 @@ class MainViewModel(internal val app: Application) {
     val lanScanState: StateFlow<LanScanUiState> = _lanScanState.asStateFlow()
     internal var lanScanJob: Job? = null
     internal var lanScanNativeSession: NativeLanScanSession? = null
+    internal var lanHostPortScanJob: Job? = null
+    internal var lanHostPortScanNativeSession: NativeLanScanSession? = null
+    internal var lanHostPortScanGeneration: Long = 0L
+    internal var lanHostPingJob: Job? = null
+    internal var lanHostPingNativeSession: NativeLanScanSession? = null
+    internal var lanHostPingGeneration: Long = 0L
 
     internal var lanRouteNativeSession: NativeLanRouteSession? = null
 

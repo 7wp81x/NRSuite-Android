@@ -322,6 +322,29 @@ fun buildPrivateSubnetCandidates(
     return result
 }
 
+/**
+ * Collapses consecutive identical responding hops. Non-consecutive repeated IPs
+ * (for example a bridged WISP path A -> B -> A) remain distinct because the
+ * detached host topology needs both hop nodes.
+ */
+fun collapseConsecutiveDuplicateRouteHops(
+    hops: List<LanRouteHop>,
+): List<LanRouteHop> {
+    val sorted = hops.sortedBy { it.hopNumber }
+    val result = ArrayList<LanRouteHop>(sorted.size)
+    var lastRespondingIp: String? = null
+    for (hop in sorted) {
+        if (hop.hasResponse) {
+            if (lastRespondingIp != null && hop.ip == lastRespondingIp) {
+                continue
+            }
+            lastRespondingIp = hop.ip
+        }
+        result += hop
+    }
+    return result
+}
+
 fun classifyRouteHop(
     hop: LanRouteHop,
     localSubnetCidr: String = "",
@@ -489,7 +512,11 @@ fun resolveLanPorts(profile: LanScanProfile, customInput: String): List<Int>? = 
  * Parses comma/space/newline separated ports and inclusive ranges, for example
  * `22,80,443,8000-8010`. Sorted and de-duplicated; capped to keep scans bounded.
  */
-fun parseLanPortList(input: String): List<Int>? {
+fun parseLanPortList(
+    input: String,
+    maxPorts: Int = LAN_SCAN_MAX_PORTS,
+): List<Int>? {
+    val effectiveMax = maxPorts.coerceAtLeast(1)
     val normalized = input.replace(Regex("\\s*-\\s*"), "-")
     val tokens = normalized
         .split(',', ' ', '\n', '\t')
@@ -507,13 +534,13 @@ fun parseLanPortList(input: String): List<Int>? {
             val start = rangeParts[0].toIntOrNull() ?: return null
             val end = rangeParts[1].toIntOrNull() ?: return null
             if (start !in 1..65535 || end !in 1..65535 || end < start) return null
-            if (end - start + 1 > LAN_SCAN_MAX_PORTS) return null
+            if (end - start + 1 > effectiveMax) return null
             for (port in start..end) ports += port
         } else {
             return null
         }
     }
-    if (ports.isEmpty() || ports.size > LAN_SCAN_MAX_PORTS) return null
+    if (ports.isEmpty() || ports.size > effectiveMax) return null
     return ports.toList()
 }
 
@@ -600,6 +627,84 @@ fun buildLanScanPlan(
             requiredPorts = requiredPorts,
         ),
     )
+}
+
+/**
+ * Builds a bounded single-host TCP connect scan plan. The main scanner already
+ * establishes authorized LAN use, so this reuses the same engine and profile
+ * vocabulary without a second confirmation flow.
+ */
+fun buildLanHostPortScanPlan(
+    hostIp: String,
+    profile: LanScanProfile,
+    customPortsInput: String,
+    timeoutMs: Int = DEFAULT_TIMEOUT_MS,
+    rateLimitPerSecond: Int = DEFAULT_RATE_LIMIT_PER_SECOND,
+): LanHostPortScanPlanResult {
+    val ipInt = parseIpv4(hostIp)
+        ?: return LanHostPortScanPlanResult(error = "Enter a valid IPv4 host address.")
+    val ports = when (profile) {
+        LanScanProfile.QUICK -> LAN_QUICK_PORTS
+        LanScanProfile.COMMON -> LAN_COMMON_PORTS
+        LanScanProfile.CUSTOM -> parseLanPortList(
+            input = customPortsInput,
+            maxPorts = LAN_HOST_PORT_SCAN_MAX_PORTS,
+        ) ?: return LanHostPortScanPlanResult(
+            error = "Enter valid ports or ranges (1-65535, max $LAN_HOST_PORT_SCAN_MAX_PORTS ports).",
+        )
+    }.distinct().sorted()
+    if (ports.isEmpty()) {
+        return LanHostPortScanPlanResult(error = "No ports selected for the host scan.")
+    }
+    if (ports.size > LAN_HOST_PORT_SCAN_MAX_PORTS) {
+        return LanHostPortScanPlanResult(
+            error = "Select at most $LAN_HOST_PORT_SCAN_MAX_PORTS ports for a single-host scan.",
+        )
+    }
+    val effectiveTimeout = timeoutMs.coerceIn(LAN_SCAN_MIN_TIMEOUT_MS, LAN_SCAN_MAX_TIMEOUT_MS)
+    return LanHostPortScanPlanResult(
+        plan = LanHostPortScanPlan(
+            hostIp = formatIpv4(ipInt),
+            hostIpInt = ipInt,
+            ports = ports,
+            timeoutMs = effectiveTimeout,
+            maxConcurrent = minOf(DEFAULT_MAX_CONCURRENT, ports.size.coerceAtLeast(1)),
+            rateLimitPerSecond = rateLimitPerSecond.coerceIn(10, 1_000),
+        ),
+    )
+}
+
+/**
+ * Merges newly discovered ports for one host into the active host list and
+ * recomputes its role with the same weighted heuristics as the main scan.
+ */
+fun mergeLanHostPortScanResults(
+    hosts: List<LanHostResult>,
+    hostIp: String,
+    foundPorts: Collection<Int>,
+): List<LanHostResult> = hosts.map { host ->
+    if (host.ip != hostIp) {
+        host
+    } else {
+        val mergedPorts = (host.openPorts + foundPorts).distinct().sorted()
+        host.copy(
+            openPorts = mergedPorts,
+            role = guessLanHostRole(
+                openPorts = mergedPorts,
+                hostname = host.hostname,
+                isGateway = host.isGateway,
+            ),
+        )
+    }
+}
+
+/** Updates the measured latency for one host without disturbing other fields. */
+fun mergeLanHostPingLatency(
+    hosts: List<LanHostResult>,
+    hostIp: String,
+    latencyMs: Long,
+): List<LanHostResult> = hosts.map { host ->
+    if (host.ip == hostIp) host.copy(latencyMs = latencyMs) else host
 }
 
 fun lanServiceName(port: Int): String = when (port) {
@@ -743,7 +848,21 @@ data class LanTopologyNode(
     val groupId: String = "",
     val x: Float,
     val y: Float,
-)
+    /** Owning hop/gateway node id for branch focus grouping; blank for infrastructure nodes. */
+    val parentNodeId: String = "",
+    /** 1-based route hop index of the owning branch, when known. */
+    val parentHopIndex: Int? = null,
+    /** Outer host-ring radius in normalized layout units; zero when there are no hosts. */
+    val ringRadius: Float = 0f,
+    /** Compact route-subnet label (e.g. 192.168.50.0/24) for hop nodes. */
+    val networkLabel: String = "",
+) {
+    val isHostNode: Boolean
+        get() = hostIp.isNotBlank() && !isPhone && !isGateway && !isHop && !isCluster
+
+    val isFocusTarget: Boolean
+        get() = isHop || isGateway
+}
 
 enum class LanTopologyEdgeKind {
     INFRASTRUCTURE,
@@ -757,12 +876,18 @@ data class LanTopologyEdge(
     val kind: LanTopologyEdgeKind = LanTopologyEdgeKind.INFRASTRUCTURE,
 )
 
-/** Non-interactive subnet group caption drawn around a host cluster. */
+/** Non-interactive subnet group caption attached to its owning host ring. */
 data class LanTopologyGroupLabel(
     val groupId: String,
     val label: String,
     val x: Float,
     val y: Float,
+    /** Hop/gateway node id whose rings this caption belongs to. */
+    val parentNodeId: String = "",
+    /** 1-based route hop index of the owning branch, when known. */
+    val parentHopIndex: Int? = null,
+    /** Outer host-ring radius in normalized layout units. */
+    val radius: Float = 0f,
 )
 
 data class LanTopologyLayout(
@@ -772,91 +897,138 @@ data class LanTopologyLayout(
     val groupLabels: List<LanTopologyGroupLabel> = emptyList(),
 )
 
-/** Deterministic ring allocation that scales with host count. */
-private fun ringSizesFor(hostCount: Int): IntArray {
-    val ringCount = kotlin.math.ceil(hostCount / 15.0).toInt().coerceIn(1, 12)
-    val ringSizes = IntArray(ringCount)
-    var assigned = 0
-    for (ring in 0 until ringCount) {
-        val remainingRings = ringCount - ring
-        val remainingHosts = hostCount - assigned
-        val size = if (remainingRings == 1) {
-            remainingHosts
-        } else {
-            val weight = ring + 1
-            val remainingWeight = (ring + 1..ringCount).sum()
-            ((remainingHosts.toDouble() * weight / remainingWeight).toInt())
-                .coerceAtLeast(1)
-                .coerceAtMost(remainingHosts - (remainingRings - 1))
-        }
-        ringSizes[ring] = size
-        assigned += size
-    }
-    return ringSizes
+private const val TOPOLOGY_HOST_ARC_SPACING = 0.040f
+private const val TOPOLOGY_RING_STEP = 0.050f
+private const val TOPOLOGY_INNER_RING_RADIUS = 0.055f
+private const val TOPOLOGY_ROUTE_GAP = 0.075f
+private const val TOPOLOGY_CAPTION_GAP = 0.030f
+private const val TOPOLOGY_MIN_BRANCH_RADIUS = 0.030f
+private const val TOPOLOGY_LAYOUT_FILL = 0.94f
+private const val TOPOLOGY_LAYOUT_PADDING = 0.08f
+private const val TOPOLOGY_MAX_RINGS = 160
+
+private data class RadialRingPlan(
+    val radii: List<Float>,
+    val capacities: List<Int>,
+    val hostCounts: List<Int>,
+) {
+    val outerRadius: Float get() = radii.lastOrNull() ?: 0f
 }
 
-private fun placeGroupHosts(
-    nodes: MutableList<LanTopologyNode>,
-    edges: MutableList<LanTopologyEdge>,
-    hosts: List<LanHostResult>,
-    group: LanTargetGroup,
-    centerX: Float,
-    centerY: Float,
-    maxRadiusX: Float,
-    maxRadiusY: Float,
-    parentId: String,
-    edgeKind: LanTopologyEdgeKind,
-    clampTop: Float = 0.04f,
-    clampBottom: Float = 0.92f,
-) {
-    if (hosts.isEmpty()) return
-    val ringSizes = ringSizesFor(hosts.size)
-    val ringCount = ringSizes.size
-    var hostIndex = 0
-    for (ring in 0 until ringCount) {
-        val ringHostCount = ringSizes[ring]
-        if (ringHostCount <= 0) continue
-        val progress = if (ringCount == 1) 1f else (ring + 1).toFloat() / ringCount.toFloat()
-        val radiusX = maxRadiusX * (0.24f + 0.76f * progress)
-        val radiusY = maxRadiusY * (0.24f + 0.76f * progress)
-        for (position in 0 until ringHostCount) {
-            val host = hosts[hostIndex++]
-            val angle = -PI / 2.0 + (2.0 * PI * (position + 0.5) / ringHostCount)
-            val x = (centerX + cos(angle) * radiusX).toFloat().coerceIn(0.03f, 0.97f)
-            val y = (centerY + sin(angle) * radiusY).toFloat().coerceIn(clampTop, clampBottom)
-            val id = "host-${host.ip}"
-            nodes += LanTopologyNode(
-                id = id,
-                hostIp = host.ip,
-                label = host.ip,
-                subtitle = host.role.shortLabel,
-                role = host.role,
-                groupId = group.id,
-                x = x,
-                y = y,
-            )
-            edges += LanTopologyEdge(parentId, id, edgeKind)
+private data class TopologyOwnerGroup(
+    val group: LanTargetGroup,
+    val hosts: List<LanHostResult>,
+    val edgeKind: LanTopologyEdgeKind,
+)
+
+private data class TopologyOwner(
+    val id: String,
+    val label: String,
+    val subtitle: String,
+    val role: LanHostRole,
+    val hostIp: String,
+    val isGateway: Boolean,
+    val isHop: Boolean,
+    val hopNumber: Int?,
+    val isPhone: Boolean = false,
+    val groups: MutableList<TopologyOwnerGroup> = mutableListOf(),
+    var x: Float = 0f,
+    var y: Float = 0f,
+    var ringPlan: RadialRingPlan = RadialRingPlan(emptyList(), emptyList(), emptyList()),
+)
+
+private data class TopologyHostPlacement(
+    val host: LanHostResult,
+    val ownerId: String,
+    val groupId: String,
+    val edgeKind: LanTopologyEdgeKind,
+    val parentHopIndex: Int?,
+    var x: Float = 0f,
+    var y: Float = 0f,
+)
+
+/** Builds concentric rings whose capacity grows with each ring's circumference. */
+private fun buildRadialRingPlan(hostCount: Int): RadialRingPlan {
+    if (hostCount <= 0) return RadialRingPlan(emptyList(), emptyList(), emptyList())
+    val radii = mutableListOf<Float>()
+    val capacities = mutableListOf<Int>()
+    var totalCapacity = 0
+    var ring = 0
+    while (totalCapacity < hostCount && ring < TOPOLOGY_MAX_RINGS) {
+        val radius = TOPOLOGY_INNER_RING_RADIUS + ring * TOPOLOGY_RING_STEP
+        val capacity = kotlin.math.floor(
+            (2.0 * PI * radius / TOPOLOGY_HOST_ARC_SPACING),
+        ).toInt().coerceAtLeast(1)
+        radii += radius
+        capacities += capacity
+        totalCapacity += capacity
+        ring++
+    }
+    return RadialRingPlan(
+        radii = radii,
+        capacities = capacities,
+        hostCounts = distributeHostCountsAcrossRings(hostCount, capacities),
+    )
+}
+
+private fun distributeHostCountsAcrossRings(
+    hostCount: Int,
+    capacities: List<Int>,
+): List<Int> {
+    if (capacities.isEmpty()) return emptyList()
+    if (hostCount <= 0) return List(capacities.size) { 0 }
+    val totalCapacity = capacities.sum().coerceAtLeast(1)
+    val result = IntArray(capacities.size)
+    val fractions = ArrayList<Pair<Int, Double>>(capacities.size)
+    var assigned = 0
+    for (index in capacities.indices) {
+        val exact = hostCount.toDouble() * capacities[index].toDouble() / totalCapacity.toDouble()
+        val base = exact.toInt().coerceAtMost(capacities[index])
+        result[index] = base
+        assigned += base
+        fractions += index to (exact - base)
+    }
+    var remaining = hostCount - assigned
+    fractions.sortedWith(
+        compareByDescending<Pair<Int, Double>> { it.second }.thenBy { it.first },
+    ).forEach { (index, _) ->
+        if (remaining > 0 && result[index] < capacities[index]) {
+            result[index]++
+            remaining--
         }
     }
+    var index = 0
+    while (remaining > 0 && index < result.size) {
+        while (remaining > 0 && result[index] < capacities[index]) {
+            result[index]++
+            remaining--
+        }
+        index++
+    }
+    return result.toList()
 }
 
 /**
- * Deterministic logical topology.
+ * Deterministic logical topology with hop-centered radial host rings.
  *
- * - Single local subnet: phone -> gateway -> hosts in nested rings.
- * - Multi-subnet manual scan: local ON_LINK hosts fold into the gateway; routed
- *   subnet clusters attach directly to the gateway.
- * - Route Discovery: the private hop chain is rendered as a vertical route
- *   spine with subnet clusters branching beside their source hop. Repeated hop
- *   IPs remain distinct nodes and are disambiguated by hop number.
+ * - Route hops form the vertical route chain as graph nodes. Each hop owns its
+ *   discovered subnet hosts in concentric multi-rings around it; adjacent hops
+ *   are spaced by their ring radii plus a route gap.
+ * - Local ON_LINK hosts orbit the actual gateway node (#1 when route discovery
+ *   identifies the first hop as the gateway).
+ * - Repeated IP hops remain distinct nodes (`hop-1`, `hop-3`) and parent lookup
+ *   always prefers the declared hop index before the hop IP.
  * - Subnet ancestry is rendered from declared target groups even when a host
  *   filter temporarily hides all hosts in a group.
  */
 fun buildLanTopologyLayout(result: LanScanResult): LanTopologyLayout {
-    val nodes = mutableListOf<LanTopologyNode>()
-    val edges = mutableListOf<LanTopologyEdge>()
-    val groupLabels = mutableListOf<LanTopologyGroupLabel>()
     val phoneId = "phone"
+    val phoneLabel = result.phoneIp.ifBlank { "This phone" }
+    val edges = mutableListOf<LanTopologyEdge>()
+    val virtualNodes = mutableListOf<LanTopologyNode>()
+    val virtualGroupLabels = mutableListOf<LanTopologyGroupLabel>()
+    val owners = LinkedHashMap<String, TopologyOwner>()
+    val chainOrder = mutableListOf<String>()
 
     val gatewayHost = result.hosts.firstOrNull {
         it.isGateway || (result.gatewayIp.isNotBlank() && it.ip == result.gatewayIp)
@@ -902,308 +1074,354 @@ fun buildLanTopologyLayout(result: LanScanResult): LanTopologyLayout {
         }
     }
 
-    val hierarchical = privateHops.isNotEmpty() ||
-        declaredGroups.size > 1 ||
-        declaredGroups.any { it.routeClass != LanRouteClass.ON_LINK }
-
-    nodes += LanTopologyNode(
-        id = phoneId,
-        hostIp = "",
-        label = result.phoneIp.ifBlank { "This phone" },
-        subtitle = "Phone",
-        role = LanHostRole.PHONE,
-        isPhone = true,
-        x = 0.5f,
-        y = 0.96f,
-    )
-
-    if (!hierarchical) {
-        val group = declaredGroups.first()
-        val gatewayId = "gateway"
-        val gatewayX = 0.5f
-        val gatewayY = 0.46f
-        if (hasGateway) {
-            nodes += LanTopologyNode(
-                id = gatewayId,
-                hostIp = effectiveGatewayIp,
-                label = effectiveGatewayIp.ifBlank { "Gateway" },
-                subtitle = LanHostRole.GATEWAY.shortLabel,
-                role = LanHostRole.GATEWAY,
-                isGateway = true,
-                x = gatewayX,
-                y = gatewayY,
-            )
-            edges += LanTopologyEdge(phoneId, gatewayId, LanTopologyEdgeKind.INFRASTRUCTURE)
-        }
-        placeGroupHosts(
-            nodes = nodes,
-            edges = edges,
-            hosts = otherHosts,
-            group = group,
-            centerX = gatewayX,
-            centerY = if (hasGateway) gatewayY else 0.48f,
-            maxRadiusX = 0.34f,
-            maxRadiusY = 0.27f,
-            parentId = if (hasGateway) gatewayId else phoneId,
-            edgeKind = LanTopologyEdgeKind.LOCAL,
-            clampBottom = 0.90f,
-        )
-        return LanTopologyLayout(
-            nodes = nodes,
-            edges = edges,
-            hiddenHostCount = 0,
-            groupLabels = groupLabels,
-        )
-    }
-
-    val hopNodeByIp = HashMap<String, String>()
-    val hopNodeByNumber = HashMap<Int, String>()
-    val nodeById = HashMap<String, LanTopologyNode>()
-    var gatewayNodeId = phoneId
-    var gatewayX = 0.5f
-    var gatewayY = 0.82f
-
-    fun addHopNode(
-        hop: LanRouteHop,
-        x: Float,
-        y: Float,
-        firstIsGateway: Boolean,
-    ): String {
-        val id = "hop-${hop.hopNumber}"
-        val repeated = hop.ip in repeatedHopIps
-        val subtitle = when {
-            firstIsGateway && repeated -> "Gateway · repeated IP"
-            firstIsGateway -> "Gateway"
-            repeated -> "Router hop · repeated IP"
-            else -> "Router hop"
-        }
-        val node = LanTopologyNode(
-            id = id,
-            hostIp = hop.ip,
-            label = hop.ip,
-            subtitle = subtitle,
-            role = if (firstIsGateway) LanHostRole.GATEWAY else LanHostRole.ROUTER,
-            isGateway = firstIsGateway,
-            isHop = true,
-            hopNumber = hop.hopNumber,
-            x = x,
-            y = y,
-        )
-        nodes += node
-        nodeById[id] = node
-        hopNodeByNumber[hop.hopNumber] = id
-        hopNodeByIp.putIfAbsent(hop.ip, id)
-        return id
-    }
-
-    if (privateHops.isNotEmpty()) {
-        val firstHop = privateHops.first()
-        val firstIsGateway = firstHop.hopNumber == 1 ||
+    val firstHop = privateHops.firstOrNull()
+    val firstIsGateway = firstHop != null && (
+        firstHop.hopNumber == 1 ||
             firstHop.routeClass == LanRouteClass.ON_LINK ||
             firstHop.ip == effectiveGatewayIp
-        val remainingHops = privateHops.drop(1)
+        )
+    val hopNodeByNumber = HashMap<Int, String>()
+    val hopNodeByIp = HashMap<String, String>()
 
+    if (privateHops.isNotEmpty()) {
         if (!firstIsGateway && hasGateway) {
             val gatewayId = "gateway"
-            val node = LanTopologyNode(
+            owners[gatewayId] = TopologyOwner(
                 id = gatewayId,
-                hostIp = effectiveGatewayIp,
                 label = effectiveGatewayIp.ifBlank { "Gateway" },
                 subtitle = LanHostRole.GATEWAY.shortLabel,
                 role = LanHostRole.GATEWAY,
+                hostIp = effectiveGatewayIp,
                 isGateway = true,
-                x = gatewayX,
-                y = gatewayY,
+                isHop = false,
+                hopNumber = null,
             )
-            nodes += node
-            nodeById[gatewayId] = node
-            edges += LanTopologyEdge(phoneId, gatewayId, LanTopologyEdgeKind.INFRASTRUCTURE)
-            gatewayNodeId = gatewayId
+            chainOrder += gatewayId
         }
-
-        var previousId = if (gatewayNodeId != phoneId) gatewayNodeId else phoneId
-        if (firstIsGateway) {
-            val firstId = addHopNode(firstHop, gatewayX, gatewayY, firstIsGateway = true)
-            edges += LanTopologyEdge(
-                phoneId,
-                firstId,
-                LanTopologyEdgeKind.LOCAL,
-            )
-            gatewayNodeId = firstId
-            previousId = firstId
-        } else {
-            // Add the first hop as the start of the spine below the gateway.
-            val spineStartY = if (remainingHops.isEmpty()) 0.64f else 0.68f
-            val firstId = addHopNode(firstHop, 0.27f, spineStartY, firstIsGateway = false)
-            edges += LanTopologyEdge(previousId, firstId, LanTopologyEdgeKind.ROUTED)
-            previousId = firstId
-        }
-
-        val hopsForSpine = if (firstIsGateway) remainingHops else remainingHops
-        val alreadyPlacedFirst = !firstIsGateway
-        val spineHops = if (alreadyPlacedFirst) remainingHops else hopsForSpine
-        val spineTop = if (alreadyPlacedFirst) 0.50f else 0.66f
-        val spineBottom = 0.12f
-        spineHops.forEachIndexed { index, hop ->
-            val y = if (spineHops.size == 1) {
-                spineTop
-            } else {
-                (spineTop - (spineTop - spineBottom) * index / (spineHops.size - 1).toFloat())
-                    .coerceIn(0.10f, 0.72f)
+        privateHops.forEachIndexed { index, hop ->
+            val hopIsGateway = index == 0 && firstIsGateway
+            val repeated = hop.ip in repeatedHopIps
+            val subtitle = when {
+                hopIsGateway && repeated -> "Gateway · repeated IP"
+                hopIsGateway -> "Gateway"
+                repeated -> "Router hop · repeated IP"
+                else -> "Router hop"
             }
-            val id = addHopNode(hop, 0.27f, y, firstIsGateway = false)
-            edges += LanTopologyEdge(previousId, id, LanTopologyEdgeKind.ROUTED)
-            previousId = id
+            val id = "hop-${hop.hopNumber}"
+            owners[id] = TopologyOwner(
+                id = id,
+                label = hop.ip,
+                subtitle = subtitle,
+                role = if (hopIsGateway) LanHostRole.GATEWAY else LanHostRole.ROUTER,
+                hostIp = hop.ip,
+                isGateway = hopIsGateway,
+                isHop = true,
+                hopNumber = hop.hopNumber,
+            )
+            chainOrder += id
+            hopNodeByNumber[hop.hopNumber] = id
+            hopNodeByIp.putIfAbsent(hop.ip, id)
         }
     } else if (hasGateway) {
-        gatewayNodeId = "gateway"
-        gatewayX = 0.5f
-        gatewayY = 0.82f
-        val node = LanTopologyNode(
-            id = gatewayNodeId,
-            hostIp = effectiveGatewayIp,
+        val gatewayId = "gateway"
+        owners[gatewayId] = TopologyOwner(
+            id = gatewayId,
             label = effectiveGatewayIp.ifBlank { "Gateway" },
             subtitle = LanHostRole.GATEWAY.shortLabel,
             role = LanHostRole.GATEWAY,
+            hostIp = effectiveGatewayIp,
             isGateway = true,
-            x = gatewayX,
-            y = gatewayY,
+            isHop = false,
+            hopNumber = null,
         )
-        nodes += node
-        nodeById[gatewayNodeId] = node
-        edges += LanTopologyEdge(phoneId, gatewayNodeId, LanTopologyEdgeKind.INFRASTRUCTURE)
+        chainOrder += gatewayId
     }
 
-    val localGroups = declaredGroups.filter { it.routeClass == LanRouteClass.ON_LINK }
-    val routedGroups = declaredGroups.filter { it.routeClass != LanRouteClass.ON_LINK }
+    val gatewayNodeId = when {
+        privateHops.isNotEmpty() && firstIsGateway -> {
+            hopNodeByNumber[privateHops.first().hopNumber]
+                ?: chainOrder.firstOrNull()
+                ?: phoneId
+        }
+        owners.containsKey("gateway") -> "gateway"
+        else -> phoneId
+    }
 
-    localGroups.forEach { group ->
-        val hasRoutedNeighbors = routedGroups.isNotEmpty() || privateHops.isNotEmpty()
-        placeGroupHosts(
-            nodes = nodes,
-            edges = edges,
-            hosts = hostsByGroup[group.id].orEmpty(),
-            group = group,
-            centerX = gatewayX,
-            centerY = gatewayY,
-            maxRadiusX = if (hasRoutedNeighbors) 0.16f else 0.34f,
-            maxRadiusY = if (hasRoutedNeighbors) 0.055f else 0.24f,
-            parentId = gatewayNodeId,
-            edgeKind = LanTopologyEdgeKind.LOCAL,
-            clampTop = if (hasRoutedNeighbors) 0.73f else 0.66f,
-            clampBottom = 0.93f,
+    fun ensurePhoneOwner(): TopologyOwner = owners.getOrPut(phoneId) {
+        TopologyOwner(
+            id = phoneId,
+            label = phoneLabel,
+            subtitle = "Phone",
+            role = LanHostRole.PHONE,
+            hostIp = "",
+            isGateway = false,
+            isHop = false,
+            hopNumber = null,
+            isPhone = true,
         )
     }
 
-    if (routedGroups.isNotEmpty()) {
-        if (privateHops.isNotEmpty()) {
-            // Route-aware branch layout: hosts connect directly to their source
-            // hop. The subnet is shown as a non-interactive group caption rather
-            // than an extra graph node/edge.
-            val groupLaneX = 0.78f
-            val orderedGroups = routedGroups.sortedWith(
-                compareBy<LanTargetGroup> { it.hopIndex ?: Int.MAX_VALUE }
-                    .thenBy { it.label },
+    fun addOwnerGroup(
+        ownerId: String,
+        group: LanTargetGroup,
+        hosts: List<LanHostResult>,
+        edgeKind: LanTopologyEdgeKind,
+    ) {
+        val owner = owners[ownerId] ?: if (ownerId == phoneId) ensurePhoneOwner() else null
+        if (owner != null) {
+            owner.groups += TopologyOwnerGroup(
+                group = group,
+                hosts = hosts,
+                edgeKind = edgeKind,
             )
-            val count = orderedGroups.size
-            orderedGroups.forEachIndexed { index, group ->
-                val centerY = if (count == 1) {
-                    0.50f
-                } else {
-                    (0.74f - 0.58f * index / (count - 1).toFloat()).coerceIn(0.16f, 0.74f)
-                }
-                val parentId = group.hopIndex?.let { hopNodeByNumber[it] }
-                    ?: hopNodeByIp[group.viaHopIp]
-                    ?: gatewayNodeId
-                val radiusY = if (count >= 3) 0.065f else 0.08f
-                groupLabels += LanTopologyGroupLabel(
-                    groupId = group.id,
-                    label = group.label,
-                    x = groupLaneX,
-                    y = (centerY - radiusY - 0.025f).coerceAtLeast(0.03f),
-                )
-                placeGroupHosts(
-                    nodes = nodes,
-                    edges = edges,
-                    hosts = hostsByGroup[group.id].orEmpty(),
-                    group = group,
-                    centerX = groupLaneX,
-                    centerY = centerY,
-                    maxRadiusX = 0.15f,
-                    maxRadiusY = radiusY,
-                    parentId = parentId,
-                    edgeKind = LanTopologyEdgeKind.ROUTED,
-                    clampTop = 0.03f,
-                    clampBottom = 0.91f,
-                )
-            }
-        } else {
-            // Manual multi-subnet layout: no route hops are known. Host groups
-            // are arranged in a compact upper grid and connect directly to the
-            // local gateway; the subnet caption preserves group identity.
-            val columnCount = kotlin.math.ceil(kotlin.math.sqrt(routedGroups.size.toDouble())).toInt()
-                .coerceAtLeast(1)
-            val rowCount = kotlin.math.ceil(routedGroups.size.toDouble() / columnCount.toDouble()).toInt()
-            routedGroups.forEachIndexed { index, group ->
-                val column = index % columnCount
-                val row = index / columnCount
-                val centerX = if (columnCount == 1) {
-                    0.5f
-                } else {
-                    (0.18f + 0.64f * column / (columnCount - 1).toFloat()).coerceIn(0.18f, 0.82f)
-                }
-                val centerY = if (rowCount == 1) {
-                    0.38f
-                } else {
-                    (0.16f + 0.26f * row / (rowCount - 1).toFloat()).coerceIn(0.14f, 0.46f)
-                }
-                val radiusY = if (rowCount == 1) 0.14f else 0.075f
-                groupLabels += LanTopologyGroupLabel(
-                    groupId = group.id,
-                    label = group.label,
-                    x = centerX,
-                    y = (centerY - radiusY - 0.025f).coerceAtLeast(0.03f),
-                )
-                placeGroupHosts(
-                    nodes = nodes,
-                    edges = edges,
-                    hosts = hostsByGroup[group.id].orEmpty(),
-                    group = group,
-                    centerX = centerX,
-                    centerY = centerY,
-                    maxRadiusX = if (columnCount == 1) 0.28f else 0.11f,
-                    maxRadiusY = radiusY,
-                    parentId = gatewayNodeId,
-                    edgeKind = LanTopologyEdgeKind.ROUTED,
-                    clampTop = 0.03f,
-                    clampBottom = 0.58f,
-                )
-            }
         }
     }
 
+    declaredGroups.forEach { group ->
+        // Parent lookup by explicit hop index first. IP-only matching is only a
+        // fallback for records that do not carry a hop number. Repeated IP hops
+        // therefore stay attached to the correct distinct hop node.
+        val parentId = group.hopIndex?.let { hopNodeByNumber[it] }
+            ?: group.viaHopIp.takeIf { it.isNotBlank() }?.let { hopNodeByIp[it] }
+            ?: gatewayNodeId
+        val edgeKind = if (group.routeClass == LanRouteClass.ON_LINK) {
+            LanTopologyEdgeKind.LOCAL
+        } else {
+            LanTopologyEdgeKind.ROUTED
+        }
+        addOwnerGroup(
+            ownerId = parentId,
+            group = group,
+            hosts = hostsByGroup[group.id].orEmpty(),
+            edgeKind = edgeKind,
+        )
+    }
     if (fallbackHostList.isNotEmpty()) {
-        placeGroupHosts(
-            nodes = nodes,
-            edges = edges,
-            hosts = fallbackHostList,
+        addOwnerGroup(
+            ownerId = gatewayNodeId,
             group = fallbackGroup,
-            centerX = gatewayX,
-            centerY = gatewayY,
-            maxRadiusX = 0.16f,
-            maxRadiusY = 0.055f,
-            parentId = gatewayNodeId,
+            hosts = fallbackHostList,
             edgeKind = LanTopologyEdgeKind.LOCAL,
-            clampTop = 0.72f,
-            clampBottom = 0.93f,
+        )
+    }
+
+    owners.values.forEach { owner ->
+        owner.ringPlan = buildRadialRingPlan(owner.groups.sumOf { it.hosts.size })
+    }
+
+    val positionedChain = if (owners.containsKey(phoneId)) {
+        listOf(phoneId) + chainOrder.filterNot { it == phoneId }
+    } else {
+        chainOrder
+    }
+    positionedChain.forEachIndexed { index, id ->
+        val owner = owners[id] ?: return@forEachIndexed
+        owner.x = 0f
+        owner.y = if (index == 0) {
+            0f
+        } else {
+            val previous = owners[positionedChain[index - 1]] ?: return@forEachIndexed
+            previous.y + previous.ringPlan.outerRadius + owner.ringPlan.outerRadius +
+                TOPOLOGY_ROUTE_GAP
+        }
+    }
+
+    val phoneOwner = owners[phoneId]
+    val phoneVirtualX = 0f
+    val phoneVirtualY = when {
+        phoneOwner != null -> phoneOwner.y
+        positionedChain.isNotEmpty() -> {
+            val first = owners[positionedChain.first()]!!
+            first.y - (
+                first.ringPlan.outerRadius.coerceAtLeast(TOPOLOGY_MIN_BRANCH_RADIUS) +
+                    TOPOLOGY_ROUTE_GAP
+                )
+        }
+        else -> 0f
+    }
+
+    var previousOwnerId = phoneId
+    positionedChain.forEachIndexed { index, id ->
+        if (id == phoneId) {
+            previousOwnerId = phoneId
+            return@forEachIndexed
+        }
+        val owner = owners[id] ?: return@forEachIndexed
+        val fromId = if (index == 0) phoneId else previousOwnerId
+        val edgeKind = when {
+            fromId == phoneId && owner.isGateway -> LanTopologyEdgeKind.INFRASTRUCTURE
+            fromId == phoneId -> LanTopologyEdgeKind.LOCAL
+            else -> LanTopologyEdgeKind.ROUTED
+        }
+        edges += LanTopologyEdge(fromId, id, edgeKind)
+        previousOwnerId = id
+    }
+    if (positionedChain.isEmpty() && phoneOwner == null) {
+        // No hops/gateway yet: the phone node still exists as a standalone root.
+    }
+
+    virtualNodes += LanTopologyNode(
+        id = phoneId,
+        hostIp = "",
+        label = phoneLabel,
+        subtitle = "Phone",
+        role = LanHostRole.PHONE,
+        isPhone = true,
+        x = phoneVirtualX,
+        y = phoneVirtualY,
+        ringRadius = phoneOwner?.ringPlan?.outerRadius ?: 0f,
+    )
+
+    owners.values.forEach { owner ->
+        if (owner.id == phoneId) return@forEach
+        val integratedNetworkLabel = if (owner.isHop && owner.groups.size == 1) {
+            owner.groups.first().group.label
+        } else {
+            ""
+        }
+        virtualNodes += LanTopologyNode(
+            id = owner.id,
+            hostIp = owner.hostIp,
+            label = owner.label,
+            subtitle = owner.subtitle,
+            role = owner.role,
+            isGateway = owner.isGateway,
+            isHop = owner.isHop,
+            hopNumber = owner.hopNumber,
+            x = owner.x,
+            y = owner.y,
+            ringRadius = owner.ringPlan.outerRadius,
+            networkLabel = integratedNetworkLabel,
+        )
+    }
+
+    owners.values.forEach { owner ->
+        val placements = owner.groups.flatMap { ownerGroup ->
+            ownerGroup.hosts.map { host ->
+                TopologyHostPlacement(
+                    host = host,
+                    ownerId = owner.id,
+                    groupId = ownerGroup.group.id,
+                    edgeKind = ownerGroup.edgeKind,
+                    parentHopIndex = owner.hopNumber,
+                )
+            }
+        }
+        val plan = owner.ringPlan
+        var placementIndex = 0
+        for (ringIndex in plan.radii.indices) {
+            val ringRadius = plan.radii[ringIndex]
+            val ringHostCount = plan.hostCounts.getOrElse(ringIndex) { 0 }
+            if (ringHostCount <= 0) continue
+            for (position in 0 until ringHostCount) {
+                val placement = placements.getOrNull(placementIndex) ?: break
+                placementIndex++
+                val angle = (-PI / 2.0 + 2.0 * PI * (position + 0.5) / ringHostCount)
+                    .toFloat()
+                placement.x = owner.x + cos(angle.toDouble()).toFloat() * ringRadius
+                placement.y = owner.y + sin(angle.toDouble()).toFloat() * ringRadius
+            }
+        }
+        placements.forEach { placement ->
+            val id = "host-${placement.host.ip}"
+            virtualNodes += LanTopologyNode(
+                id = id,
+                hostIp = placement.host.ip,
+                label = placement.host.ip,
+                subtitle = placement.host.role.shortLabel,
+                role = placement.host.role,
+                groupId = placement.groupId,
+                x = placement.x,
+                y = placement.y,
+                parentNodeId = placement.ownerId,
+                parentHopIndex = placement.parentHopIndex,
+            )
+            edges += LanTopologyEdge(placement.ownerId, id, placement.edgeKind)
+        }
+
+        val captionGroups = if (owner.isHop && owner.groups.size == 1) {
+            emptyList()
+        } else {
+            owner.groups
+        }
+        captionGroups.forEachIndexed { groupIndex, ownerGroup ->
+            // Shared-owner groups are spread around the ring.
+            val angle = if (captionGroups.size == 1) {
+                0.0
+            } else {
+                -PI / 2.0 + 2.0 * PI * groupIndex / captionGroups.size.toDouble()
+            }
+            val ringRadius = if (owner.ringPlan.outerRadius > 0f) {
+                owner.ringPlan.outerRadius
+            } else {
+                TOPOLOGY_MIN_BRANCH_RADIUS + TOPOLOGY_CAPTION_GAP
+            }
+            val captionRadius = ringRadius + TOPOLOGY_CAPTION_GAP
+            virtualGroupLabels += LanTopologyGroupLabel(
+                groupId = ownerGroup.group.id,
+                label = ownerGroup.group.label,
+                x = owner.x + cos(angle).toFloat() * captionRadius,
+                y = owner.y + sin(angle).toFloat() * captionRadius,
+                parentNodeId = owner.id,
+                parentHopIndex = owner.hopNumber,
+                radius = ringRadius,
+            )
+        }
+    }
+
+    var minX = Float.POSITIVE_INFINITY
+    var minY = Float.POSITIVE_INFINITY
+    var maxX = Float.NEGATIVE_INFINITY
+    var maxY = Float.NEGATIVE_INFINITY
+    fun includePoint(x: Float, y: Float, radius: Float) {
+        minX = kotlin.math.min(minX, x - radius)
+        minY = kotlin.math.min(minY, y - radius)
+        maxX = kotlin.math.max(maxX, x + radius)
+        maxY = kotlin.math.max(maxY, y + radius)
+    }
+    virtualNodes.forEach { node ->
+        val extent = if (node.isPhone || node.isHop || node.isGateway) {
+            node.ringRadius.coerceAtLeast(TOPOLOGY_MIN_BRANCH_RADIUS)
+        } else {
+            TOPOLOGY_MIN_BRANCH_RADIUS * 0.5f
+        }
+        includePoint(node.x, node.y, extent)
+    }
+    virtualGroupLabels.forEach { label ->
+        includePoint(label.x, label.y, TOPOLOGY_MIN_BRANCH_RADIUS * 0.5f)
+    }
+    if (!minX.isFinite()) {
+        includePoint(0f, 0f, TOPOLOGY_MIN_BRANCH_RADIUS)
+    }
+
+    val spanX = (maxX - minX) + TOPOLOGY_LAYOUT_PADDING
+    val spanY = (maxY - minY) + TOPOLOGY_LAYOUT_PADDING
+    val scale = TOPOLOGY_LAYOUT_FILL / kotlin.math.max(spanX, spanY).coerceAtLeast(0.1f)
+    val centerX = (minX + maxX) / 2f
+    val centerY = (minY + maxY) / 2f
+
+    // The chain is constructed top-to-bottom in virtual space, then mirrored
+    // so the phone sits at the bottom and route hops climb upward.
+    val normalizedNodes = virtualNodes.map { node ->
+        node.copy(
+            x = (0.5f + (node.x - centerX) * scale).coerceIn(0.01f, 0.99f),
+            y = (0.5f - (node.y - centerY) * scale).coerceIn(0.01f, 0.99f),
+            ringRadius = node.ringRadius * scale,
+        )
+    }
+    val normalizedGroupLabels = virtualGroupLabels.map { label ->
+        label.copy(
+            x = (0.5f + (label.x - centerX) * scale).coerceIn(0.01f, 0.99f),
+            y = (0.5f - (label.y - centerY) * scale).coerceIn(0.01f, 0.99f),
+            radius = label.radius * scale,
         )
     }
 
     return LanTopologyLayout(
-        nodes = nodes,
+        nodes = normalizedNodes,
         edges = edges,
         hiddenHostCount = 0,
-        groupLabels = groupLabels,
+        groupLabels = normalizedGroupLabels,
     )
 }
 

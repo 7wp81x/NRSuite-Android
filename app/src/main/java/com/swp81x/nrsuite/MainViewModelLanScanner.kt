@@ -5,12 +5,16 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.util.Log
+import com.swp81x.nrsuite.core.lanscan.LAN_PING_FALLBACK_PORTS
 import com.swp81x.nrsuite.core.lanscan.LAN_SCAN_MAX_HOSTS
 import com.swp81x.nrsuite.core.lanscan.LAN_SCAN_MAX_PROBES
 import com.swp81x.nrsuite.core.lanscan.LAN_SCAN_MAX_TIMEOUT_MS
 import com.swp81x.nrsuite.core.lanscan.LAN_SCAN_MIN_TIMEOUT_MS
 import com.swp81x.nrsuite.core.lanscan.LanExportFormat
 import com.swp81x.nrsuite.core.lanscan.LanHostAggregate
+import com.swp81x.nrsuite.core.lanscan.LanHostPingState
+import com.swp81x.nrsuite.core.lanscan.LanHostPortScanPlan
+import com.swp81x.nrsuite.core.lanscan.LanHostPortScanState
 import com.swp81x.nrsuite.core.lanscan.LanHostResult
 import com.swp81x.nrsuite.core.lanscan.LanIpv4Subnet
 import com.swp81x.nrsuite.core.lanscan.LanProbeStatus
@@ -18,13 +22,17 @@ import com.swp81x.nrsuite.core.lanscan.LanScanPlan
 import com.swp81x.nrsuite.core.lanscan.LanScanMode
 import com.swp81x.nrsuite.core.lanscan.LanScanProfile
 import com.swp81x.nrsuite.core.lanscan.LanScanResult
+import com.swp81x.nrsuite.core.lanscan.LanScanUiState
 import com.swp81x.nrsuite.core.lanscan.NativeLanScanner
+import com.swp81x.nrsuite.core.lanscan.buildLanHostPortScanPlan
 import com.swp81x.nrsuite.core.lanscan.buildLanHostResults
 import com.swp81x.nrsuite.core.lanscan.buildLanScanPlan
 import com.swp81x.nrsuite.core.lanscan.exportLanScanCsv
 import com.swp81x.nrsuite.core.lanscan.exportLanScanJson
 import com.swp81x.nrsuite.core.lanscan.filterLanHostsByOpenPortRule
 import com.swp81x.nrsuite.core.lanscan.formatIpv4
+import com.swp81x.nrsuite.core.lanscan.mergeLanHostPingLatency
+import com.swp81x.nrsuite.core.lanscan.mergeLanHostPortScanResults
 import com.swp81x.nrsuite.core.lanscan.parseIpv4
 import com.swp81x.nrsuite.core.lanscan.scanLanWithKotlinFallback
 import java.net.Inet4Address
@@ -44,6 +52,30 @@ private val UnsignedIpv4IntComparator = Comparator<Int> { first, second ->
     (first.toLong() and 0xFFFF_FFFFL).compareTo(second.toLong() and 0xFFFF_FFFFL)
 }
 
+internal fun hasLanScanConfigChanged(
+    state: LanScanUiState,
+    subnetCidr: String? = null,
+    profile: LanScanProfile? = null,
+    customPortsInput: String? = null,
+    timeoutMs: Int? = null,
+    discoveryFirst: Boolean? = null,
+    onlyHostsWithOpenPorts: Boolean? = null,
+    requireOpenPortsEnabled: Boolean? = null,
+    requiredPortsInput: String? = null,
+): Boolean = (
+    (subnetCidr != null && subnetCidr != state.subnetCidr) ||
+        (profile != null && profile != state.profile) ||
+        (customPortsInput != null && customPortsInput != state.customPortsInput) ||
+        (timeoutMs != null &&
+            timeoutMs.coerceIn(LAN_SCAN_MIN_TIMEOUT_MS, LAN_SCAN_MAX_TIMEOUT_MS) != state.timeoutMs) ||
+        (discoveryFirst != null && discoveryFirst != state.discoveryFirst) ||
+        (onlyHostsWithOpenPorts != null &&
+            onlyHostsWithOpenPorts != state.onlyHostsWithOpenPorts) ||
+        (requireOpenPortsEnabled != null &&
+            requireOpenPortsEnabled != state.requireOpenPortsEnabled) ||
+        (requiredPortsInput != null && requiredPortsInput != state.requiredPortsInput)
+    )
+
 internal fun MainViewModel.loadLanScanHistoryImpl() {
     val history = runCatching { lanScanHistoryStore.load() }.getOrDefault(emptyList())
     _lanScanState.update { it.copy(history = history) }
@@ -62,6 +94,14 @@ internal fun MainViewModel.clearLanScanHistoryImpl() {
 
 internal fun MainViewModel.clearLanScanResultImpl() {
     if (_lanScanState.value.running) return
+    lanHostPortScanNativeSession?.cancel()
+    lanHostPortScanJob?.cancel()
+    lanHostPortScanJob = null
+    lanHostPortScanGeneration += 1L
+    lanHostPingNativeSession?.cancel()
+    lanHostPingJob?.cancel()
+    lanHostPingJob = null
+    lanHostPingGeneration += 1L
     _lanScanState.update {
         it.copy(
             stopping = false,
@@ -78,6 +118,8 @@ internal fun MainViewModel.clearLanScanResultImpl() {
             cancelled = false,
             error = "",
             activeResult = null,
+            hostPortScan = LanHostPortScanState(),
+            hostPing = LanHostPingState(),
             statusMessage = "",
         )
     }
@@ -94,26 +136,69 @@ internal fun MainViewModel.updateLanScanConfigImpl(
     requiredPortsInput: String? = null,
     scanMode: LanScanMode? = null,
 ) {
+    val current = _lanScanState.value
+    if (current.hostPortScan.isActive) {
+        _toastMessage.value = "Stop the active host port scan before changing scan setup."
+        return
+    }
+    if (current.hostPing.running) {
+        _toastMessage.value = "Wait for the active ping to finish before changing scan setup."
+        return
+    }
     _lanScanState.update { state ->
-        if (state.running) {
-            state
-        } else {
-            // Mode changes intentionally keep the previous scan/topology
-            // visible until the user starts a new scan.
-            state.copy(
-                subnetCidr = subnetCidr ?: state.subnetCidr,
-                profile = profile ?: state.profile,
-                customPortsInput = customPortsInput ?: state.customPortsInput,
-                timeoutMs = (timeoutMs ?: state.timeoutMs)
-                    .coerceIn(LAN_SCAN_MIN_TIMEOUT_MS, LAN_SCAN_MAX_TIMEOUT_MS),
-                discoveryFirst = discoveryFirst ?: state.discoveryFirst,
-                onlyHostsWithOpenPorts = onlyHostsWithOpenPorts ?: state.onlyHostsWithOpenPorts,
-                requireOpenPortsEnabled = requireOpenPortsEnabled ?: state.requireOpenPortsEnabled,
-                requiredPortsInput = requiredPortsInput ?: state.requiredPortsInput,
-                scanMode = scanMode ?: state.scanMode,
+        if (state.running) return@update state
+        val configChanged = hasLanScanConfigChanged(
+            state = state,
+            subnetCidr = subnetCidr,
+            profile = profile,
+            customPortsInput = customPortsInput,
+            timeoutMs = timeoutMs,
+            discoveryFirst = discoveryFirst,
+            onlyHostsWithOpenPorts = onlyHostsWithOpenPorts,
+            requireOpenPortsEnabled = requireOpenPortsEnabled,
+            requiredPortsInput = requiredPortsInput,
+        )
+        var next = state.copy(
+            subnetCidr = subnetCidr ?: state.subnetCidr,
+            profile = profile ?: state.profile,
+            customPortsInput = customPortsInput ?: state.customPortsInput,
+            timeoutMs = (timeoutMs ?: state.timeoutMs)
+                .coerceIn(LAN_SCAN_MIN_TIMEOUT_MS, LAN_SCAN_MAX_TIMEOUT_MS),
+            discoveryFirst = discoveryFirst ?: state.discoveryFirst,
+            onlyHostsWithOpenPorts = onlyHostsWithOpenPorts ?: state.onlyHostsWithOpenPorts,
+            requireOpenPortsEnabled = requireOpenPortsEnabled ?: state.requireOpenPortsEnabled,
+            requiredPortsInput = requiredPortsInput ?: state.requiredPortsInput,
+            scanMode = scanMode ?: state.scanMode,
+            error = "",
+        )
+        val hasDisplayedResult = state.activeResult != null ||
+            state.hosts.isNotEmpty() ||
+            state.routeHops.isNotEmpty() ||
+            state.targetGroups.isNotEmpty()
+        if (configChanged && hasDisplayedResult) {
+            // Scan configuration belongs to the next scan. Do not leave the
+            // previous topology/hosts looking as if they were produced by the
+            // newly edited configuration.
+            next = next.copy(
+                totalHosts = 0,
+                totalProbes = 0,
+                completedProbes = 0,
+                hiddenHostCount = 0,
+                hosts = emptyList(),
+                targetGroups = emptyList(),
+                routeHops = emptyList(),
+                routeStatus = com.swp81x.nrsuite.core.lanscan.LanRouteTraceStatus.IDLE,
+                startedAtMs = 0L,
+                finishedAtMs = 0L,
+                cancelled = false,
                 error = "",
+                activeResult = null,
+                hostPortScan = LanHostPortScanState(),
+                hostPing = LanHostPingState(),
+                statusMessage = "",
             )
         }
+        next
     }
 }
 
@@ -190,6 +275,14 @@ internal fun MainViewModel.detectLanNetworkImpl() {
 
 internal fun MainViewModel.startLanScanImpl() {
     if (lanScanJob?.isActive == true || _lanScanState.value.running) return
+    if (_lanScanState.value.hostPortScan.isActive) {
+        _toastMessage.value = "Stop the active host port scan before starting a LAN scan."
+        return
+    }
+    if (_lanScanState.value.hostPing.running) {
+        _toastMessage.value = "Wait for the active ping to finish before starting a LAN scan."
+        return
+    }
     val state = _lanScanState.value
     if (state.scanMode == LanScanMode.ROUTE_DISCOVERY) {
         startLanRouteDiscoveryScanImpl()
@@ -258,6 +351,8 @@ internal fun MainViewModel.startLanScanImpl() {
             cancelled = false,
             error = "",
             activeResult = null,
+            hostPortScan = LanHostPortScanState(),
+            hostPing = LanHostPingState(),
             statusMessage = if (plan.discoveryFirst) {
                 "Discovery pass on ${plan.targetSummary}…"
             } else {
@@ -283,6 +378,387 @@ internal fun MainViewModel.cancelLanScanImpl() {
         )
     }
     lanScanJob?.cancel()
+}
+
+internal fun MainViewModel.startHostPortScanImpl(
+    hostIp: String,
+    profile: LanScanProfile,
+    customPortsInput: String,
+    timeoutMs: Int,
+) {
+    if (lanScanJob?.isActive == true || _lanScanState.value.running ||
+        lanHostPortScanJob?.isActive == true || _lanScanState.value.hostPortScan.isActive ||
+        _lanScanState.value.hostPing.running
+    ) {
+        _toastMessage.value = "Stop the active scan before starting another one."
+        return
+    }
+    val planResult = buildLanHostPortScanPlan(
+        hostIp = hostIp,
+        profile = profile,
+        customPortsInput = customPortsInput,
+        timeoutMs = timeoutMs,
+    )
+    val plan = planResult.plan
+    if (plan == null) {
+        _lanScanState.update {
+            it.copy(
+                hostPortScan = LanHostPortScanState(
+                    hostIp = hostIp,
+                    message = planResult.error,
+                    error = planResult.error,
+                ),
+            )
+        }
+        return
+    }
+    val runId = ++lanHostPortScanGeneration
+    Log.i(
+        LAN_SCAN_LOG_TAG,
+        "Starting host port scan host=${plan.hostIp} ports=${plan.ports.size} " +
+            "timeoutMs=${plan.timeoutMs} rate=${plan.rateLimitPerSecond}/s",
+    )
+    _lanScanState.update {
+        it.copy(
+            hostPortScan = LanHostPortScanState(
+                runId = runId,
+                hostIp = plan.hostIp,
+                running = true,
+                totalProbes = plan.totalProbes,
+                message = "Scanning ${plan.ports.size} port${if (plan.ports.size == 1) "" else "s"}…",
+            ),
+            hostPing = LanHostPingState(),
+        )
+    }
+    lanHostPortScanJob = scope.launch {
+        executeHostPortScanImpl(plan, runId)
+    }
+}
+
+internal fun MainViewModel.cancelHostPortScanImpl() {
+    val scan = _lanScanState.value.hostPortScan
+    if (!scan.isActive || scan.stopping) return
+    lanHostPortScanNativeSession?.cancel()
+    _lanScanState.update {
+        it.copy(
+            hostPortScan = it.hostPortScan.copy(
+                stopping = true,
+                message = "Stopping port scan…",
+            ),
+        )
+    }
+    lanHostPortScanJob?.cancel()
+}
+
+internal fun MainViewModel.startLanHostPingImpl(hostIp: String) {
+    val state = _lanScanState.value
+    if (lanScanJob?.isActive == true || state.running ||
+        state.hostPortScan.isActive || state.hostPing.running ||
+        lanHostPingJob?.isActive == true
+    ) {
+        _toastMessage.value = "Wait for the active scan or ping to finish."
+        return
+    }
+    val host = state.hosts.firstOrNull { it.ip == hostIp }
+    val ipInt = parseIpv4(hostIp)
+    if (host == null || ipInt == null) {
+        _toastMessage.value = "Select a discovered host before pinging."
+        return
+    }
+    val probePorts = (
+        host.openPorts.take(3) + LAN_PING_FALLBACK_PORTS
+        ).distinct().take(4)
+    val plan = LanScanPlan(
+        targetExpression = hostIp,
+        targetSummary = "1 host",
+        hosts = listOf(ipInt),
+        ports = probePorts,
+        timeoutMs = 1_000,
+        maxConcurrent = probePorts.size.coerceAtLeast(1),
+        rateLimitPerSecond = 200,
+        discoveryFirst = false,
+    )
+    val runId = ++lanHostPingGeneration
+    Log.i(
+        LAN_SCAN_LOG_TAG,
+        "Starting host ping host=$hostIp ports=${probePorts.joinToString(",")} timeoutMs=1000",
+    )
+    _lanScanState.update {
+        it.copy(
+            hostPing = LanHostPingState(
+                runId = runId,
+                hostIp = hostIp,
+                running = true,
+                message = "Pinging…",
+            ),
+        )
+    }
+    lanHostPingJob = scope.launch {
+        executeLanHostPingImpl(plan, runId, hostIp)
+    }
+}
+
+internal fun MainViewModel.cancelLanHostPingImpl() {
+    val ping = _lanScanState.value.hostPing
+    if (!ping.running) return
+    lanHostPingNativeSession?.cancel()
+    lanHostPingJob?.cancel()
+    lanHostPingJob = null
+    lanHostPingGeneration += 1L
+    _lanScanState.update {
+        it.copy(
+            hostPing = it.hostPing.copy(
+                running = false,
+                message = "",
+                error = "",
+            ),
+        )
+    }
+}
+
+private suspend fun MainViewModel.executeLanHostPingImpl(
+    plan: LanScanPlan,
+    runId: Long,
+    hostIp: String,
+) {
+    val aggregates = linkedMapOf<Int, LanHostAggregate>()
+    var cancelled = false
+    val native = NativeLanScanner.open(plan)
+    lanHostPingNativeSession = native
+    try {
+        if (native != null) {
+            while (currentCoroutineContext().isActive && !native.isDone()) {
+                delay(50)
+                native.poll(256).forEach { event ->
+                    if (event.status != LanProbeStatus.FAILED) {
+                        aggregates.getOrPut(event.ipInt) { LanHostAggregate(event.ipInt) }.merge(event)
+                    }
+                }
+                if (aggregates.values.any { it.responded }) {
+                    native.cancel()
+                    break
+                }
+            }
+            if (currentCoroutineContext().isActive) {
+                native.poll(512).forEach { event ->
+                    if (event.status != LanProbeStatus.FAILED) {
+                        aggregates.getOrPut(event.ipInt) { LanHostAggregate(event.ipInt) }.merge(event)
+                    }
+                }
+            } else {
+                cancelled = true
+                native.cancel()
+            }
+        } else {
+            scanLanWithKotlinFallback(plan) { event ->
+                if (event.status != LanProbeStatus.FAILED) {
+                    aggregates.getOrPut(event.ipInt) { LanHostAggregate(event.ipInt) }.merge(event)
+                }
+            }
+            if (!currentCoroutineContext().isActive) cancelled = true
+        }
+    } catch (_: CancellationException) {
+        cancelled = true
+        native?.cancel()
+    } catch (error: Throwable) {
+        Log.e(LAN_SCAN_LOG_TAG, "Host ping failed", error)
+    } finally {
+        runCatching { native?.close() }
+        if (lanHostPingNativeSession === native) {
+            lanHostPingNativeSession = null
+        }
+    }
+    if (cancelled) return
+    val latencyMs = aggregates.values
+        .filter { it.responded }
+        .mapNotNull { it.latencyMs }
+        .minOrNull()
+    _lanScanState.update { state ->
+        if (state.hostPing.runId != runId) return@update state
+        val updatedHosts = if (latencyMs != null) {
+            mergeLanHostPingLatency(
+                hosts = state.hosts,
+                hostIp = hostIp,
+                latencyMs = latencyMs,
+            )
+        } else {
+            state.hosts
+        }
+        state.copy(
+            hosts = updatedHosts,
+            activeResult = state.activeResult?.copy(hosts = updatedHosts),
+            hostPing = state.hostPing.copy(
+                running = false,
+                latencyMs = latencyMs,
+                message = if (latencyMs != null) "${latencyMs}ms" else "",
+                error = if (latencyMs != null) "" else "No response",
+            ),
+        )
+    }
+    if (runId == lanHostPingGeneration) {
+        lanHostPingJob = null
+    }
+}
+
+private suspend fun MainViewModel.executeHostPortScanImpl(
+    plan: LanHostPortScanPlan,
+    runId: Long,
+) {
+    val nativePlan = plan.toLanScanPlan()
+    val aggregates = linkedMapOf<Int, LanHostAggregate>()
+    var completed = 0
+    var cancelled = false
+    var failure = ""
+    val native = NativeLanScanner.open(nativePlan)
+    lanHostPortScanNativeSession = native
+    Log.i(
+        LAN_SCAN_LOG_TAG,
+        "Host TCP scanner session started host=${plan.hostIp} " +
+            "ports=${plan.ports.size} native=${native != null}",
+    )
+    try {
+        if (native != null) {
+            while (currentCoroutineContext().isActive && !native.isDone()) {
+                delay(100)
+                val events = native.poll(768)
+                events.forEach { event ->
+                    if (event.status != LanProbeStatus.FAILED) {
+                        aggregates.getOrPut(event.ipInt) { LanHostAggregate(event.ipInt) }.merge(event)
+                    }
+                }
+                completed = native.progress().completed.coerceIn(0, plan.totalProbes)
+                publishHostPortScanProgress(plan, runId, completed, aggregates)
+            }
+            if (currentCoroutineContext().isActive) {
+                val events = native.poll(2048)
+                events.forEach { event ->
+                    if (event.status != LanProbeStatus.FAILED) {
+                        aggregates.getOrPut(event.ipInt) { LanHostAggregate(event.ipInt) }.merge(event)
+                    }
+                }
+                completed = native.progress().completed.coerceIn(0, plan.totalProbes)
+                publishHostPortScanProgress(plan, runId, completed, aggregates)
+            } else {
+                cancelled = true
+                native.cancel()
+            }
+        } else {
+            scanLanWithKotlinFallback(nativePlan) { event ->
+                completed = (completed + 1).coerceAtMost(plan.totalProbes)
+                if (event.status != LanProbeStatus.FAILED) {
+                    aggregates.getOrPut(event.ipInt) { LanHostAggregate(event.ipInt) }.merge(event)
+                }
+                if (completed == plan.totalProbes || completed % 20 == 0) {
+                    publishHostPortScanProgress(plan, runId, completed, aggregates)
+                }
+            }
+            if (!currentCoroutineContext().isActive) cancelled = true
+        }
+    } catch (_: CancellationException) {
+        cancelled = true
+        native?.cancel()
+    } catch (error: Throwable) {
+        failure = error.message ?: error.javaClass.simpleName
+        Log.e(LAN_SCAN_LOG_TAG, "Host port scan failed", error)
+    } finally {
+        runCatching { native?.close() }
+        if (lanHostPortScanNativeSession === native) {
+            lanHostPortScanNativeSession = null
+        }
+    }
+
+    val discoveredPorts = aggregates.values
+        .flatMap { it.openPorts }
+        .distinct()
+        .sorted()
+    finishHostPortScan(
+        plan = plan,
+        runId = runId,
+        discoveredPorts = discoveredPorts,
+        completed = completed,
+        cancelled = cancelled,
+        failure = failure,
+    )
+    if (runId == lanHostPortScanGeneration) {
+        lanHostPortScanJob = null
+    }
+}
+
+private fun MainViewModel.publishHostPortScanProgress(
+    plan: LanHostPortScanPlan,
+    runId: Long,
+    completed: Int,
+    aggregates: Map<Int, LanHostAggregate>,
+) {
+    val openPorts = aggregates.values
+        .flatMap { it.openPorts }
+        .distinct()
+        .sorted()
+    _lanScanState.update { state ->
+        if (state.hostPortScan.runId != runId) return@update state
+        state.copy(
+            hostPortScan = state.hostPortScan.copy(
+                running = true,
+                completedProbes = completed.coerceIn(0, plan.totalProbes),
+                totalProbes = plan.totalProbes,
+                openPorts = openPorts,
+                message = "Scanning ports… ${completed.coerceIn(0, plan.totalProbes)}/${plan.totalProbes}",
+            ),
+        )
+    }
+}
+
+private fun MainViewModel.finishHostPortScan(
+    plan: LanHostPortScanPlan,
+    runId: Long,
+    discoveredPorts: List<Int>,
+    completed: Int,
+    cancelled: Boolean,
+    failure: String,
+) {
+    _lanScanState.update { state ->
+        if (state.hostPortScan.runId != runId) return@update state
+        val existingPorts = state.hosts
+            .firstOrNull { it.ip == plan.hostIp }
+            ?.openPorts
+            .orEmpty()
+            .toSet()
+        val addedPorts = if (failure.isBlank()) {
+            discoveredPorts.filterNot { it in existingPorts }
+        } else {
+            emptyList()
+        }
+        val updatedHosts = if (failure.isBlank() && discoveredPorts.isNotEmpty()) {
+            mergeLanHostPortScanResults(
+                hosts = state.hosts,
+                hostIp = plan.hostIp,
+                foundPorts = discoveredPorts,
+            )
+        } else {
+            state.hosts
+        }
+        val updatedActiveResult = state.activeResult?.copy(hosts = updatedHosts)
+        val message = when {
+            failure.isNotBlank() -> "Port scan failed."
+            cancelled -> "Port scan stopped — partial results kept."
+            addedPorts.isEmpty() -> "No additional open ports found."
+            else -> "${addedPorts.size} new open port${if (addedPorts.size == 1) "" else "s"} found."
+        }
+        state.copy(
+            hosts = updatedHosts,
+            activeResult = updatedActiveResult,
+            hostPortScan = state.hostPortScan.copy(
+                running = false,
+                stopping = false,
+                completedProbes = completed.coerceIn(0, plan.totalProbes),
+                totalProbes = plan.totalProbes,
+                openPorts = discoveredPorts,
+                addedPorts = addedPorts,
+                message = message,
+                error = failure,
+            ),
+        )
+    }
 }
 
 private data class LanProbePhaseOutcome(
