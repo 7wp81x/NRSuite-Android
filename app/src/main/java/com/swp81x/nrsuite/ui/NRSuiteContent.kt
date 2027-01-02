@@ -108,8 +108,8 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     val storageAccessIssue by viewModel.storageAccessIssue.collectAsState()
     val exportDirectoryName by viewModel.exportDirectoryName.collectAsState()
     val actionError by viewModel.actionError.collectAsState()
-    val irSelectedRemote by viewModel.irSelectedRemote.collectAsState()
-    val irLoadingRemote by viewModel.irLoadingRemote.collectAsState()
+    val irSelectedRemote by viewModel.irFeature.irSelectedRemote.collectAsState()
+    val irLoadingRemote by viewModel.irFeature.irLoadingRemote.collectAsState()
     val terminalState by viewModel.terminalState.collectAsState()
     val terminalSessions by viewModel.terminalSessions.collectAsState()
     val wifiDeviceRevision by viewModel.wifiDeviceRevision.collectAsState()
@@ -126,7 +126,7 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
     val navigateBack: () -> Unit = {
         when {
             irRemoteDetailVisible -> {
-                viewModel.closeIrRemote()
+                viewModel.irFeature.closeIrRemote()
                 val target = irRemoteReturnTarget
                 irRemoteReturnTarget = null
                 if (target != null) activeModuleId = target
@@ -223,11 +223,11 @@ internal fun NRSuiteContent(viewModel: MainViewModel) {
 
     val openIrRemote: (String) -> Unit = { remoteId ->
         irRemoteReturnTarget = null
-        viewModel.openIrRemote(remoteId)
+        viewModel.irFeature.openIrRemote(remoteId)
     }
     val openIrFromFinder: (IrSearchCandidate) -> Unit = { candidate ->
         irRemoteReturnTarget = "ir_search"
-        viewModel.openIrRemote(candidate.remoteId)
+        viewModel.irFeature.openIrRemote(candidate.remoteId)
         activeModuleId = "ir"
     }
     val onOpenTerminalShortcuts: (Boolean) -> Unit = { create ->

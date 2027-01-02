@@ -83,20 +83,20 @@ internal fun NRSuiteModuleExitEffects(
             viewModel.clearBssidGeolocation()
         }
         if (previousActiveModuleId == "ir" && activeModuleId != "ir") {
-            viewModel.stopIrTransmission()
-            viewModel.closeIrRemote()
+            viewModel.irFeature.stopIrTransmission()
+            viewModel.irFeature.closeIrRemote()
         }
         if (previousActiveModuleId == "ir_search" &&
             activeModuleId != "ir_search" &&
             !(activeModuleId == "ir" && irRemoteReturnTarget == "ir_search")
         ) {
-            viewModel.stopIrSearch()
+            viewModel.irFeature.stopIrSearch()
         }
         if (previousActiveModuleId == "ir_receiver" && activeModuleId != "ir_receiver") {
-            viewModel.stopIrEsp32Rx()
+            viewModel.irFeature.stopIrEsp32Rx()
         }
         if (previousActiveModuleId == "ir_jammer" && activeModuleId != "ir_jammer") {
-            viewModel.stopIrJammer()
+            viewModel.irFeature.stopIrJammer()
         }
         if (previousActiveModuleId == "probe_monitor" &&
             activeModuleId != "probe_monitor"
@@ -120,7 +120,7 @@ internal fun NRSuiteModuleExitEffects(
             (previousActiveModuleId?.startsWith("ir") == true ||
                 activeModuleId?.startsWith("ir") == true)
         ) {
-            viewModel.clearIrMessages()
+            viewModel.irFeature.clearIrMessages()
         }
         if (previousActiveModuleId in setOf("firmware", "settings") &&
             activeModuleId !in setOf("firmware", "settings")

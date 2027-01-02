@@ -76,8 +76,8 @@ internal data class IrRouteSupport(
 @Composable
 internal fun rememberIrRouteSupport(viewModel: MainViewModel): IrRouteSupport {
     val connectionState by viewModel.connectionState.collectAsState()
-    val irCapabilities by viewModel.irCapabilities.collectAsState()
-    val irTransmitBackend by viewModel.irTransmitBackend.collectAsState()
+    val irCapabilities by viewModel.irFeature.irCapabilities.collectAsState()
+    val irTransmitBackend by viewModel.irFeature.irTransmitBackend.collectAsState()
     val networkApiCheck by viewModel.networkApiCheck.collectAsState()
     return remember(connectionState, irCapabilities, irTransmitBackend, networkApiCheck) {
         val connected = connectionState as? ConnectionState.Connected

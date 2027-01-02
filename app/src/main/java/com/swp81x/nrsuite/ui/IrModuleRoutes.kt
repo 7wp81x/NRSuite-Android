@@ -19,18 +19,18 @@ internal fun IrRemotesRoute(
     onOpenRemote: (String) -> Unit,
 ) {
     val support = rememberIrRouteSupport(viewModel)
-    val irRemotes by viewModel.irRemotes.collectAsState()
-    val irSelectedRemote by viewModel.irSelectedRemote.collectAsState()
-    val irLoadingRemote by viewModel.irLoadingRemote.collectAsState()
-    val irImporting by viewModel.irImporting.collectAsState()
-    val irTransmitting by viewModel.irTransmitting.collectAsState()
-    val irCapabilities by viewModel.irCapabilities.collectAsState()
-    val irTransmitBackend by viewModel.irTransmitBackend.collectAsState()
-    val irLoopMode by viewModel.irLoopMode.collectAsState()
-    val irActiveLoopSignalIds by viewModel.irActiveLoopSignalIds.collectAsState()
-    val irLoopIntervalMs by viewModel.irLoopIntervalMs.collectAsState()
-    val irScanProgress by viewModel.irScanProgress.collectAsState()
-    val irErrorMessage by viewModel.irErrorMessage.collectAsState()
+    val irRemotes by viewModel.irFeature.irRemotes.collectAsState()
+    val irSelectedRemote by viewModel.irFeature.irSelectedRemote.collectAsState()
+    val irLoadingRemote by viewModel.irFeature.irLoadingRemote.collectAsState()
+    val irImporting by viewModel.irFeature.irImporting.collectAsState()
+    val irTransmitting by viewModel.irFeature.irTransmitting.collectAsState()
+    val irCapabilities by viewModel.irFeature.irCapabilities.collectAsState()
+    val irTransmitBackend by viewModel.irFeature.irTransmitBackend.collectAsState()
+    val irLoopMode by viewModel.irFeature.irLoopMode.collectAsState()
+    val irActiveLoopSignalIds by viewModel.irFeature.irActiveLoopSignalIds.collectAsState()
+    val irLoopIntervalMs by viewModel.irFeature.irLoopIntervalMs.collectAsState()
+    val irScanProgress by viewModel.irFeature.irScanProgress.collectAsState()
+    val irErrorMessage by viewModel.irFeature.irErrorMessage.collectAsState()
 
     IrScreen(
         remotes = irRemotes,
@@ -48,17 +48,17 @@ internal fun IrRemotesRoute(
         loopIntervalMs = irLoopIntervalMs,
         scanProgress = irScanProgress,
         errorMessage = irErrorMessage,
-        onImport = viewModel::importIrFile,
-        onRefreshLibrary = viewModel::refreshIrLibrary,
+        onImport = viewModel.irFeature::importIrFile,
+        onRefreshLibrary = viewModel.irFeature::refreshIrLibrary,
         onOpenRemote = onOpenRemote,
         openedFromFinder = openedFromFinder,
-        onToggleFavorite = viewModel::toggleIrFavorite,
-        onDeleteRemote = viewModel::deleteIrRemote,
-        onSendSignal = viewModel::sendIrSignal,
-        onToggleSignal = viewModel::toggleIrSignal,
-        onSetLoopMode = viewModel::setIrLoopMode,
-        onStopTransmission = viewModel::stopIrTransmission,
-        onClearMessages = viewModel::clearIrMessages,
+        onToggleFavorite = viewModel.irFeature::toggleIrFavorite,
+        onDeleteRemote = viewModel.irFeature::deleteIrRemote,
+        onSendSignal = viewModel.irFeature::sendIrSignal,
+        onToggleSignal = viewModel.irFeature::toggleIrSignal,
+        onSetLoopMode = viewModel.irFeature::setIrLoopMode,
+        onStopTransmission = viewModel.irFeature::stopIrTransmission,
+        onClearMessages = viewModel.irFeature::clearIrMessages,
         modifier = Modifier,
     )
 }
@@ -68,11 +68,11 @@ internal fun IrSearchRoute(
     viewModel: MainViewModel,
     onOpenMarkedRemote: (IrSearchCandidate) -> Unit,
 ) {
-    val irRemotes by viewModel.irRemotes.collectAsState()
-    val irSearchState by viewModel.irSearchState.collectAsState()
-    val irCommonButtonsState by viewModel.irCommonButtonsState.collectAsState()
-    val irFinderCategory by viewModel.irFinderCategory.collectAsState()
-    val irFinderBrand by viewModel.irFinderBrand.collectAsState()
+    val irRemotes by viewModel.irFeature.irRemotes.collectAsState()
+    val irSearchState by viewModel.irFeature.irSearchState.collectAsState()
+    val irCommonButtonsState by viewModel.irFeature.irCommonButtonsState.collectAsState()
+    val irFinderCategory by viewModel.irFeature.irFinderCategory.collectAsState()
+    val irFinderBrand by viewModel.irFeature.irFinderBrand.collectAsState()
 
     IrSearchScreen(
         remotes = irRemotes,
@@ -80,26 +80,26 @@ internal fun IrSearchRoute(
         commonButtonsState = irCommonButtonsState,
         initialCategory = irFinderCategory,
         initialBrand = irFinderBrand,
-        onSelectionChanged = viewModel::setIrFinderSelection,
-        onPrepareCommonButtons = viewModel::prepareIrCommonButtons,
-        onRefreshCommonButtons = viewModel::refreshIrCommonButtons,
-        onStart = viewModel::startIrSearch,
-        onPause = viewModel::pauseIrSearch,
-        onResume = viewModel::resumeIrSearch,
-        onPrevious = viewModel::previousIrSearch,
-        onNext = viewModel::nextIrSearch,
-        onManualSend = viewModel::manualSendIrSearch,
-        onToggleLoop = viewModel::toggleIrSearchLoop,
-        onStop = viewModel::stopIrSearch,
-        onFound = viewModel::markIrSearchFound,
+        onSelectionChanged = viewModel.irFeature::setIrFinderSelection,
+        onPrepareCommonButtons = viewModel.irFeature::prepareIrCommonButtons,
+        onRefreshCommonButtons = viewModel.irFeature::refreshIrCommonButtons,
+        onStart = viewModel.irFeature::startIrSearch,
+        onPause = viewModel.irFeature::pauseIrSearch,
+        onResume = viewModel.irFeature::resumeIrSearch,
+        onPrevious = viewModel.irFeature::previousIrSearch,
+        onNext = viewModel.irFeature::nextIrSearch,
+        onManualSend = viewModel.irFeature::manualSendIrSearch,
+        onToggleLoop = viewModel.irFeature::toggleIrSearchLoop,
+        onStop = viewModel.irFeature::stopIrSearch,
+        onFound = viewModel.irFeature::markIrSearchFound,
         onOpenMarkedRemote = { candidate ->
             if (irSearchState.runState == IrSearchRunState.RUNNING) {
-                viewModel.pauseIrSearch()
+                viewModel.irFeature.pauseIrSearch()
             }
             onOpenMarkedRemote(candidate)
         },
         onRemoveMarkedResult = { candidate ->
-            viewModel.removeIrSearchMarkedResult(
+            viewModel.irFeature.removeIrSearchMarkedResult(
                 candidate.remoteId,
                 candidate.buttonName,
             )
@@ -111,12 +111,12 @@ internal fun IrSearchRoute(
 @Composable
 internal fun IrReceiverRoute(viewModel: MainViewModel) {
     val support = rememberIrRouteSupport(viewModel)
-    val irRemotes by viewModel.irRemotes.collectAsState()
-    val irPendingCapture by viewModel.irPendingCapture.collectAsState()
-    val irLearnedButtons by viewModel.irLearnedButtons.collectAsState()
-    val irNextButtonNumber by viewModel.irNextButtonNumber.collectAsState()
-    val irSavingReceivedRemote by viewModel.irSavingReceivedRemote.collectAsState()
-    val irErrorMessage by viewModel.irErrorMessage.collectAsState()
+    val irRemotes by viewModel.irFeature.irRemotes.collectAsState()
+    val irPendingCapture by viewModel.irFeature.irPendingCapture.collectAsState()
+    val irLearnedButtons by viewModel.irFeature.irLearnedButtons.collectAsState()
+    val irNextButtonNumber by viewModel.irFeature.irNextButtonNumber.collectAsState()
+    val irSavingReceivedRemote by viewModel.irFeature.irSavingReceivedRemote.collectAsState()
+    val irErrorMessage by viewModel.irFeature.irErrorMessage.collectAsState()
     val suggestedReceivedRemoteName = remember(irRemotes) {
         val existing = irRemotes.asSequence()
             .filter { it.source == IrRemoteSource.RECEIVED }
@@ -136,17 +136,17 @@ internal fun IrReceiverRoute(viewModel: MainViewModel) {
         savingRemote = irSavingReceivedRemote,
         txAvailable = support.replayBackendAvailable,
         errorMessage = irErrorMessage,
-        onRefresh = viewModel::refreshIrEsp32Status,
-        onStartReceiver = viewModel::startIrEsp32Rx,
-        onStopReceiver = viewModel::stopIrEsp32Rx,
-        onSavePending = viewModel::savePendingIrButton,
-        onDiscardPending = viewModel::discardPendingIrButton,
-        onReplayPending = viewModel::replayPendingIrButton,
-        onDeleteLearned = viewModel::deleteIrLearnedButton,
-        onRenameLearned = viewModel::renameIrLearnedButton,
-        onReplayLearned = viewModel::replayIrLearnedButton,
-        onClearLearned = viewModel::clearIrLearnedButtons,
-        onSaveRemote = viewModel::saveIrLearnedRemote,
+        onRefresh = viewModel.irFeature::refreshIrEsp32Status,
+        onStartReceiver = viewModel.irFeature::startIrEsp32Rx,
+        onStopReceiver = viewModel.irFeature::stopIrEsp32Rx,
+        onSavePending = viewModel.irFeature::savePendingIrButton,
+        onDiscardPending = viewModel.irFeature::discardPendingIrButton,
+        onReplayPending = viewModel.irFeature::replayPendingIrButton,
+        onDeleteLearned = viewModel.irFeature::deleteIrLearnedButton,
+        onRenameLearned = viewModel.irFeature::renameIrLearnedButton,
+        onReplayLearned = viewModel.irFeature::replayIrLearnedButton,
+        onClearLearned = viewModel.irFeature::clearIrLearnedButtons,
+        onSaveRemote = viewModel.irFeature::saveIrLearnedRemote,
         modifier = Modifier,
     )
 }
@@ -154,12 +154,12 @@ internal fun IrReceiverRoute(viewModel: MainViewModel) {
 @Composable
 internal fun IrJammerRoute(viewModel: MainViewModel) {
     val support = rememberIrRouteSupport(viewModel)
-    val irJammerState by viewModel.irJammerState.collectAsState()
+    val irJammerState by viewModel.irFeature.irJammerState.collectAsState()
     IrJammerScreen(
         state = irJammerState,
         txAvailable = support.replayBackendAvailable,
-        onStart = viewModel::startIrJammer,
-        onStop = viewModel::stopIrJammer,
+        onStart = viewModel.irFeature::startIrJammer,
+        onStop = viewModel.irFeature::stopIrJammer,
         modifier = Modifier,
     )
 }
@@ -175,24 +175,24 @@ internal fun IrConfigRoute(
     onChooseRootDirectory: () -> Unit,
 ) {
     val support = rememberIrRouteSupport(viewModel)
-    val irCapabilities by viewModel.irCapabilities.collectAsState()
-    val irTransmitBackend by viewModel.irTransmitBackend.collectAsState()
-    val irLoopIntervalMs by viewModel.irLoopIntervalMs.collectAsState()
+    val irCapabilities by viewModel.irFeature.irCapabilities.collectAsState()
+    val irTransmitBackend by viewModel.irFeature.irTransmitBackend.collectAsState()
+    val irLoopIntervalMs by viewModel.irFeature.irLoopIntervalMs.collectAsState()
     val exportDirectoryName by viewModel.exportDirectoryName.collectAsState()
     val storageAccessIssue by viewModel.storageAccessIssue.collectAsState()
-    val irRemotes by viewModel.irRemotes.collectAsState()
-    val irImporting by viewModel.irImporting.collectAsState()
-    val irScanProgress by viewModel.irScanProgress.collectAsState()
-    val irDatabaseState by viewModel.irDatabaseState.collectAsState()
-    val irDatabaseMetadata by viewModel.irDatabaseMetadata.collectAsState()
+    val irRemotes by viewModel.irFeature.irRemotes.collectAsState()
+    val irImporting by viewModel.irFeature.irImporting.collectAsState()
+    val irScanProgress by viewModel.irFeature.irScanProgress.collectAsState()
+    val irDatabaseState by viewModel.irFeature.irDatabaseState.collectAsState()
+    val irDatabaseMetadata by viewModel.irFeature.irDatabaseMetadata.collectAsState()
     val connectionState by viewModel.connectionState.collectAsState()
-    val irRemoteGpioStatus by viewModel.irRemoteGpioStatus.collectAsState()
-    val irGpioConfigTarget by viewModel.irGpioConfigTarget.collectAsState()
+    val irRemoteGpioStatus by viewModel.irFeature.irRemoteGpioStatus.collectAsState()
+    val irGpioConfigTarget by viewModel.irFeature.irGpioConfigTarget.collectAsState()
     val networkModeProfile by viewModel.networkModeProfile.collectAsState()
     val activeNetworkDeviceId by viewModel.activeNetworkDeviceId.collectAsState()
-    val irErrorMessage by viewModel.irErrorMessage.collectAsState()
-    val irStatusMessage by viewModel.irStatusMessage.collectAsState()
-    val irSavingEsp32Pins by viewModel.irSavingEsp32Pins.collectAsState()
+    val irErrorMessage by viewModel.irFeature.irErrorMessage.collectAsState()
+    val irStatusMessage by viewModel.irFeature.irStatusMessage.collectAsState()
+    val irSavingEsp32Pins by viewModel.irFeature.irSavingEsp32Pins.collectAsState()
 
     IrConfigScreen(
         capabilities = irCapabilities,
@@ -218,18 +218,18 @@ internal fun IrConfigRoute(
         remoteTargetLabel = networkModeProfile.expectedDeviceId,
         rootConfigured = exportDirectoryName != "Not configured",
         onChooseRootDirectory = onChooseRootDirectory,
-        onSetBackend = viewModel::setIrTransmitBackend,
-        onSetLoopInterval = viewModel::setIrLoopIntervalMs,
-        onRefreshCapabilities = viewModel::refreshIrCapabilities,
-        onRescanLibrary = viewModel::refreshIrLibrary,
-        onDownloadIrDatabase = viewModel::downloadIrDatabase,
-        onRetryIrDatabaseOperation = viewModel::retryIrDatabaseOperation,
-        onCancelIrDatabaseOperation = viewModel::cancelIrDatabaseOperation,
-        onImportIrZip = viewModel::importIrZip,
-        onDeleteIrDatabase = viewModel::deleteIrDatabase,
-        onRefreshEsp32Ir = viewModel::refreshIrEsp32Status,
-        onSetIrEsp32Pins = viewModel::setIrEsp32Pins,
-        onSelectIrGpioTarget = viewModel::setIrGpioConfigTarget,
+        onSetBackend = viewModel.irFeature::setIrTransmitBackend,
+        onSetLoopInterval = viewModel.irFeature::setIrLoopIntervalMs,
+        onRefreshCapabilities = viewModel.irFeature::refreshIrCapabilities,
+        onRescanLibrary = viewModel.irFeature::refreshIrLibrary,
+        onDownloadIrDatabase = viewModel.irFeature::downloadIrDatabase,
+        onRetryIrDatabaseOperation = viewModel.irFeature::retryIrDatabaseOperation,
+        onCancelIrDatabaseOperation = viewModel.irFeature::cancelIrDatabaseOperation,
+        onImportIrZip = viewModel.irFeature::importIrZip,
+        onDeleteIrDatabase = viewModel.irFeature::deleteIrDatabase,
+        onRefreshEsp32Ir = viewModel.irFeature::refreshIrEsp32Status,
+        onSetIrEsp32Pins = viewModel.irFeature::setIrEsp32Pins,
+        onSelectIrGpioTarget = viewModel.irFeature::setIrGpioConfigTarget,
         onCheckRemoteApi = viewModel::checkNetworkApi,
         modifier = Modifier,
     )
@@ -238,8 +238,8 @@ internal fun IrConfigRoute(
 @Composable
 internal fun rememberIrUnavailableMessage(viewModel: MainViewModel): String? {
     val support = rememberIrRouteSupport(viewModel)
-    val irCapabilities by viewModel.irCapabilities.collectAsState()
-    val irTransmitBackend by viewModel.irTransmitBackend.collectAsState()
+    val irCapabilities by viewModel.irFeature.irCapabilities.collectAsState()
+    val irTransmitBackend by viewModel.irFeature.irTransmitBackend.collectAsState()
     val hasEsp32 = support.connected != null
     val hasEsp32IrTx = "ir_tx" in support.deviceFeatures
     val esp32IrTxReady = hasEsp32 && hasEsp32IrTx && support.connected?.irTxGpio != null
