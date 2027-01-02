@@ -1,0 +1,14 @@
+name: Repository hygiene
+
+on:
+  pull_request:
+    branches: [dev, beta, main]
+  push:
+    branches: [dev, beta, main]
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    uses: NRSuite/.github/.github/workflows/repo-hygiene.yml@main
